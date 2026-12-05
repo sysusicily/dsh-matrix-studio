@@ -42,6 +42,16 @@ export function toolStateFile(profileDir: string): string {
   return join(profileDir, 'matrix-studio', 'tool-state.json')
 }
 
+/** Which declarations each official account kept. No secret and no article body. */
+export function styleCertificateFile(profileDir: string): string {
+  return join(profileDir, 'matrix-studio', 'style-certificates.json')
+}
+
+/** Which local Office parser the profile uses. Not a secret. */
+export function officeEngineFile(profileDir: string): string {
+  return join(profileDir, 'matrix-studio', 'office-engine.json')
+}
+
 export function secretFile(profileDir: string): string {
   return join(profileDir, 'matrix-studio', 'secrets.json')
 }

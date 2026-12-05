@@ -9,6 +9,9 @@ import { clearWxMpCredentials, readWxMpCredentials, writeWxMpCredentials } from 
 import { listWorks, readWork, saveWork, type WorkStore } from './store.js'
 import { readBoardCache, writeBoardCache } from './wx-files.js'
 import { versionsDirectory } from './profile.js'
+import { readStyleCertificate } from './style-certificates.js'
+import { DEFAULT_ARTICLE_THEME } from '../shared/article.js'
+import { themeForCertificate } from '../shared/style-certificate.js'
 import { listVersions } from './versions.js'
 import { accountDirectoryFor } from './wx-directory.js'
 import type { Block, Work } from '../shared/work.js'
@@ -82,6 +85,14 @@ export function wxAdapterFor(profileDir: string | undefined, store: WorkStore): 
       },
       /** Image blocks point at a host file; the adapter uploads it before the draft call. */
       inlineImages: readInlineImages,
+      styleForAccount: async accountId => {
+        if (profileDir === undefined || accountId === undefined) {
+          return { theme: DEFAULT_ARTICLE_THEME, linksKept: true }
+        }
+        const certificate = await readStyleCertificate(profileDir, accountId)
+        const applied = themeForCertificate(DEFAULT_ARTICLE_THEME, certificate)
+        return { theme: applied.theme, linksKept: applied.linksKept }
+      },
     }),
     ...(store.worksDir === undefined ? {} : {
       works: {

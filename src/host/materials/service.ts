@@ -9,8 +9,11 @@ import { readFile } from 'node:fs/promises'
 import { isAbsolute } from 'node:path'
 import { execFile } from 'node:child_process'
 import type { MaterialFailure, MaterialRequest, MaterialSnapshot } from '../../shared/material.js'
+import type { OfficeEngine } from '../../shared/office.js'
 import { SOURCE_LIMIT, type SourceKind, type SourceProvider, type Work } from '../../shared/work.js'
 import { ingest, type IngestPorts, type IngestResult } from './ingest.js'
+import { parseLocalOfficeWithTencent, type TencentParsePorts, type TencentParserSecret } from './office-tencent.js'
+import { parseLocalOfficeWithWps, type WpsParsePorts } from './office-wps.js'
 import { storeMaterial, removeMaterial, findSame } from './store.js'
 import { readWork, saveWork } from '../store.js'
 import { withSources } from '../../shared/work.js'
@@ -36,6 +39,14 @@ export interface MaterialServiceDeps {
   mcpCall?: (server: string, tool: string, args: Record<string, unknown>) => Promise<unknown>
   /** The WPS MCP endpoint and token, kept in the secret store. */
   wpsMcp?: { endpoint: string; token: string } | undefined
+  /** Which local Office parser to use. Absent means the host kit. */
+  officeEngine?: () => Promise<OfficeEngine>
+  /** Read the Tencent parser secret at call time, so a save applies to the next file. */
+  tencentSecret?: () => Promise<TencentParserSecret | undefined>
+  /** HTTP used by the Tencent parser. Tests pass a fake. */
+  tencentHttp?: Pick<TencentParsePorts, 'post' | 'get'>
+  /** PUT used by the Kingsoft upload. Tests pass a fake. */
+  wpsPut?: WpsParsePorts['put']
   /** Generic page fetch, when the host composes one. */
   fetchWeb?: (url: string) => Promise<{ markdown: string; title?: string } | { failure: MaterialFailure }>
   now?: () => string
@@ -72,6 +83,24 @@ export class MaterialService {
         }
       },
       async convertOffice(path) {
+        const engine = await deps.officeEngine?.() ?? 'host'
+        if (engine === 'wps-cli') {
+          if (deps.run === undefined || deps.wpsPut === undefined) return { failure: 'tool-missing' as const }
+          return parseLocalOfficeWithWps(path, {
+            run: deps.run,
+            put: deps.wpsPut,
+            readFile: readBytes,
+          })
+        }
+        if (engine === 'tencent-lke') {
+          const secret = await deps.tencentSecret?.()
+          if (secret === undefined || deps.tencentHttp === undefined) return { failure: 'not-authorized' as const }
+          return parseLocalOfficeWithTencent(path, secret, {
+            readFile: readBytes,
+            post: deps.tencentHttp.post,
+            get: deps.tencentHttp.get,
+          })
+        }
         if (deps.officeKit === undefined) return { failure: 'office-unavailable' as const }
         try {
           const ext = path.split('.').pop()?.toLowerCase() ?? ''
@@ -79,7 +108,7 @@ export class MaterialService {
           const format = ['xlsx', 'xls', 'ods', 'csv'].includes(ext) ? 'csv' : 'txt'
           const out = await deps.officeKit.convertTo({ path, format })
           const converted = await readFile(out.path)
-          return { markdown: converted.toString('utf8') }
+          return { markdown: converted.toString('utf8'), provider: 'office-kit' as const }
         } catch {
           return { failure: 'failed' as const }
         }
@@ -240,6 +269,14 @@ export class MaterialService {
   }
 }
 
+async function readBytes(path: string): Promise<Uint8Array | undefined> {
+  try {
+    return new Uint8Array(await readFile(path))
+  } catch {
+    return undefined
+  }
+}
+
 async function digestOf(markdown: string): Promise<string> {
   const bytes = new TextEncoder().encode(markdown)
   const hash = await globalThis.crypto.subtle.digest('SHA-256', bytes)
@@ -348,4 +385,40 @@ export async function defaultRun(
 export async function defaultHas(command: string): Promise<boolean> {
   const result = await defaultRun(command, ['--version'], 5_000)
   return result.code === 0
+}
+
+/** PUT one file to a presigned address. Used by the Kingsoft upload step. */
+export async function defaultPut(
+  url: string,
+  body: Uint8Array,
+  headers: Record<string, string>,
+): Promise<{ ok: boolean }> {
+  const response = await fetch(url, {
+    method: 'PUT',
+    body: Buffer.from(body),
+    headers,
+    signal: AbortSignal.timeout(60_000),
+  })
+  return { ok: response.ok }
+}
+
+/** POST one signed Tencent API call and return the raw body. */
+export async function defaultTencentPost(
+  url: string,
+  body: string,
+  headers: Record<string, string>,
+): Promise<{ status: number; body: string }> {
+  const response = await fetch(url, {
+    method: 'POST',
+    body,
+    headers,
+    signal: AbortSignal.timeout(60_000),
+  })
+  return { status: response.status, body: await response.text() }
+}
+
+/** Download a Tencent result archive. */
+export async function defaultTencentGet(url: string): Promise<{ status: number; body: Uint8Array }> {
+  const response = await fetch(url, { signal: AbortSignal.timeout(60_000) })
+  return { status: response.status, body: new Uint8Array(await response.arrayBuffer()) }
 }

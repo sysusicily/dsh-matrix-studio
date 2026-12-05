@@ -3,6 +3,7 @@
  * Accept is the only write that changes block text and revision.
  */
 
+import { parseInline, runsAllowed } from './inline-runs.js'
 import type { Block, Patch, Work } from './work.js'
 
 /** Fixed tool name. Both a registered tool and a parsed object use this shape. */
@@ -77,11 +78,19 @@ export function acceptPatch(work: Work, patch: Patch): AcceptOutcome {
     status: 'accepted',
     work: {
       ...work,
-      blocks: work.blocks.map((item, itemIndex) => (
-        itemIndex === index
-          ? { ...item, text: patch.replacement, revision: item.revision + 1 }
-          : { ...item }
-      )),
+      blocks: work.blocks.map((item, itemIndex) => {
+        if (itemIndex !== index) return { ...item }
+        const parsed = runsAllowed(work.channel, item.kind)
+          ? parseInline(patch.replacement)
+          : { text: patch.replacement }
+        const { runs: _previous, ...rest } = item
+        return {
+          ...rest,
+          text: parsed.text,
+          revision: item.revision + 1,
+          ...(parsed.runs === undefined ? {} : { runs: parsed.runs }),
+        }
+      }),
       evidence: work.evidence.map(item => ({ ...item })),
     },
   }

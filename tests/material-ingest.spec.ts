@@ -116,6 +116,14 @@ describe('local document', () => {
     expect(result.material.markdown).toContain('# 说明')
   })
 
+  it('keeps the provider the converter names', async () => {
+    const result = await ingest({ kind: 'local-doc', path: '/tmp/说明.docx' }, ports({
+      convertOffice: async () => ({ markdown: '# 说明', provider: 'office-wps' }),
+    }))
+    if (!result.ok) throw new Error('expected success')
+    expect(result.material.provider).toBe('office-wps')
+  })
+
   it('reports the kit as unavailable when the host has none', async () => {
     const result = await ingest({ kind: 'local-doc', path: '/tmp/说明.docx' }, ports())
     expect(result).toMatchObject({ ok: false, failure: 'office-unavailable' })

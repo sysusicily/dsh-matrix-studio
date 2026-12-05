@@ -5,7 +5,9 @@ import type { AcceptOutcome, Selection, TurnResult } from '../shared/patch.js';
 import type { AdoptOutcome, VersionSummary, VersionView } from '../shared/version.js';
 import type { MaterialOutcome, MaterialRequest, MaterialSnapshot } from '../shared/material.js';
 import type { ToolStatusReport } from '../shared/tool-status.js';
+import type { OfficeEngine, OfficeSettings, TencentParserInput, WpsAuthView } from '../shared/office.js';
 import type { Evidence, BriefInput, Patch, Work, WorkList } from '../shared/work.js';
+import type { StyleCertificate, StyleProbeResult } from '../shared/style-certificate.js';
 export interface StudioApi {
     listWorks(): Promise<WorkList>;
     /**
@@ -52,6 +54,16 @@ export interface StudioApi {
     }>;
     /** Detect the material tools for the Sources page. */
     toolStatus(): Promise<ToolStatusReport>;
+    /** The local Office parser choice. The Tencent secret key is not included. */
+    officeSettings?: (() => Promise<OfficeSettings>) | undefined;
+    /** Switch the local Office parser for this profile. */
+    setOfficeEngine?: ((engine: OfficeEngine) => Promise<OfficeSettings>) | undefined;
+    /** Save a Tencent parser secret. The returned settings do not echo the key. */
+    saveTencentParser?: ((input: TencentParserInput) => Promise<OfficeSettings>) | undefined;
+    /** Start the Kingsoft browser login. The view may not have a code yet. */
+    beginWpsAuth?: ((action: 'bind' | 'login') => Promise<WpsAuthView>) | undefined;
+    /** The login started by `beginWpsAuth`, including a code that arrived later. */
+    wpsAuthState?: (() => Promise<WpsAuthView>) | undefined;
     /**
      * Somewhere the host can show its plugin page. Optional: when absent, the
      * Sources page explains the install step without a button that goes nowhere.
@@ -68,5 +80,9 @@ export interface StudioApi {
      */
     completeTurn(workId: string, text: string, selection: Selection | undefined): Promise<TurnResult>;
     callAdapter(channel: ChannelId, method: AdapterMethod, input?: string): Promise<AdapterOutcome>;
+    /** Last style probe for an account. Absent on shells that have not wired it. */
+    styleCertificate?(accountId: string): Promise<StyleCertificate | undefined>;
+    /** Write the style fixture and store what this account kept. */
+    verifyStyle?(accountId: string): Promise<StyleProbeResult>;
 }
 //# sourceMappingURL=api.d.ts.map

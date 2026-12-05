@@ -6,7 +6,7 @@
  * preview cannot disagree. Inline images are uploaded first: a draft with a
  * missing image is never sent.
  */
-import { type ArticleWarning } from '../../../../shared/article.js';
+import { type ArticleTheme, type ArticleWarning } from '../../../../shared/article.js';
 import { type Block, type Work } from '../../../../shared/work.js';
 import { type WxHttp } from './http.js';
 import { type ProbeCode } from './probe.js';
@@ -46,13 +46,18 @@ export type DraftFailure = {
  * The body a draft write would send, with no image URLs resolved.
  * `serializeArticle` decides title, digest, and which blocks reach the body.
  */
-export declare function articleFields(work: Work, digestOverride?: string): DraftFields | undefined;
+export declare function articleFields(work: Work, digestOverride?: string, presentation?: {
+    theme?: ArticleTheme;
+    linksKept?: boolean;
+}): DraftFields | undefined;
 /**
  * Resolve inline image blocks to the URLs WeChat returned for them.
  * A block without a resolved URL is left out of the body; the caller refuses
  * the write rather than sending a draft with a hole in it.
  */
 export declare function withImageUrls(blocks: readonly Block[], urls: ReadonlyMap<string, string>): Block[];
+/** Keep a WeChat-hosted image address on the block for a later read-back. */
+export declare function withHostedImageRefs(work: Work, urls: ReadonlyMap<string, string>): Work;
 /** Blocks whose image has no uploaded URL yet. */
 export declare function unresolvedImages(blocks: readonly Block[], urls: ReadonlyMap<string, string>): Block[];
 /**
@@ -70,5 +75,10 @@ export declare function uploadCover(http: WxHttp, accessToken: string, cover: Co
 export declare function addDraft(http: WxHttp, accessToken: string, fields: DraftFields, thumbMediaId: string, options: DraftOptions): Promise<{
     ok: true;
     draftId: string;
+} | DraftFailure>;
+/** Read the HTML WeChat stored for a draft. The id is the media id from add. */
+export declare function readDraft(http: WxHttp, accessToken: string, draftId: string): Promise<{
+    ok: true;
+    content: string;
 } | DraftFailure>;
 //# sourceMappingURL=draft.d.ts.map

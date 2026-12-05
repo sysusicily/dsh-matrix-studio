@@ -7,7 +7,8 @@
  * missing image is never sent.
  */
 
-import { serializeArticle, type ArticleWarning } from '../../../../shared/article.js'
+import { serializeArticle, type ArticleTheme, type ArticleWarning } from '../../../../shared/article.js'
+import { isWechatImage } from '../../../../shared/style-fingerprint.js'
 import { createBlock, type Block, type Work } from '../../../../shared/work.js'
 import { parseJson, type WxHttp } from './http.js'
 import { explainWechatError, type ProbeCode } from './probe.js'
@@ -15,6 +16,7 @@ import { normalizeSourceUrl, type WxDraftSettings } from './settings.js'
 
 const ADD_MATERIAL_URL = 'https://api.weixin.qq.com/cgi-bin/material/add_material'
 const ADD_DRAFT_URL = 'https://api.weixin.qq.com/cgi-bin/draft/add'
+const GET_DRAFT_URL = 'https://api.weixin.qq.com/cgi-bin/draft/get'
 
 export interface CoverBytes {
   filename: string
@@ -56,10 +58,17 @@ export type DraftFailure = {
  * The body a draft write would send, with no image URLs resolved.
  * `serializeArticle` decides title, digest, and which blocks reach the body.
  */
-export function articleFields(work: Work, digestOverride?: string): DraftFields | undefined {
+export function articleFields(
+  work: Work,
+  digestOverride?: string,
+  presentation?: { theme?: ArticleTheme; linksKept?: boolean },
+): DraftFields | undefined {
   const article = serializeArticle({
     blocks: work.blocks,
     ...(digestOverride === undefined ? {} : { digest: digestOverride }),
+    ...(presentation?.theme === undefined ? {} : { theme: presentation.theme }),
+    ...(presentation?.linksKept === false ? { linksKept: false } : {}),
+    imageUrl: block => isWechatImage(block.ref) ? block.ref : undefined,
   })
   if (article.html.trim().length === 0) return undefined
   return {
@@ -79,6 +88,20 @@ export function withImageUrls(blocks: readonly Block[], urls: ReadonlyMap<string
   return blocks.map(block => (
     block.kind === 'image' && urls.has(block.id) ? block : { ...block }
   ))
+}
+
+/** Keep a WeChat-hosted image address on the block for a later read-back. */
+export function withHostedImageRefs(work: Work, urls: ReadonlyMap<string, string>): Work {
+  if (urls.size === 0) return work
+  return {
+    ...work,
+    blocks: work.blocks.map(block => {
+      const url = urls.get(block.id)
+      if (block.kind !== 'image' || url === undefined || !isWechatImage(url)) return { ...block }
+      return { ...block, ref: url }
+    }),
+    evidence: work.evidence.map(item => ({ ...item })),
+  }
 }
 
 /** Blocks whose image has no uploaded URL yet. */
@@ -200,4 +223,32 @@ function mediaIdFrom(body: unknown): { ok: true; mediaId: string; draftId: strin
 function asRecord(value: unknown): Record<string, unknown> | undefined {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return undefined
   return value as Record<string, unknown>
+}
+
+/** Read the HTML WeChat stored for a draft. The id is the media id from add. */
+export async function readDraft(
+  http: WxHttp,
+  accessToken: string,
+  draftId: string,
+): Promise<{ ok: true; content: string } | DraftFailure> {
+  let body: unknown
+  try {
+    const response = await http.postJson(
+      `${GET_DRAFT_URL}?access_token=${encodeURIComponent(accessToken)}`,
+      { media_id: draftId },
+    )
+    body = parseJson(response.text)
+  } catch {
+    return { ok: false, code: 'network' }
+  }
+  const record = asRecord(body)
+  const items = record?.news_item
+  const first = Array.isArray(items) ? items[0] : undefined
+  const content = asRecord(first)?.content
+  if (typeof content === 'string') return { ok: true, content }
+  if (record === undefined) return { ok: false, code: 'network' }
+  const errcode = typeof record.errcode === 'number' ? record.errcode : -1
+  const errmsg = typeof record.errmsg === 'string' ? record.errmsg : ''
+  if (errcode !== 0) return { ok: false, ...explainWechatError(errcode, errmsg) }
+  return { ok: false, code: 'network' }
 }

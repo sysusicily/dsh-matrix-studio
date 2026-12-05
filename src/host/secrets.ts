@@ -153,6 +153,42 @@ export async function clearWxMpCredentials(profileDir: string): Promise<void> {
   await writeEnvelope(profileDir, next)
 }
 
+export interface TencentParserSecret {
+  secretId: string
+  secretKey: string
+  region: 'ap-guangzhou' | 'ap-beijing'
+}
+
+/** The saved Tencent parser secret, or undefined when the file has none. */
+export async function readTencentParserSecret(profileDir: string): Promise<TencentParserSecret | undefined> {
+  const envelope = await readSecretEnvelope(profileDir)
+  return tencentParserFrom(envelope?.tencentParser)
+}
+
+/** Merge the Tencent parser secret. WeChat pairs in the same file stay put. */
+export async function writeTencentParserSecret(profileDir: string, secret: TencentParserSecret): Promise<void> {
+  const current = await readSecretEnvelope(profileDir) ?? { version: 1 }
+  await writeEnvelope(profileDir, {
+    ...current,
+    tencentParser: {
+      secretId: secret.secretId,
+      secretKey: secret.secretKey,
+      region: secret.region,
+    },
+  })
+}
+
+function tencentParserFrom(value: unknown): TencentParserSecret | undefined {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return undefined
+  const record = value as { secretId?: unknown; secretKey?: unknown; region?: unknown }
+  if (typeof record.secretId !== 'string' || typeof record.secretKey !== 'string') return undefined
+  const secretId = record.secretId.trim()
+  const secretKey = record.secretKey.trim()
+  if (secretId.length === 0 || secretKey.length === 0 || /\s/.test(secretId) || /\s/.test(secretKey)) return undefined
+  if (record.region !== 'ap-guangzhou' && record.region !== 'ap-beijing') return undefined
+  return { secretId, secretKey, region: record.region }
+}
+
 async function writeEnvelope(profileDir: string, body: Record<string, unknown>): Promise<void> {
   const requirement = await ensureSecretStore(profileDir)
   const version = body.wxAccounts !== undefined || body.version === 2 ? 2 : 1

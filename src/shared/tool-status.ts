@@ -4,6 +4,7 @@
  * The page renders these states; the host decides them. The types live here so
  * the browser bundle never imports the host directory.
  */
+import type { OfficeEngine } from './office.js'
 
 export type ToolState = 'ready' | 'needs-auth' | 'not-installed' | 'unavailable'
 
@@ -19,6 +20,8 @@ export interface ToolStatus {
   reason?: string
   /** Which Kingsoft path answered: the CLI or the MCP. */
   via?: 'wps-cli' | 'wps-mcp'
+  /** Which local Office engine this row is describing. */
+  engine?: OfficeEngine
   checkedAt: string
 }
 

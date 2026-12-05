@@ -144,6 +144,7 @@ scripts/
 | `versions/<workId>/` | 整篇版本快照，`0001.json` 起。采用与回退都只追加。 |
 | `source-cache.json` | 预留给「上次取回的摘要」，当前「来源已更新」按作品上的 `sources` 比对得出，该文件尚未写入。 |
 | `tool-state.json` | 上次的来源页检测结果，只含状态与时间。 |
+| `style-certificates.json` | 每个公众号上次排版核对留下的声明与时间。不含密钥，不含正文。 |
 
 ### 回退到旧版本之前
 
@@ -155,7 +156,9 @@ scripts/
 2. 用当前版本把正文导出为 Markdown（版本条上的版本可对比，据此手工整理）。
 3. 或者干脆新建一篇、只保留段落块，复制正文进去。
 
-回退后 `materials/`、`versions/`、`source-cache.json`、`tool-state.json` 会被旧版本忽略，作品文件本身照常可读。
+作品若已经写入行内记号 `runs`（加粗、斜体、链接），回退到不认识该字段的版本前要先去掉记号，否则旧解析器会把这篇记为无法读取。没有 `runs` 的作品不受影响。
+
+回退后 `materials/`、`versions/`、`source-cache.json`、`tool-state.json`、`style-certificates.json` 会被旧版本忽略。样式档案不含密钥。作品文件本身照常可读。
 
 ### 画布上的三处行为
 

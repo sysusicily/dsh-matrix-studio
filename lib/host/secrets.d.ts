@@ -32,4 +32,13 @@ export declare function writeWxCredentials(profileDir: string, credentials: WxCr
 export declare function clearWxCredentials(profileDir: string): Promise<void>;
 /** Remove the mini-program pair. The official-account pair stays in the same file. */
 export declare function clearWxMpCredentials(profileDir: string): Promise<void>;
+export interface TencentParserSecret {
+    secretId: string;
+    secretKey: string;
+    region: 'ap-guangzhou' | 'ap-beijing';
+}
+/** The saved Tencent parser secret, or undefined when the file has none. */
+export declare function readTencentParserSecret(profileDir: string): Promise<TencentParserSecret | undefined>;
+/** Merge the Tencent parser secret. WeChat pairs in the same file stay put. */
+export declare function writeTencentParserSecret(profileDir: string, secret: TencentParserSecret): Promise<void>;
 //# sourceMappingURL=secrets.d.ts.map

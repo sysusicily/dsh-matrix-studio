@@ -258,4 +258,69 @@ describe('sources page', () => {
     expect(view.host.querySelector('[data-action="install-tool"]')).toBeNull()
     expect(view.host.querySelector('[data-unavailable="install-tool"]')).not.toBeNull()
   })
+
+  it('shows a device code when Kingsoft login starts', async () => {
+    let auth: { phase: 'idle' | 'waiting'; userCode?: string; verifyUrl?: string; action?: 'login' } = { phase: 'idle' }
+    const base = api(report([
+      tool('feishu', 'ready'),
+      tool('tencent-docs', 'ready'),
+      tool('wps', 'needs-auth', { reason: 'logged-out', via: 'wps-cli' }),
+      tool('office', 'needs-auth', { reason: 'logged-out', engine: 'wps-cli' }),
+    ]))
+    const view = mount(<SourcesPage t={translate} api={{
+      ...base,
+      officeSettings: async () => ({ engine: 'wps-cli', tencentConfigured: false }),
+      setOfficeEngine: async engine => ({ engine, tencentConfigured: false }),
+      beginWpsAuth: async () => {
+        auth = { phase: 'waiting', action: 'login', userCode: 'RDVN-THDK', verifyUrl: 'https://openapi.wps.cn/oauth2/device/verify' }
+        return auth
+      },
+      wpsAuthState: async () => auth,
+    }} />)
+    roots.push(view.root)
+    await flush()
+    const button = view.host.querySelector('[data-action="login-wps"]')
+    expect(button).not.toBeNull()
+    await act(async () => {
+      button?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    await flush()
+    expect(view.host.querySelector('[data-wps-code]')?.textContent).toContain('RDVN-THDK')
+    expect(view.host.querySelector('a')?.getAttribute('href')).toBe('https://openapi.wps.cn/oauth2/device/verify')
+  })
+
+  it('clears a Tencent key from the form after saving', async () => {
+    const save = vi.fn(async () => ({ engine: 'tencent-lke' as const, tencentConfigured: true, region: 'ap-guangzhou' as const }))
+    const base = api(report([
+      tool('feishu', 'ready'),
+      tool('tencent-docs', 'ready'),
+      tool('wps', 'ready'),
+      tool('office', 'needs-auth', { reason: 'no-secret', engine: 'tencent-lke' }),
+    ]))
+    const view = mount(<SourcesPage t={translate} api={{
+      ...base,
+      officeSettings: async () => ({ engine: 'tencent-lke', tencentConfigured: false }),
+      setOfficeEngine: async engine => ({ engine, tencentConfigured: false }),
+      saveTencentParser: save,
+    }} />)
+    roots.push(view.root)
+    await flush()
+    const key = view.host.querySelector('[data-field="tencent-key"]') as HTMLInputElement
+    const id = view.host.querySelector('[data-field="tencent-id"]') as HTMLInputElement
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set
+      setter?.call(id, 'AKIDexample')
+      id.dispatchEvent(new Event('input', { bubbles: true }))
+      setter?.call(key, 'secret-value')
+      key.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await act(async () => {
+      view.host.querySelector('form')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    })
+    await flush()
+    expect(save).toHaveBeenCalledWith({ secretId: 'AKIDexample', secretKey: 'secret-value', region: 'ap-guangzhou' })
+    expect((view.host.querySelector('[data-field="tencent-key"]') as HTMLInputElement).value).toBe('')
+    expect(view.host.textContent).not.toContain('secret-value')
+    expect(view.host.textContent).toContain(translate('officeTencentSaved'))
+  })
 })

@@ -36,15 +36,26 @@ async function tempDir(): Promise<string> {
 
 function scriptedHttp(handler: (url: string, method: string, body?: string) => unknown): WxHttp & { urls: string[] } {
   const urls: string[] = []
+  let lastDraft: unknown
+  const answer = (url: string, method: string, body?: string) => {
+    try {
+      return handler(url, method, body)
+    } catch (error) {
+      if (!url.includes('draft/get')) throw error
+      const content = (lastDraft as { articles?: Array<{ content?: string }> } | undefined)?.articles?.[0]?.content ?? ''
+      return { news_item: [{ content }] }
+    }
+  }
   return {
     urls,
     async get(url) {
       urls.push(url)
-      return { status: 200, text: JSON.stringify(handler(url, 'GET')) }
+      return { status: 200, text: JSON.stringify(answer(url, 'GET')) }
     },
     async postJson(url, body) {
       urls.push(url)
-      return { status: 200, text: JSON.stringify(handler(url, 'POST', JSON.stringify(body))) }
+      if (url.includes('draft/add')) lastDraft = body
+      return { status: 200, text: JSON.stringify(answer(url, 'POST', JSON.stringify(body))) }
     },
     async postForm(url) {
       urls.push(url)
@@ -191,7 +202,7 @@ describe('official account roster', () => {
       accountId: accountB,
       cover: { filename: 'cover.jpg', mime: 'image/jpeg', base64: Buffer.from([0xff, 0xd8, 0xff]).toString('base64') },
     }))
-    expect(outcome.work?.receipt).toEqual({ draftId: 'DRAFT1' })
+    expect(outcome.work?.receipt).toEqual({ draftId: 'DRAFT1', fidelity: 'match' })
     expect(http.urls.some(url => url.includes(`appid=${APP_ID}`) && url.includes(`secret=${APP_SECRET}`))).toBe(true)
     expect(http.urls.some(url => url.includes(OTHER_SECRET))).toBe(false)
     expect(http.urls.join('\n')).not.toContain('draft/delete')

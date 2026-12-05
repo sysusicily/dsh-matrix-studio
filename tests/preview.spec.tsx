@@ -2,10 +2,11 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { PhonePreview, PREVIEW_SIZES, previewTheme } from '../src/shell/preview.tsx'
+import { PhonePreview, PREVIEW_SIZES } from '../src/shell/preview.tsx'
 import { serializeArticle } from '../src/shared/article.ts'
+import { articleFields } from '../src/modules/media/channels/wx/draft.ts'
 import { zh, type StudioKey } from '../src/shell/locales.ts'
-import { createBlock, type Block } from '../src/shared/work.ts'
+import { createBlock, newWork, type Block } from '../src/shared/work.ts'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -60,8 +61,11 @@ describe('phone preview', () => {
     expect(device).not.toBeNull()
     expect(device?.getAttribute('style')).toContain('375px')
     const body = view.host.querySelector('[data-preview-body]')
-    const expected = serializeArticle({ blocks: blocks(), theme: previewTheme('standard'), allowRefFallback: true })
+    const expected = serializeArticle({ blocks: blocks(), allowRefFallback: true })
     expect(body?.innerHTML).toBe(expected.html)
+    const work = newWork('wx', 'w', '春季上新')
+    work.blocks = blocks()
+    expect(articleFields(work)?.content).toBe(body?.innerHTML)
     // The same body the draft write would send.
     expect(expected.html).not.toContain('<style')
     expect(expected.html).not.toContain('class=')
@@ -73,8 +77,8 @@ describe('phone preview', () => {
     const before = view.host.querySelector('[data-preview-body]')?.innerHTML ?? ''
     await choose(view.host, '[data-preview-size]', 'large')
     const after = view.host.querySelector('[data-preview-body]')?.innerHTML ?? ''
-    expect(after).not.toBe(before)
-    expect(after).toContain('font-size:19px')
+    expect(after).toBe(before)
+    expect(view.host.querySelector('[data-device-width="375"]')?.getAttribute('style')).toContain('scale(1.118)')
     expect(blocks().map(block => block.text)).toEqual(['春季上新', '一、肩线', '肩线低了八毫米。', '- 扣位上移', '原话'])
   })
 
@@ -94,6 +98,25 @@ describe('phone preview', () => {
     roots.push(view.root)
     expect(view.host.querySelectorAll('[data-preview-size] option')).toHaveLength(3)
     expect(view.host.querySelectorAll('[data-preview-background] option')).toHaveLength(3)
+  })
+
+  it('says an outside link is ordinary text when this account cannot keep it', () => {
+    const linked = [
+      ...blocks(),
+      {
+        ...createBlock('p2', 'paragraph', '见原文'),
+        runs: [
+          { kind: 'text' as const, text: '见' },
+          { kind: 'link' as const, text: '原文', href: 'https://example.com/a' },
+        ],
+      },
+    ]
+    const view = mount(<PhonePreview t={translate} title="春季上新" blocks={linked} linksKept={false} />)
+    roots.push(view.root)
+    expect(view.host.querySelector('[data-preview="links-plain"]')?.textContent).toContain('普通文字')
+    const html = view.host.querySelector('[data-preview-body]')?.innerHTML ?? ''
+    expect(html).not.toContain('<a ')
+    expect(html).toContain('原文')
   })
 
   it('never exposes the draft over the network', () => {

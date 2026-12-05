@@ -1,5 +1,8 @@
 import type { MaterialFailure, MaterialRequest, MaterialSnapshot } from '../../shared/material.js';
+import type { OfficeEngine } from '../../shared/office.js';
 import { type Work } from '../../shared/work.js';
+import { type TencentParsePorts, type TencentParserSecret } from './office-tencent.js';
+import { type WpsParsePorts } from './office-wps.js';
 export interface MaterialServiceDeps {
     worksDir: string | undefined;
     materialsRoot: string;
@@ -28,6 +31,14 @@ export interface MaterialServiceDeps {
         endpoint: string;
         token: string;
     } | undefined;
+    /** Which local Office parser to use. Absent means the host kit. */
+    officeEngine?: () => Promise<OfficeEngine>;
+    /** Read the Tencent parser secret at call time, so a save applies to the next file. */
+    tencentSecret?: () => Promise<TencentParserSecret | undefined>;
+    /** HTTP used by the Tencent parser. Tests pass a fake. */
+    tencentHttp?: Pick<TencentParsePorts, 'post' | 'get'>;
+    /** PUT used by the Kingsoft upload. Tests pass a fake. */
+    wpsPut?: WpsParsePorts['put'];
     /** Generic page fetch, when the host composes one. */
     fetchWeb?: (url: string) => Promise<{
         markdown: string;
@@ -78,4 +89,18 @@ export declare function defaultRun(command: string, args: string[], timeoutMs: n
 }>;
 /** True when the command answers `--version` within a short budget. */
 export declare function defaultHas(command: string): Promise<boolean>;
+/** PUT one file to a presigned address. Used by the Kingsoft upload step. */
+export declare function defaultPut(url: string, body: Uint8Array, headers: Record<string, string>): Promise<{
+    ok: boolean;
+}>;
+/** POST one signed Tencent API call and return the raw body. */
+export declare function defaultTencentPost(url: string, body: string, headers: Record<string, string>): Promise<{
+    status: number;
+    body: string;
+}>;
+/** Download a Tencent result archive. */
+export declare function defaultTencentGet(url: string): Promise<{
+    status: number;
+    body: Uint8Array;
+}>;
 //# sourceMappingURL=service.d.ts.map

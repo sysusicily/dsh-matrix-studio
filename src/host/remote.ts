@@ -11,13 +11,18 @@ import { WorkStoreError, createWorkId, newWork, withAccount, withBlocks, withBri
 import { markdownToBlocks } from '../shared/markdown-blocks.js'
 import type { AdoptOutcome, VersionSummary, VersionView } from '../shared/version.js'
 import type { MaterialOutcome, MaterialRequest } from '../shared/material.js'
-import { MaterialService, defaultHas, defaultRun } from './materials/service.js'
+import { MaterialService, defaultHas, defaultPut, defaultRun, defaultTencentGet, defaultTencentPost } from './materials/service.js'
 import { listMaterials, removeMaterials, storeMaterial } from './materials/store.js'
 import type { MaterialSnapshot } from '../shared/material.js'
 import { recognizeLink } from './materials/registry.js'
 import { detectTools } from './tool-status.js'
 import type { ToolStatusReport } from '../shared/tool-status.js'
 import { hasMcpServer, readToolState, readWpsMcpToken, writeToolState } from './tool-files.js'
+import { readOfficeEngine, writeOfficeEngine } from './office-engine.js'
+import { classifyWpsAuth } from './materials/office-wps.js'
+import { WpsAuthSession } from './materials/wps-auth.js'
+import { isOfficeEngine, isTencentRegion, type OfficeSettings, type TencentParserInput, type WpsAuthView } from '../shared/office.js'
+import { ensureSecretStore, readTencentParserSecret, writeTencentParserSecret } from './secrets.js'
 import { appendVersion, listVersions, readVersion, removeVersions } from './versions.js'
 import type { WxRoster } from './wx-accounts.js'
 import { migrateWxAccounts } from './wx-migrate.js'
@@ -25,7 +30,11 @@ import { dispatchAdapter, invokeAdapter } from './adapters.js'
 import { wxAdapterFor } from './wx.js'
 import { publishXhs } from './xhs-publish.js'
 import { materialsDirectory, profileDirectory, versionsDirectory, worksDirectory } from './profile.js'
-import { ensureSecretStore } from './secrets.js'
+import { readStyleCertificate, writeStyleCertificate } from './style-certificates.js'
+import { runStyleProbe } from './style-probe.js'
+import type { StyleCertificate, StyleProbeResult } from '../shared/style-certificate.js'
+import { createFetchHttp } from '../modules/media/channels/wx/http.js'
+import { accountDirectoryFor } from './wx-directory.js'
 import { openSession, registerPatchTool } from './session.js'
 import { readWork, saveWork, WorkStore } from './store.js'
 import { turnFromPayload, unavailableTurn } from './turn.js'
@@ -131,6 +140,8 @@ export class StudioRemote extends TypertRemoteService {
   readonly versionsRoot: string
   /** True when 提出块编辑 was installed on a host tool registry. */
   readonly patchToolRegistered: boolean
+  /** The Kingsoft browser login currently in progress, if the page started one. */
+  private readonly wpsAuth = new WpsAuthSession()
 
   constructor(ctx: Context, config?: unknown) {
     super(ctx, 'studio')
@@ -313,14 +324,23 @@ export class StudioRemote extends TypertRemoteService {
     const officeKit = this.ctx.get('officeKit', false)
     const mcpManager = this.ctx.get('mcpManager', false)
     const wpsToken = this.profileDir === undefined ? undefined : await readWpsMcpToken(this.profileDir)
+    const profileDir = this.profileDir
     const report = await detectTools({
       hasOffice: async () => officeKit !== undefined,
       has: command => defaultHas(command),
       wpsMcpConfigured: async () => wpsToken !== undefined,
       tencentConnected: async () => hasMcpServer(mcpManager, 'tencent-docs'),
-      // The CLI keeps its own session; probe it rather than assuming a present
-      // binary is signed in. A slow or failing probe reports the tool as needing
-      // authorization, which is the honest state until a fetch proves otherwise.
+      officeEngine: async () => profileDir === undefined ? 'host' : readOfficeEngine(profileDir),
+      tencentConfigured: async () => {
+        if (profileDir === undefined) return false
+        return await readTencentParserSecret(profileDir) !== undefined
+      },
+      // The CLI keeps its own session. A present binary that is signed out is
+      // needs-auth, which is the state the login button is for.
+      wpsAuth: async () => {
+        const probe = await defaultRun('wps365-cli', ['-o', 'json', 'auth', 'status'], 4_000)
+        return classifyWpsAuth(probe.stdout, probe.stderr, probe.code)
+      },
       feishuSignedIn: async () => {
         const probe = await defaultRun('lark-cli', ['auth', 'status'], 4_000)
         if (probe.code !== 0) return false
@@ -337,6 +357,83 @@ export class StudioRemote extends TypertRemoteService {
     return report
   }
 
+  /** The last style probe for one account, or nothing when it has never been run. */
+  @Remote
+  async styleCertificate(accountId: string): Promise<StyleCertificate | undefined> {
+    if (this.profileDir === undefined) return undefined
+    return readStyleCertificate(this.profileDir, accountId)
+  }
+
+  /**
+   * Write the style fixture into this account's draft box and remember what survived.
+   * Saving credentials does not call this. The fixture draft is not deleted.
+   */
+  @Remote
+  async verifyStyle(accountId: string): Promise<StyleProbeResult> {
+    if (this.profileDir === undefined) throw new WorkStoreError('no-profile')
+    const credentials = await accountDirectoryFor(this.profileDir, this.store.worksDir).read(accountId)
+    if (credentials === undefined) return { ok: false, reason: 'unconfigured' }
+    const result = await runStyleProbe(createFetchHttp(), credentials, accountId)
+    if (result.certificate !== undefined) await writeStyleCertificate(this.profileDir, result.certificate)
+    return result
+  }
+
+  /** The engine choice and whether a Tencent secret exists. The secret itself stays in the file. */
+  @Remote
+  async officeSettings(): Promise<OfficeSettings> {
+    return this.readOfficeSettings()
+  }
+
+  /** Remember which local Office parser this profile uses. */
+  @Remote
+  async setOfficeEngine(engine: string): Promise<OfficeSettings> {
+    if (this.profileDir === undefined) throw new WorkStoreError('no-profile')
+    if (!isOfficeEngine(engine)) throw new WorkStoreError('invalid office engine')
+    await writeOfficeEngine(this.profileDir, engine)
+    return this.readOfficeSettings()
+  }
+
+  /**
+   * Store the Tencent parser secret beside the other profile secrets.
+   * The answer reports that it was saved, not the key.
+   */
+  @Remote
+  async saveTencentParser(input: TencentParserInput): Promise<OfficeSettings> {
+    if (this.profileDir === undefined) throw new WorkStoreError('no-profile')
+    const secretId = input.secretId.trim()
+    const secretKey = input.secretKey.trim()
+    if (secretId.length === 0 || secretKey.length === 0 || /\s/.test(secretId) || /\s/.test(secretKey)) {
+      throw new WorkStoreError('invalid tencent secret')
+    }
+    if (!isTencentRegion(input.region)) throw new WorkStoreError('invalid tencent region')
+    await writeTencentParserSecret(this.profileDir, { secretId, secretKey, region: input.region })
+    return this.readOfficeSettings()
+  }
+
+  /** Start the Kingsoft browser login and return whatever code is already printed. */
+  @Remote
+  beginWpsAuth(action: string): WpsAuthView {
+    if (action !== 'bind' && action !== 'login') throw new WorkStoreError('invalid auth action')
+    return this.wpsAuth.start(action)
+  }
+
+  /** The login the page is showing, including a code that arrived after it opened. */
+  @Remote
+  wpsAuthState(): WpsAuthView {
+    return this.wpsAuth.current()
+  }
+
+  private async readOfficeSettings(): Promise<OfficeSettings> {
+    if (this.profileDir === undefined) return { engine: 'host', tencentConfigured: false }
+    const engine = await readOfficeEngine(this.profileDir)
+    const secret = await readTencentParserSecret(this.profileDir)
+    return {
+      engine,
+      tencentConfigured: secret !== undefined,
+      ...(secret === undefined ? {} : { region: secret.region }),
+    }
+  }
+
   /** The material service for this profile. Built once per remote. */
   private materialService: MaterialService | undefined
   private materials(): MaterialService {
@@ -350,6 +447,10 @@ export class StudioRemote extends TypertRemoteService {
       materialsRoot: materialsDirectory(profileDir),
       ...(officeKit === undefined ? {} : { officeKit }),
       ...(mcp === undefined ? {} : { mcpCall: mcp }),
+      officeEngine: () => readOfficeEngine(profileDir),
+      tencentSecret: () => readTencentParserSecret(profileDir),
+      tencentHttp: { post: defaultTencentPost, get: defaultTencentGet },
+      wpsPut: defaultPut,
       // The host may not compose a web fetch; this fallback reads the response
       // and drops markup, enough for a link pasted as reference material.
       fetchWeb: (url: string) => fetchPage(url),

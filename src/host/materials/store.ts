@@ -69,8 +69,8 @@ function isKind(value: unknown): value is SourceKind {
 }
 
 function isProvider(value: unknown): value is SourceProvider {
-  return value === 'builtin' || value === 'office-kit' || value === 'feishu'
-    || value === 'tencent-docs' || value === 'wps-cli' || value === 'wps-mcp' || value === 'web-fetch'
+  return value === 'builtin' || value === 'office-kit' || value === 'office-wps' || value === 'office-tencent'
+    || value === 'feishu' || value === 'tencent-docs' || value === 'wps-cli' || value === 'wps-mcp' || value === 'web-fetch'
 }
 
 function parseSnapshot(input: unknown, workId: string): MaterialSnapshot {

@@ -10,6 +10,8 @@ import { pagesFor, type ChannelId, type Domain, type DomainId, type PageId } fro
 import { domains } from '../modules/index.js'
 import type { AcceptOutcome } from '../shared/patch.js'
 import { WORK_TITLE_MAX, type BriefInput, type Patch, type Work, type WorkStatus } from '../shared/work.js'
+import { DEFAULT_ARTICLE_THEME } from '../shared/article.js'
+import { themeForCertificate } from '../shared/style-certificate.js'
 import { diffBlocks } from '../shared/markdown-blocks.js'
 import type { VersionSummary, VersionView } from '../shared/version.js'
 import { budgetMaterials, estimatePromptChars, type MaterialExcerpt, type MaterialFailure, type MaterialRequest } from '../shared/material.js'
@@ -1460,7 +1462,7 @@ function PageBody({
           ...(confirmedVersion !== undefined ? { confirmedVersion } : {}),
         }))
         if (outcome.work !== undefined) onReplace(outcome.work)
-        if (outcome.work?.status === '已交付') {
+        if (outcome.work?.status === '已交付' || outcome.work?.status === '待复核') {
           onLoadVersions(selected.id)
           return
         }
@@ -1827,6 +1829,7 @@ function WxConfigPage({
   const [clearMini, setClearMini] = useState(false)
   const [saved, setSaved] = useState<AdapterOutcome | undefined>(() => readWxConfigView())
   const [busy, setBusy] = useState(false)
+  const [styleNote, setStyleNote] = useState<string | undefined>(undefined)
   const onLoginRef = useRef(onLogin)
   const loadTicket = useRef(0)
   onLoginRef.current = onLogin
@@ -1863,7 +1866,21 @@ function WxConfigPage({
     setAppSecret('')
     setConfirmRemove(false)
     setSaved(current => current?.reason === undefined ? current : { ...current, reason: undefined })
+    setStyleNote(undefined)
   }, [activeAccountId])
+  async function verifyStyle(): Promise<void> {
+    if (activeAccountId === undefined || api.verifyStyle === undefined) return
+    setBusy(true)
+    setStyleNote(undefined)
+    try {
+      const result = await api.verifyStyle(activeAccountId)
+      setStyleNote(result.ok ? t('styleVerified') : t('styleVerifyFailed'))
+    } catch {
+      setStyleNote(t('styleVerifyFailed'))
+    } finally {
+      setBusy(false)
+    }
+  }
   function reject(reason: string): void {
     setSaved(current => ({ ...(current ?? { status: 'denied' }), status: 'denied', loggedIn: current?.loggedIn, reason }))
   }
@@ -2045,6 +2062,19 @@ function WxConfigPage({
             <legend>{t('draftDefaults')}</legend>
             <p className="matrix-studio-hint">{t('draftAccountHint')}</p>
             <p className="matrix-studio-hint">{t('draftStop')}</p>
+            {activeAccountId !== undefined && api.verifyStyle !== undefined ? (
+              <div className="matrix-studio-field-actions">
+                <button
+                  type="button"
+                  data-action="verify-style"
+                  disabled={busy}
+                  onClick={() => { void verifyStyle() }}
+                >
+                  {t('styleVerify')}
+                </button>
+                {styleNote !== undefined ? <p data-style-note="">{styleNote}</p> : null}
+              </div>
+            ) : null}
             <label>
               <span>{t('authorLabel')}</span>
               <input aria-label={t('authorLabel')} autoComplete="off" maxLength={16} value={author} onChange={event => { setAuthor(event.target.value) }} />
@@ -2261,6 +2291,19 @@ function CreatePage({
   // A different work starts on its own current body, not the last work's
   // read-only version or its diff.
   const [versionWork, setVersionWork] = useState(work.id)
+  const [stylePreview, setStylePreview] = useState<ReturnType<typeof themeForCertificate> | undefined>(undefined)
+  useEffect(() => {
+    const accountId = work.channel === 'wx' ? work.accountId : undefined
+    if (accountId === undefined || api.styleCertificate === undefined) {
+      setStylePreview(undefined)
+      return
+    }
+    let cancel = false
+    void api.styleCertificate(accountId).then(certificate => {
+      if (!cancel) setStylePreview(themeForCertificate(DEFAULT_ARTICLE_THEME, certificate))
+    }, () => { if (!cancel) setStylePreview(undefined) })
+    return () => { cancel = true }
+  }, [api, work.channel, work.accountId])
   if (work.id !== versionWork) {
     setVersionWork(work.id)
     setReadingVersion(undefined)
@@ -2344,6 +2387,12 @@ function CreatePage({
         ...(login.fansOnlyComment !== undefined ? { fansOnlyComment: login.fansOnlyComment } : {}),
         onWrite: (cover: CoverUpload, sourceUrl: string, confirmedVersion: number | undefined, settings: { author: string; openComment: boolean; fansOnlyComment: boolean; digest: string }) => {
           void onWriteDraft(cover, sourceUrl, confirmedVersion, settings)
+        },
+        ...(stylePreview !== undefined && stylePreview.verified === false ? { styleUnverified: true } : {}),
+        onRecheck: () => {
+          void api.callAdapter('wx', 'deliver', JSON.stringify({ workId: work.id, recheck: true })).then(outcome => {
+            if (outcome.work !== undefined) onReplace(outcome.work)
+          }, () => undefined)
         },
       }
     : undefined
@@ -2443,6 +2492,7 @@ function CreatePage({
         {...(diff !== undefined ? { diff } : {})}
         materialChars={sendingChars}
         materialKey={sendingKey}
+        {...(stylePreview === undefined ? {} : { previewTheme: stylePreview.theme, linksKept: stylePreview.linksKept })}
         buildPrompt={instruction => turnPrompt({ brief: work.brief, materials, instruction })}
       />
       {work.status === '已交付' ? (

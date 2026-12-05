@@ -40,8 +40,10 @@ export interface IngestPorts {
      */
     convertOffice?: (path: string) => Promise<{
         markdown: string;
+        provider?: SourceProvider;
     } | {
         failure: MaterialFailure;
+        detail?: string;
     }>;
     /** Fetch a Feishu document through the CLI. */
     fetchFeishu?: (url: string) => Promise<{

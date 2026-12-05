@@ -3,6 +3,7 @@
  * Ordinary save writes the blocks it is given and does not bump revisions.
  */
 import type { ChannelId } from './domain.js';
+import { type InlineRun } from './inline-runs.js';
 export declare const WORK_VERSION = 1;
 export type WorkStatus = '创作中' | '待确认' | '已交付' | '待复核';
 export declare const WORK_STATUSES: readonly WorkStatus[];
@@ -44,7 +45,15 @@ export interface Block {
      * on every non-image block and on image blocks the user typed without one.
      */
     ref?: string;
+    /**
+     * Bold, italic, and links. Absent means the whole `text` is plain.
+     * Only WeChat paragraph, heading, quote, and list blocks may carry this.
+     */
+    runs?: InlineRun[];
 }
+export type { InlineRun };
+/** How a draft read-back compared with the HTML we sent. Absent on older receipts. */
+export type Fidelity = 'match' | 'mismatch' | 'unread';
 export interface Evidence {
     id: string;
     source: string;
@@ -65,6 +74,10 @@ export interface DeliveryReceipt {
      * delivered before versions existed.
      */
     version?: number;
+    /** Absent on receipts written before read-back existed. */
+    fidelity?: Fidelity;
+    /** Stable difference codes. Present only when fidelity is `mismatch`. */
+    differences?: string[];
 }
 export interface Work {
     version: typeof WORK_VERSION;
@@ -107,7 +120,7 @@ export interface SourceRef {
     provider: SourceProvider;
 }
 export type SourceKind = 'local-text' | 'local-doc' | 'image' | 'cloud-doc' | 'pasted';
-export type SourceProvider = 'builtin' | 'office-kit' | 'feishu' | 'tencent-docs' | 'wps-cli' | 'wps-mcp' | 'web-fetch';
+export type SourceProvider = 'builtin' | 'office-kit' | 'office-wps' | 'office-tencent' | 'feishu' | 'tencent-docs' | 'wps-cli' | 'wps-mcp' | 'web-fetch';
 /** A work may draw on at most this many materials. */
 export declare const SOURCE_LIMIT = 12;
 /** Count characters the way a reader counts them, not UTF-16 units. */
@@ -138,6 +151,14 @@ export declare function withEvidence(work: Work, evidence: Evidence): Work;
 export declare function withStatus(work: Work, status: WorkStatus): Work;
 /** Record a draft id and mark the work delivered. Block text and revision stay as they were. */
 export declare function withDelivery(work: Work, draftId: string, version?: number): Work;
+/**
+ * Record a draft id together with the read-back result.
+ * A failed read-back leaves the work in 待复核. A mismatch is still delivered.
+ */
+export declare function withFidelity(work: Work, draftId: string, fidelity: Fidelity, options?: {
+    version?: number;
+    differences?: readonly string[];
+}): Work;
 /** Replace the title. Block text, revision, status, and evidence stay as they were. */
 export declare function withTitle(work: Work, title: string): Work;
 /** A patch record. Creating one does not read or write a work. */

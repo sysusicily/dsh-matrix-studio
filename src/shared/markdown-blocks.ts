@@ -11,6 +11,7 @@
  * - The first short line, with no sentence punctuation, becomes `title`.
  */
 
+import { parseInline, renderInline } from './inline-runs.js'
 import { createBlock, type Block } from './work.js'
 
 export interface SplitOptions {
@@ -28,6 +29,13 @@ const ORDERED = /^\d+[.)]\s+(.*)$/
 const FENCE = /^```/
 const QUOTE = /^>\s?(.*)$/
 const TITLE_MAX = 64
+
+/** A text block with marks split out. Title and image blocks stay plain. */
+function marked(id: string, kind: string, source: string): Block {
+  const inline = parseInline(source)
+  const block = createBlock(id, kind, inline.text)
+  return inline.runs === undefined ? block : { ...block, runs: inline.runs }
+}
 
 function isTitleLike(line: string): boolean {
   const text = line.trim()
@@ -58,12 +66,15 @@ export function markdownToBlocks(markdown: string, options: SplitOptions = {}): 
     const text = paragraph.join('\n').trim()
     paragraph = []
     if (text.length === 0) return
-    if (!skipTitlePromotion && blocks.length === 0 && isTitleLike(text) && !text.includes('\n')) {
-      blocks.push(createBlock(nextId(), 'title', text))
+    const inline = parseInline(text)
+    // A first line that already has bold, italic, or a link is body text.
+    // Promoting it to a title would drop those marks.
+    if (!skipTitlePromotion && blocks.length === 0 && inline.runs === undefined && isTitleLike(text) && !text.includes('\n')) {
+      blocks.push(createBlock(nextId(), 'title', inline.text))
       skipTitlePromotion = true
       return
     }
-    blocks.push(createBlock(nextId(), 'paragraph', text))
+    blocks.push(marked(nextId(), 'paragraph', text))
   }
 
   const flushList = (): void => {
@@ -74,14 +85,14 @@ export function markdownToBlocks(markdown: string, options: SplitOptions = {}): 
     // keep the numbers a reader saw.
     items.forEach((item, position) => {
       const marker = item.ordered ? `${position + 1}. ` : '- '
-      blocks.push(createBlock(nextId(), 'list', `${marker}${item.text}`))
+      blocks.push(marked(nextId(), 'list', `${marker}${item.text}`))
     })
   }
 
   const flushQuote = (): void => {
     const text = quote.join('\n').trim()
     quote = []
-    if (text.length > 0) blocks.push(createBlock(nextId(), 'quote', text))
+    if (text.length > 0) blocks.push(marked(nextId(), 'quote', text))
   }
 
   const flushFence = (): void => {
@@ -89,6 +100,7 @@ export function markdownToBlocks(markdown: string, options: SplitOptions = {}): 
     fenceBody = []
     if (text.length === 0) return
     // WeChat renders no code highlighting; keep the words, drop the fence.
+    // Markers inside a fence stay characters, so a code sample is not restyled.
     blocks.push(createBlock(nextId(), 'paragraph', text))
   }
 
@@ -111,10 +123,10 @@ export function markdownToBlocks(markdown: string, options: SplitOptions = {}): 
       const text = (atx[2] ?? '').trim()
       if (text.length > 0) {
         if (!skipTitlePromotion && blocks.length === 0 && atx[1]?.length === 1) {
-          blocks.push(createBlock(nextId(), 'title', text))
+          blocks.push(createBlock(nextId(), 'title', parseInline(text).text))
           skipTitlePromotion = true
         } else {
-          blocks.push(createBlock(nextId(), 'heading', text))
+          blocks.push(marked(nextId(), 'heading', text))
         }
       }
       continue
@@ -125,7 +137,8 @@ export function markdownToBlocks(markdown: string, options: SplitOptions = {}): 
       const text = paragraph.join('\n').trim()
       paragraph = []
       if (text.length > 0) {
-        blocks.push(createBlock(nextId(), blocks.length === 0 && !skipTitlePromotion ? 'title' : 'heading', text))
+        const kind = blocks.length === 0 && !skipTitlePromotion ? 'title' : 'heading'
+        blocks.push(kind === 'title' ? createBlock(nextId(), 'title', parseInline(text).text) : marked(nextId(), 'heading', text))
         skipTitlePromotion = true
       }
       continue
@@ -174,13 +187,13 @@ export function markdownToBlocks(markdown: string, options: SplitOptions = {}): 
 export function blocksToMarkdown(blocks: readonly Block[]): string {
   const parts: string[] = []
   for (const block of blocks) {
-    const text = block.text.trim()
+    const text = renderInline(block.runs, block.text).trim()
     switch (block.kind) {
       case 'title': parts.push(`# ${text}`); break
       case 'heading': parts.push(`## ${text}`); break
       case 'quote': parts.push(`> ${text.replaceAll('\n', '\n> ')}`); break
       case 'list': parts.push(text); break
-      case 'image': parts.push(`![${text}](${block.ref ?? ''})`); break
+      case 'image': parts.push(`![${block.text.trim()}](${block.ref ?? ''})`); break
       case 'paragraph': parts.push(text); break
       default: break
     }

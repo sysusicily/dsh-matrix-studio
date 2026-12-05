@@ -3,6 +3,7 @@
  * Secrets are read from a vault. Search uses public web results and keeps only articles that open.
  */
 import type { ChannelAdapter } from '../../../../shared/adapter.js';
+import { type ArticleTheme } from '../../../../shared/article.js';
 import { type Work } from '../../../../shared/work.js';
 import { type WebHit } from './articles.js';
 import { type WxCredentials } from './credentials.js';
@@ -78,6 +79,14 @@ export interface WxDeps {
     currentVersion?: (work: Work) => Promise<number>;
     /** Bytes of the inline images the body references. */
     inlineImages?: (work: Work) => Promise<InlineImage[]>;
+    /**
+     * Theme this account's last probe still allows. Absent means the full theme
+     * and links are sent, and the read-back still checks the result.
+     */
+    styleForAccount?: (accountId: string | undefined) => Promise<{
+        theme: ArticleTheme;
+        linksKept: boolean;
+    }>;
 }
 export declare function createWxAdapter(deps?: WxDeps): ChannelAdapter;
 export declare const wxAdapter: ChannelAdapter;

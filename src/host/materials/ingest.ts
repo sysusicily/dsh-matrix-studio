@@ -38,7 +38,7 @@ export interface IngestPorts {
    * Convert an Office document to text, or a spreadsheet to CSV.
    * Undefined when the Office kit is not available on this host.
    */
-  convertOffice?: (path: string) => Promise<{ markdown: string } | { failure: MaterialFailure }>
+  convertOffice?: (path: string) => Promise<{ markdown: string; provider?: SourceProvider } | { failure: MaterialFailure; detail?: string }>
   /** Fetch a Feishu document through the CLI. */
   fetchFeishu?: (url: string) => Promise<{ markdown: string; title?: string } | { failure: MaterialFailure; detail?: string }>
   /** Fetch a Tencent document through the registered MCP server. */
@@ -138,14 +138,23 @@ async function localDoc(ports: IngestPorts, path: string): Promise<IngestResult>
   } catch {
     return { ok: false, failure: 'failed' }
   }
-  if ('failure' in converted) return { ok: false, failure: converted.failure }
+  if ('failure' in converted) {
+    return {
+      ok: false,
+      failure: converted.failure,
+      ...(converted.detail === undefined ? {} : { detail: converted.detail }),
+    }
+  }
   const markdown = converted.markdown.trim()
   if (markdown.length === 0) return { ok: false, failure: 'unsupported-format' }
+  const provider = converted.provider === 'office-wps' || converted.provider === 'office-tencent'
+    ? converted.provider
+    : 'office-kit'
   return {
     ok: true,
     material: {
       kind: 'local-doc',
-      provider: 'office-kit',
+      provider,
       title: baseName(path),
       origin: `file://${path}`,
       markdown: markdown.slice(0, MATERIAL_BODY_MAX),

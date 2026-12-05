@@ -37,15 +37,26 @@ async function tempDir(): Promise<string> {
 
 function scriptedHttp(handler: (url: string, method: string, body?: string) => unknown): WxHttp & { urls: string[] } {
   const urls: string[] = []
+  let lastDraft: unknown
+  const answer = (url: string, method: string, body?: string) => {
+    try {
+      return handler(url, method, body)
+    } catch (error) {
+      if (!url.includes('draft/get')) throw error
+      const content = (lastDraft as { articles?: Array<{ content?: string }> } | undefined)?.articles?.[0]?.content ?? ''
+      return { news_item: [{ content }] }
+    }
+  }
   return {
     urls,
     async get(url) {
       urls.push(url)
-      return { status: 200, text: JSON.stringify(handler(url, 'GET')) }
+      return { status: 200, text: JSON.stringify(answer(url, 'GET')) }
     },
     async postJson(url, body) {
       urls.push(url)
-      return { status: 200, text: JSON.stringify(handler(url, 'POST', JSON.stringify(body))) }
+      if (url.includes('draft/add')) lastDraft = body
+      return { status: 200, text: JSON.stringify(answer(url, 'POST', JSON.stringify(body))) }
     },
     async postForm(url) {
       urls.push(url)
@@ -201,12 +212,13 @@ describe('wechat channel', () => {
       cover: { filename: 'cover.jpg', mime: 'image/jpeg', base64: Buffer.from([0xff, 0xd8, 0xff]).toString('base64') },
     }))
     expect(outcome.work?.status).toBe('已交付')
-    expect(outcome.work?.receipt).toEqual({ draftId: 'DRAFT1' })
+    expect(outcome.work?.receipt).toEqual({ draftId: 'DRAFT1', fidelity: 'match' })
     expect(outcome.work?.blocks.map(block => block.revision)).toEqual([1, 1, 1])
     expect(http.urls.map(url => url.split('?')[0])).toEqual([
       'https://api.weixin.qq.com/cgi-bin/token',
       'https://api.weixin.qq.com/cgi-bin/material/add_material',
       'https://api.weixin.qq.com/cgi-bin/draft/add',
+      'https://api.weixin.qq.com/cgi-bin/draft/get',
     ])
     expect(http.urls.join('\n')).not.toContain('message/mass')
     expect(http.urls.join('\n')).not.toContain('freepublish')

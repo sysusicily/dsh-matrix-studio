@@ -4,7 +4,9 @@
  */
 
 import type { AdapterNote, AdapterOutcome, ChannelAdapter, WxAccountSummary } from '../../../../shared/adapter.js'
-import { withDelivery, type Work } from '../../../../shared/work.js'
+import { compareHtml } from '../../../../shared/style-fingerprint.js'
+import { DEFAULT_ARTICLE_THEME, type ArticleTheme } from '../../../../shared/article.js'
+import { withFidelity, type Work } from '../../../../shared/work.js'
 import { cacheFrom, collectBoard } from './board.js'
 import {
   articleFromHtml,
@@ -18,9 +20,11 @@ import {
   addDraft,
   articleFields,
   coverFromPayload,
+  readDraft,
   resolveSourceUrl,
   unresolvedImages,
   uploadCover,
+  withHostedImageRefs,
   withSourceUrl,
   type InlineImage,
 } from './draft.js'
@@ -92,6 +96,11 @@ export interface WxDeps {
   currentVersion?: (work: Work) => Promise<number>
   /** Bytes of the inline images the body references. */
   inlineImages?: (work: Work) => Promise<InlineImage[]>
+  /**
+   * Theme this account's last probe still allows. Absent means the full theme
+   * and links are sent, and the read-back still checks the result.
+   */
+  styleForAccount?: (accountId: string | undefined) => Promise<{ theme: ArticleTheme; linksKept: boolean }>
 }
 
 /** The official draft box bounds the author field. */
@@ -342,15 +351,14 @@ async function deliverDraft(deps: WxDeps, http: WxHttp, payload: string): Promis
     digest?: unknown
     openComment?: unknown
     fansOnlyComment?: unknown
+    recheck?: unknown
   }
   try {
     request = JSON.parse(payload) as typeof request
   } catch {
     return { status: 'failed', failure: 'failed' }
   }
-  if (request.pending === true) return denied('pending')
-  const cover = coverFromPayload(request.cover)
-  if (cover === undefined) return denied('cover')
+  if (request.pending === true && request.recheck !== true) return denied('pending')
   if (typeof request.workId !== 'string' || deps.works === undefined) return { status: 'failed', failure: 'failed' }
   let work: Work
   try {
@@ -363,7 +371,14 @@ async function deliverDraft(deps: WxDeps, http: WxHttp, payload: string): Promis
   // Both 创作中 (a work with a body but no adoption) and 待确认 are writable, so
   // a work created before the pipeline still delivers exactly as it did before.
   if (work.status === '已交付') return { status: 'stopped', failure: 'failed', work }
-  if (work.status === '待复核') return denied('pending', undefined, work.status)
+  if (work.status === '待复核') {
+    if (request.recheck === true && work.receipt?.fidelity === 'unread' && work.receipt.draftId.length > 0) {
+      return recheckDraft(deps, http, work)
+    }
+    return denied('pending', undefined, work.status)
+  }
+  const cover = coverFromPayload(request.cover)
+  if (cover === undefined) return denied('cover')
 
   // The version the user confirmed must still be the body on disk. This is the
   // only cheap defence against "looked at v3, sent v4".
@@ -373,7 +388,8 @@ async function deliverDraft(deps: WxDeps, http: WxHttp, payload: string): Promis
     return { status: 'denied', reason: 'stale-version', work, detail: `v${version} → v${current}` }
   }
 
-  const fields = articleFields(work, digestOverride(request.digest))
+  const presentation = await presentationFor(deps, work)
+  const fields = articleFields(work, digestOverride(request.digest), presentation)
   if (fields === undefined) return denied('empty', undefined)
   if (fields.warnings.includes('title-too-long')) return denied('title-long')
   if (fields.warnings.includes('digest-truncated')) return denied('digest-long')
@@ -388,7 +404,7 @@ async function deliverDraft(deps: WxDeps, http: WxHttp, payload: string): Promis
   const override = typeof request.contentSourceUrl === 'string' ? request.contentSourceUrl : ''
   const sourceUrl = resolveSourceUrl(work, override, settings)
   const typed = normalizeSourceUrl(override)
-  const drafting = typed.length > 0 ? withSourceUrl(work, typed) : work
+  const sourced = typed.length > 0 ? withSourceUrl(work, typed) : work
   const credentials = resolved.credentials
   if (credentials === undefined) return denied('unconfigured')
   // Only the author actually being sent is checked; the stored default may
@@ -409,6 +425,8 @@ async function deliverDraft(deps: WxDeps, http: WxHttp, payload: string): Promis
     : (() => {
       const article = serializeArticle({
         blocks: work.blocks,
+        theme: presentation.theme,
+        ...(presentation.linksKept ? {} : { linksKept: false }),
         imageUrl: block => inline.urls.get(block.id),
         ...(digestOverride(request.digest) === undefined ? {} : { digest: digestOverride(request.digest) }),
       })
@@ -421,6 +439,7 @@ async function deliverDraft(deps: WxDeps, http: WxHttp, payload: string): Promis
     })()
   // A block whose image could not be resolved arrives here as a caption only.
   // Refuse rather than publish a draft with a hole in it, naming the block.
+  const drafting = withHostedImageRefs(sourced, inline.urls)
   if (withImages.warnings.includes('image-missing-url')) {
     const missing = unresolvedImages(work.blocks, inline.urls).map(block => block.id).join(', ')
     return { ...denied('image', credentials, missing.length > 0 ? `image has no uploaded url: ${missing}` : 'an image has no uploaded url'), work }
@@ -436,13 +455,62 @@ async function deliverDraft(deps: WxDeps, http: WxHttp, payload: string): Promis
   if (!draft.ok) return { ...denied(draft.code, credentials, draft.detail), work }
   // Pin the version the draft was written from: pruning must keep it.
   const written = version ?? current
+  const read = await readDraft(http, token.accessToken, draft.draftId)
+  const fidelity = read.ok ? compareHtml(withImages.content, read.content) : undefined
   let saved: Work
   try {
-    saved = await deps.works.save(withDelivery(drafting, draft.draftId, written))
+    saved = await deps.works.save(read.ok
+      ? withFidelity(drafting, draft.draftId, fidelity?.match === true ? 'match' : 'mismatch', {
+        ...(written === undefined ? {} : { version: written }),
+        ...(fidelity?.match === true ? {} : { differences: fidelity?.codes ?? [] }),
+      })
+      : withFidelity(drafting, draft.draftId, 'unread', written === undefined ? {} : { version: written }))
   } catch {
     return { status: 'failed', failure: 'failed', work }
   }
   return { status: 'ready', loggedIn: true, reason: 'ok', work: saved, ...masks(credentials) }
+}
+
+/** A draft is already in the box. Read it again and do not create a second one. */
+async function recheckDraft(deps: WxDeps, http: WxHttp, work: Work): Promise<AdapterOutcome> {
+  const draftId = work.receipt?.draftId
+  if (draftId === undefined || deps.works === undefined) return { status: 'failed', failure: 'failed', work }
+  const resolved = await credentialsForDelivery(deps, work)
+  const credentials = resolved.credentials
+  if (credentials === undefined) return denied('unconfigured')
+  const token = await fetchToken(http, credentials)
+  if (!token.ok) return { ...denied(token.code, credentials, token.detail), work }
+  const presentation = await presentationFor(deps, work)
+  const fields = articleFields(work, undefined, presentation)
+  if (fields === undefined) return denied('empty', undefined, undefined)
+  const read = await readDraft(http, token.accessToken, draftId)
+  if (!read.ok) {
+    return { status: 'ready', loggedIn: true, reason: 'ok', work, ...masks(credentials) }
+  }
+  const fidelity = compareHtml(fields.content, read.content)
+  let saved: Work
+  try {
+    saved = await deps.works.save(withFidelity(
+      work,
+      draftId,
+      fidelity.match ? 'match' : 'mismatch',
+      {
+        ...(work.receipt?.version === undefined ? {} : { version: work.receipt.version }),
+        ...(fidelity.match ? {} : { differences: fidelity.codes }),
+      },
+    ))
+  } catch {
+    return { status: 'failed', failure: 'failed', work }
+  }
+  return { status: 'ready', loggedIn: true, reason: 'ok', work: saved, ...masks(credentials) }
+}
+
+async function presentationFor(
+  deps: WxDeps,
+  work: Work,
+): Promise<{ theme: ArticleTheme; linksKept: boolean }> {
+  if (deps.styleForAccount === undefined) return { theme: DEFAULT_ARTICLE_THEME, linksKept: true }
+  return deps.styleForAccount(work.accountId)
 }
 
 /**

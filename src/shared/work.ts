@@ -4,6 +4,7 @@
  */
 
 import type { ChannelId } from './domain.js'
+import { parseStoredRuns, runsAllowed, type InlineRun } from './inline-runs.js'
 
 export const WORK_VERSION = 1
 
@@ -58,7 +59,17 @@ export interface Block {
    * on every non-image block and on image blocks the user typed without one.
    */
   ref?: string
+  /**
+   * Bold, italic, and links. Absent means the whole `text` is plain.
+   * Only WeChat paragraph, heading, quote, and list blocks may carry this.
+   */
+  runs?: InlineRun[]
 }
+
+export type { InlineRun }
+
+/** How a draft read-back compared with the HTML we sent. Absent on older receipts. */
+export type Fidelity = 'match' | 'mismatch' | 'unread'
 
 export interface Evidence {
   id: string
@@ -82,6 +93,10 @@ export interface DeliveryReceipt {
    * delivered before versions existed.
    */
   version?: number
+  /** Absent on receipts written before read-back existed. */
+  fidelity?: Fidelity
+  /** Stable difference codes. Present only when fidelity is `mismatch`. */
+  differences?: string[]
 }
 
 export interface Work {
@@ -128,7 +143,7 @@ export interface SourceRef {
 
 export type SourceKind = 'local-text' | 'local-doc' | 'image' | 'cloud-doc' | 'pasted'
 
-export type SourceProvider = 'builtin' | 'office-kit' | 'feishu' | 'tencent-docs' | 'wps-cli' | 'wps-mcp' | 'web-fetch'
+export type SourceProvider = 'builtin' | 'office-kit' | 'office-wps' | 'office-tencent' | 'feishu' | 'tencent-docs' | 'wps-cli' | 'wps-mcp' | 'web-fetch'
 
 /** A work may draw on at most this many materials. */
 export const SOURCE_LIMIT = 12
@@ -215,6 +230,29 @@ export function withDelivery(work: Work, draftId: string, version?: number): Wor
     receipt: {
       draftId: readDraftId(draftId),
       ...(version !== undefined && Number.isInteger(version) && version >= 1 ? { version } : {}),
+    },
+  }
+}
+
+/**
+ * Record a draft id together with the read-back result.
+ * A failed read-back leaves the work in 待复核. A mismatch is still delivered.
+ */
+export function withFidelity(
+  work: Work,
+  draftId: string,
+  fidelity: Fidelity,
+  options: { version?: number; differences?: readonly string[] } = {},
+): Work {
+  const version = options.version
+  const differences = fidelity === 'mismatch' ? [...(options.differences ?? [])] : []
+  return {
+    ...withStatus(work, fidelity === 'unread' ? '待复核' : '已交付'),
+    receipt: {
+      draftId: readDraftId(draftId),
+      ...(version !== undefined && Number.isInteger(version) && version >= 1 ? { version } : {}),
+      fidelity,
+      ...(differences.length > 0 ? { differences } : {}),
     },
   }
 }
@@ -389,7 +427,7 @@ function parseSources(value: unknown): SourceRef[] {
   if (value.length > SOURCE_LIMIT) throw new WorkStoreError('too many sources')
   const kinds = new Set<SourceKind>(['local-text', 'local-doc', 'image', 'cloud-doc', 'pasted'])
   const providers = new Set<SourceProvider>([
-    'builtin', 'office-kit', 'feishu', 'tencent-docs', 'wps-cli', 'wps-mcp', 'web-fetch',
+    'builtin', 'office-kit', 'office-wps', 'office-tencent', 'feishu', 'tencent-docs', 'wps-cli', 'wps-mcp', 'web-fetch',
   ])
   const seen = new Set<string>()
   return value.map(item => {
@@ -434,15 +472,29 @@ function parseReceipt(value: unknown): DeliveryReceipt {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) {
     throw new WorkStoreError('invalid receipt')
   }
-  const raw = value as { draftId?: unknown; version?: unknown }
+  const raw = value as { draftId?: unknown; version?: unknown; fidelity?: unknown; differences?: unknown }
   if (typeof raw.draftId !== 'string') throw new WorkStoreError('invalid receipt')
   const version = raw.version
   if (version !== undefined && (typeof version !== 'number' || !Number.isInteger(version) || version < 1)) {
     throw new WorkStoreError('invalid receipt')
   }
+  const fidelity = raw.fidelity
+  if (fidelity !== undefined && fidelity !== 'match' && fidelity !== 'mismatch' && fidelity !== 'unread') {
+    throw new WorkStoreError('invalid receipt')
+  }
+  let differences: string[] | undefined
+  if (raw.differences !== undefined) {
+    if (fidelity !== 'mismatch' || !Array.isArray(raw.differences)) throw new WorkStoreError('invalid receipt')
+    if (raw.differences.some(item => typeof item !== 'string' || item.length === 0)) {
+      throw new WorkStoreError('invalid receipt')
+    }
+    differences = raw.differences as string[]
+  }
   return {
     draftId: readDraftId(raw.draftId),
     ...(version === undefined ? {} : { version }),
+    ...(fidelity === undefined ? {} : { fidelity }),
+    ...(differences === undefined ? {} : { differences }),
   }
 }
 
@@ -478,12 +530,22 @@ function parseBlocks(value: unknown, channel: ChannelId): Block[] {
     if (typeof raw.text !== 'string') throw new WorkStoreError('invalid block text')
     if (raw.ref !== undefined && typeof raw.ref !== 'string') throw new WorkStoreError('invalid block ref')
     const ref = typeof raw.ref === 'string' ? raw.ref.trim() : ''
+    if (raw.runs !== undefined && !runsAllowed(channel, raw.kind)) throw new WorkStoreError('invalid runs')
+    let runs: ReturnType<typeof parseStoredRuns> | undefined
+    if (raw.runs !== undefined) {
+      try {
+        runs = parseStoredRuns(raw.runs, raw.text)
+      } catch {
+        throw new WorkStoreError('invalid runs')
+      }
+    }
     return {
       id,
       kind: raw.kind,
       revision: raw.revision,
       text: raw.text,
       ...(ref.length > 0 ? { ref } : {}),
+      ...(runs === undefined ? {} : { runs }),
     }
   })
 }

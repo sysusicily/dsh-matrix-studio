@@ -6,6 +6,7 @@ import { type ReactNode } from 'react';
 import { type AcceptOutcome, type Selection, type TurnResult } from '../shared/patch.js';
 import type { Patch, Work } from '../shared/work.js';
 import type { MirrorPort } from './mirror-port.js';
+import type { ArticleTheme } from '../shared/article.js';
 import type { VersionSummary } from '../shared/version.js';
 import type { StudioKey } from './locales.js';
 type Translate = (key: StudioKey, params?: Record<string, unknown>) => string;
@@ -50,8 +51,18 @@ export interface WxDraftControls {
         fansOnlyComment: boolean;
         digest: string;
     }) => void;
+    /** This account has no current style probe. The write stays available. */
+    styleUnverified?: boolean;
+    /** Read the draft that is already in the box. Does not write another. */
+    onRecheck?: () => void;
 }
-export declare function CreationCanvas({ t, work, title, actions, completeTurn, onAccept, publish, wxDraft, mirror, buildPrompt, versions, versionsLoading, versionsError, currentVersion, readingVersion, comparingVersion, onReadVersion, onRestoreVersion, onCompareVersion, onAdopt, onRebuildSession, reading, diff, materialChars, materialKey, }: {
+/** The sentence after a write: clean, not yet checked, or checked and different. */
+export declare function DraftReceipt({ t, work, onRecheck, }: {
+    t: Translate;
+    work: Work;
+    onRecheck?: () => void;
+}): ReactNode;
+export declare function CreationCanvas({ t, work, title, actions, completeTurn, onAccept, publish, wxDraft, mirror, buildPrompt, versions, versionsLoading, versionsError, currentVersion, readingVersion, comparingVersion, onReadVersion, onRestoreVersion, onCompareVersion, onAdopt, onRebuildSession, reading, diff, materialChars, materialKey, previewTheme, linksKept, }: {
     t: Translate;
     work: Work;
     title: string;
@@ -96,6 +107,10 @@ export declare function CreationCanvas({ t, work, title, actions, completeTurn, 
     materialChars?: number | undefined;
     /** Identifies the current material set, so a change asks again. */
     materialKey?: string | undefined;
+    /** Theme the draft write will use. The frame scale does not change this. */
+    previewTheme?: ArticleTheme;
+    /** False when this account's probe showed that links do not survive. */
+    linksKept?: boolean;
 }): ReactNode;
 export {};
 //# sourceMappingURL=canvas.d.ts.map

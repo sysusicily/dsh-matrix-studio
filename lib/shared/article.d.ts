@@ -49,6 +49,11 @@ export interface ArticleInput {
     allowRefFallback?: boolean;
     /** Explicit digest override, for example the gate's summary field. */
     digest?: string;
+    /**
+     * When false, link marks are written as plain text. An account whose probe
+     * showed that links do not survive uses this so the preview matches the send.
+     */
+    linksKept?: boolean;
 }
 export interface Article {
     title: string;
@@ -67,6 +72,8 @@ export declare function sliceChars(value: string, max: number): string;
  * the official editor loses <ul>/<ol>, so every item is a padded section with a
  * hanging indent and the original marker as text.
  */
+/** Keep allowlisted declarations. A token with no colon is returned unchanged. */
+export declare function styleWithinTable(style: string): string;
 export declare function serializeList(text: string, theme: ArticleTheme): string;
 /**
  * Serialize a work's blocks into the official draft body.

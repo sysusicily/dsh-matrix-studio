@@ -24,17 +24,28 @@ afterEach(async () => {
 function scriptedHttp(handler: (url: string, method: string, body?: string) => unknown): WxHttp & { urls: string[]; bodies: Array<{ url: string; body: unknown }> } {
   const urls: string[] = []
   const bodies: Array<{ url: string; body: unknown }> = []
+  let lastDraft: unknown
+  const answer = (url: string, method: string, body?: string) => {
+    try {
+      return handler(url, method, body)
+    } catch (error) {
+      if (!url.includes('draft/get')) throw error
+      const content = (lastDraft as { articles?: Array<{ content?: string }> } | undefined)?.articles?.[0]?.content ?? ''
+      return { news_item: [{ content }] }
+    }
+  }
   return {
     urls,
     bodies,
     async get(url) {
       urls.push(url)
-      return { status: 200, text: JSON.stringify(handler(url, 'GET')) }
+      return { status: 200, text: JSON.stringify(answer(url, 'GET')) }
     },
     async postJson(url, body) {
       urls.push(url)
       bodies.push({ url, body })
-      return { status: 200, text: JSON.stringify(handler(url, 'POST', JSON.stringify(body))) }
+      if (url.includes('draft/add')) lastDraft = body
+      return { status: 200, text: JSON.stringify(answer(url, 'POST', JSON.stringify(body))) }
     },
     async postForm(url) {
       urls.push(url)

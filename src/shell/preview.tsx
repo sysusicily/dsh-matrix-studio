@@ -21,7 +21,8 @@ export type PreviewSize = typeof PREVIEW_SIZES[number]
 export const PREVIEW_BACKGROUNDS = ['white', 'paper', 'dark'] as const
 export type PreviewBackground = typeof PREVIEW_BACKGROUNDS[number]
 
-const SIZE_PX: Record<PreviewSize, number> = { small: 15, standard: 17, large: 19 }
+/** Frame scale only. The article HTML stays on the theme that will be sent. */
+const SIZE_SCALE: Record<PreviewSize, string> = { small: '0.882', standard: '1', large: '1.118' }
 
 const BACKGROUND: Record<PreviewBackground, { page: string; ink: string }> = {
   white: { page: '#ffffff', ink: '#333333' },
@@ -41,42 +42,30 @@ const BACKGROUND_LABEL: Record<PreviewBackground, StudioKey> = {
   dark: 'previewDark',
 }
 
-/**
- * A theme whose body size follows the preview setting. Headings, quotes, and
- * captions keep their reading scale, so a size change reflows rather than
- * rescaling the typography.
- */
-export function previewTheme(size: PreviewSize): ArticleTheme {
-  const px = SIZE_PX[size]
-  const scale = px / SIZE_PX.standard
-  return {
-    ...DEFAULT_ARTICLE_THEME,
-    body: `font-size:${px}px;line-height:1.75;margin:0 0 1.2em;`,
-    list: `margin:0 0 .6em;padding-left:1.4em;text-indent:-1.4em;font-size:${px}px;line-height:1.75;`,
-    heading: `font-size:${Math.round(20 * scale)}px;line-height:1.4;font-weight:600;margin:1.6em 0 .6em;`,
-    quote: `margin:0 0 1.2em;padding:2px 0 2px 12px;border-left:3px solid #ddd;font-size:${Math.round(16 * scale)}px;`,
-  }
-}
-
 export interface PhonePreviewProps {
   t: Translate
   title: string
   blocks: readonly Block[]
   /** Resolve an image block to something the frame can draw. */
   imageUrl?: ((block: Block) => string | undefined) | undefined
+  /** The theme the draft write will use. Defaults to the full reading theme. */
+  theme?: ArticleTheme
+  /** When false, links are drawn as text, matching an account that cannot keep them. */
+  linksKept?: boolean
 }
 
 /**
  * The device frame. Font size and background live in this component's state,
  * so a reload returns to the defaults and the work is never touched.
  */
-export function PhonePreview({ t, title, blocks, imageUrl }: PhonePreviewProps): ReactNode {
+export function PhonePreview({ t, title, blocks, imageUrl, theme, linksKept = true }: PhonePreviewProps): ReactNode {
   const [size, setSize] = useState<PreviewSize>('standard')
   const [background, setBackground] = useState<PreviewBackground>('white')
   const colors = BACKGROUND[background]
   const article = serializeArticle({
     blocks,
-    theme: previewTheme(size),
+    theme: theme ?? DEFAULT_ARTICLE_THEME,
+    ...(linksKept ? {} : { linksKept: false }),
     // The preview may draw a local path; the draft write may not.
     allowRefFallback: true,
     ...(imageUrl === undefined ? {} : { imageUrl }),
@@ -112,12 +101,20 @@ export function PhonePreview({ t, title, blocks, imageUrl }: PhonePreviewProps):
           </select>
         </label>
         <span className="matrix-studio-hint">{t('previewHint')}</span>
+        {linksKept ? null : <p className="matrix-studio-hint" data-preview="links-plain">{t('linksPlain')}</p>}
       </div>
       <div
         className="matrix-studio-device"
         data-device-width="375"
         data-preview-paper={background}
-        style={{ width: '375px', background: colors.page, color: colors.ink }}
+        data-preview-scale={size}
+        style={{
+          width: '375px',
+          background: colors.page,
+          color: colors.ink,
+          transform: `scale(${SIZE_SCALE[size]})`,
+          transformOrigin: 'top center',
+        }}
       >
         <div className="matrix-studio-device-notch" aria-hidden="true" />
         <p className="matrix-studio-device-title" style={{ color: colors.ink }}>{article.title.length > 0 ? article.title : title}</p>

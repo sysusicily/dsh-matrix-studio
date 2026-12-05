@@ -17,23 +17,21 @@ export type PreviewSize = typeof PREVIEW_SIZES[number];
 /** The three backgrounds the frame offers. Only the preview uses them. */
 export declare const PREVIEW_BACKGROUNDS: readonly ["white", "paper", "dark"];
 export type PreviewBackground = typeof PREVIEW_BACKGROUNDS[number];
-/**
- * A theme whose body size follows the preview setting. Headings, quotes, and
- * captions keep their reading scale, so a size change reflows rather than
- * rescaling the typography.
- */
-export declare function previewTheme(size: PreviewSize): ArticleTheme;
 export interface PhonePreviewProps {
     t: Translate;
     title: string;
     blocks: readonly Block[];
     /** Resolve an image block to something the frame can draw. */
     imageUrl?: ((block: Block) => string | undefined) | undefined;
+    /** The theme the draft write will use. Defaults to the full reading theme. */
+    theme?: ArticleTheme;
+    /** When false, links are drawn as text, matching an account that cannot keep them. */
+    linksKept?: boolean;
 }
 /**
  * The device frame. Font size and background live in this component's state,
  * so a reload returns to the defaults and the work is never touched.
  */
-export declare function PhonePreview({ t, title, blocks, imageUrl }: PhonePreviewProps): ReactNode;
+export declare function PhonePreview({ t, title, blocks, imageUrl, theme, linksKept }: PhonePreviewProps): ReactNode;
 export {};
 //# sourceMappingURL=preview.d.ts.map

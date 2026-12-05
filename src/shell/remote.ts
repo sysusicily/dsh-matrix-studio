@@ -9,6 +9,9 @@ import type { AcceptOutcome, Selection, TurnResult } from '../shared/patch.js'
 import type { AdoptOutcome, VersionSummary, VersionView } from '../shared/version.js'
 import type { MaterialOutcome, MaterialRequest, MaterialSnapshot } from '../shared/material.js'
 import type { ToolStatusReport } from '../shared/tool-status.js'
+import type { OfficeSettings, TencentParserInput, WpsAuthView } from '../shared/office.js'
+import type { StyleCertificate, StyleProbeResult } from '../shared/style-certificate.js'
+import { isTencentRegion } from '../shared/office.js'
 
 /** What `resolveLink` answers: the provider, or that the link is not a document. */
 export interface LinkResolution {
@@ -52,6 +55,13 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
     'studio/listMaterials'(workId: string, signal?: AbortSignal): Promise<RemoteResult<MaterialSnapshot[]>>
     'studio/resolveLink'(url: string, signal?: AbortSignal): Promise<RemoteResult<LinkResolution>>
     'studio/toolStatus'(signal?: AbortSignal): Promise<RemoteResult<ToolStatusReport>>
+    'studio/styleCertificate'(accountId: string, signal?: AbortSignal): Promise<RemoteResult<StyleCertificate | undefined>>
+    'studio/verifyStyle'(accountId: string, signal?: AbortSignal): Promise<RemoteResult<StyleProbeResult>>
+    'studio/officeSettings'(signal?: AbortSignal): Promise<RemoteResult<OfficeSettings>>
+    'studio/setOfficeEngine'(engine: string, signal?: AbortSignal): Promise<RemoteResult<OfficeSettings>>
+    'studio/saveTencentParser'(input: TencentParserInput, signal?: AbortSignal): Promise<RemoteResult<OfficeSettings>>
+    'studio/beginWpsAuth'(action: string, signal?: AbortSignal): Promise<RemoteResult<WpsAuthView>>
+    'studio/wpsAuthState'(signal?: AbortSignal): Promise<RemoteResult<WpsAuthView>>
     'studio/restoreVersion'(
       workId: string,
       n: number,
@@ -146,6 +156,20 @@ const briefCodec = strictCodec('matrix-studio#BriefInput', (value): BriefInput =
     ...(text('tone') === undefined ? {} : { tone: text('tone') }),
     ...(text('length') === undefined ? {} : { length: text('length') }),
   }
+})
+
+const tencentParserCodec = strictCodec('matrix-studio#TencentParserInput', (value): TencentParserInput => {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error('matrix-studio: tencent parser input must be an object')
+  }
+  const raw = value as Record<string, unknown>
+  if (typeof raw.secretId !== 'string' || typeof raw.secretKey !== 'string') {
+    throw new Error('matrix-studio: tencent parser secret is missing')
+  }
+  if (typeof raw.region !== 'string' || !isTencentRegion(raw.region)) {
+    throw new Error('matrix-studio: tencent parser region is invalid')
+  }
+  return { secretId: raw.secretId, secretKey: raw.secretKey, region: raw.region }
 })
 
 const materialRequestCodec = strictCodec('matrix-studio#MaterialRequest', (value): MaterialRequest => {
@@ -365,6 +389,79 @@ export const studioRemote: TypertRemoteContribution = {
     parameters: [],
     cancellation: { parameter: 'signal' },
     result: identity('matrix-studio#ToolStatusReport'),
+  }, {
+    id: 'matrix-studio#studio/styleCertificate',
+    service: 'studio',
+    namespace: 'studio',
+    method: 'styleCertificate',
+    invocation: { kind: 'direct' },
+    parameters: [
+      { name: 'accountId', wire: 'accountId', source: 'json', codec: stringCodec },
+    ],
+    cancellation: { parameter: 'signal' },
+    result: identity('matrix-studio#StyleCertificateOrNone'),
+  }, {
+    id: 'matrix-studio#studio/verifyStyle',
+    service: 'studio',
+    namespace: 'studio',
+    method: 'verifyStyle',
+    invocation: { kind: 'direct' },
+    parameters: [
+      { name: 'accountId', wire: 'accountId', source: 'json', codec: stringCodec },
+    ],
+    cancellation: { parameter: 'signal' },
+    result: identity('matrix-studio#StyleProbeResult'),
+  }, {
+    id: 'matrix-studio#studio/officeSettings',
+    service: 'studio',
+    namespace: 'studio',
+    method: 'officeSettings',
+    invocation: { kind: 'direct' },
+    parameters: [],
+    cancellation: { parameter: 'signal' },
+    result: identity('matrix-studio#OfficeSettings'),
+  }, {
+    id: 'matrix-studio#studio/setOfficeEngine',
+    service: 'studio',
+    namespace: 'studio',
+    method: 'setOfficeEngine',
+    invocation: { kind: 'direct' },
+    parameters: [
+      { name: 'engine', wire: 'engine', source: 'json', codec: stringCodec },
+    ],
+    cancellation: { parameter: 'signal' },
+    result: identity('matrix-studio#OfficeSettings'),
+  }, {
+    id: 'matrix-studio#studio/saveTencentParser',
+    service: 'studio',
+    namespace: 'studio',
+    method: 'saveTencentParser',
+    invocation: { kind: 'direct' },
+    parameters: [
+      { name: 'input', wire: 'input', source: 'json', codec: tencentParserCodec },
+    ],
+    cancellation: { parameter: 'signal' },
+    result: identity('matrix-studio#OfficeSettings'),
+  }, {
+    id: 'matrix-studio#studio/beginWpsAuth',
+    service: 'studio',
+    namespace: 'studio',
+    method: 'beginWpsAuth',
+    invocation: { kind: 'direct' },
+    parameters: [
+      { name: 'action', wire: 'action', source: 'json', codec: stringCodec },
+    ],
+    cancellation: { parameter: 'signal' },
+    result: identity('matrix-studio#WpsAuthView'),
+  }, {
+    id: 'matrix-studio#studio/wpsAuthState',
+    service: 'studio',
+    namespace: 'studio',
+    method: 'wpsAuthState',
+    invocation: { kind: 'direct' },
+    parameters: [],
+    cancellation: { parameter: 'signal' },
+    result: identity('matrix-studio#WpsAuthView'),
   }, {
     id: 'matrix-studio#studio/renameWork',
     service: 'studio',

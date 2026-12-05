@@ -7,6 +7,9 @@
  * Pure: no filesystem, no network, no clock.
  */
 
+import type { InlineRun } from './inline-runs.js'
+import { isHttpUrl } from './inline-runs.js'
+import { STYLE_PROPERTIES } from './style-fingerprint.js'
 import type { Block } from './work.js'
 
 /** Field limits the official draft box enforces. */
@@ -54,8 +57,8 @@ export const DEFAULT_ARTICLE_THEME: ArticleTheme = {
   body: 'font-size:17px;line-height:1.75;margin:0 0 1.2em;color:#333;',
   heading: 'font-size:20px;line-height:1.4;font-weight:600;margin:1.6em 0 .6em;color:#111;',
   quote: 'margin:0 0 1.2em;padding:2px 0 2px 12px;border-left:3px solid #ddd;color:#666;font-size:16px;',
-  list: 'margin:0 0 .6em;padding-left:1.4em;text-indent:-1.4em;font-size:17px;line-height:1.75;color:#333;',
-  image: 'max-width:100%;height:auto;border-radius:6px;display:block;margin:1.2em auto;',
+  list: 'margin:0 0 .6em;padding:0 0 0 1.4em;font-size:17px;line-height:1.75;color:#333;',
+  image: 'max-width:100%;height:auto;display:block;margin:1.2em auto;',
   caption: 'text-align:center;font-size:13px;color:#888;margin:.4em 0 1.2em;',
 }
 
@@ -83,6 +86,11 @@ export interface ArticleInput {
   allowRefFallback?: boolean
   /** Explicit digest override, for example the gate's summary field. */
   digest?: string
+  /**
+   * When false, link marks are written as plain text. An account whose probe
+   * showed that links do not survive uses this so the preview matches the send.
+   */
+  linksKept?: boolean
 }
 
 export interface Article {
@@ -162,6 +170,34 @@ function resolveDigest(
  * the official editor loses <ul>/<ol>, so every item is a padded section with a
  * hanging indent and the original marker as text.
  */
+/** Keep allowlisted declarations. A token with no colon is returned unchanged. */
+export function styleWithinTable(style: string): string {
+  if (!style.includes(':')) return style
+  const parts: string[] = []
+  for (const part of style.split(';')) {
+    const split = part.indexOf(':')
+    if (split < 0) continue
+    const property = part.slice(0, split).trim().toLowerCase()
+    const value = part.slice(split + 1).trim()
+    if (property.length === 0 || value.length === 0 || !STYLE_PROPERTIES.has(property)) continue
+    parts.push(`${property}:${value}`)
+  }
+  return parts.length === 0 ? '' : `${parts.join(';')};`
+}
+
+function renderRuns(text: string, runs: readonly InlineRun[] | undefined, linksKept: boolean): string {
+  if (runs === undefined || runs.length === 0) return escapeHtml(text)
+  return runs.map(run => {
+    const body = escapeHtml(run.text)
+    if (run.kind === 'strong') return `<strong>${body}</strong>`
+    if (run.kind === 'em') return `<em>${body}</em>`
+    if (run.kind === 'link' && linksKept && isHttpUrl(run.href)) {
+      return `<a href="${escapeHtml(run.href)}">${body}</a>`
+    }
+    return body
+  }).join('')
+}
+
 export function serializeList(text: string, theme: ArticleTheme): string {
   const lines = text
     .split('\n')
@@ -173,7 +209,8 @@ export function serializeList(text: string, theme: ArticleTheme): string {
     const bulleted = /^[-*·•]\s*/.exec(line)
     const marker = ordered !== null ? ordered[0].trim() : bulleted !== null ? '•' : '•'
     const body = ordered !== null ? line.slice(ordered[0].length) : bulleted !== null ? line.slice(bulleted[0].length) : line
-    return `<section style="${theme.list}">${escapeHtml(marker)} ${escapeHtml(body.trim())}</section>`
+    const listStyle = styleWithinTable(theme.list)
+    return `<section style="${listStyle}">${escapeHtml(marker)} ${escapeHtml(body.trim())}</section>`
   }).join('')
 }
 
@@ -191,12 +228,12 @@ function serializeImage(
   if (url === undefined || url.length === 0) {
     warnings.push('image-missing-url')
     return caption.length > 0
-      ? `<p style="${theme.caption}">${escapeHtml(caption)}</p>`
+      ? `<p style="${styleWithinTable(theme.caption)}">${escapeHtml(caption)}</p>`
       : ''
   }
-  const figure = `<img src="${escapeHtml(url)}" style="${theme.image}" alt="${escapeHtml(caption)}">`
+  const figure = `<img src="${escapeHtml(url)}" style="${styleWithinTable(theme.image)}" alt="${escapeHtml(caption)}">`
   return caption.length > 0
-    ? `<figure style="margin:0">${figure}<figcaption style="${theme.caption}">${escapeHtml(caption)}</figcaption></figure>`
+    ? `<figure style="margin:0">${figure}<figcaption style="${styleWithinTable(theme.caption)}">${escapeHtml(caption)}</figcaption></figure>`
     : `<figure style="margin:0">${figure}</figure>`
 }
 
@@ -206,6 +243,7 @@ function serializeImage(
  */
 export function serializeArticle(input: ArticleInput): Article {
   const theme = input.theme ?? DEFAULT_ARTICLE_THEME
+  const linksKept = input.linksKept !== false
   const warnings: ArticleWarning[] = []
   const body = paragraphs(input.blocks)
   const title = resolveTitle(input.blocks, warnings)
@@ -222,20 +260,22 @@ export function serializeArticle(input: ArticleInput): Article {
       case 'title':
         break
       case 'heading':
-        if (text.length > 0) parts.push(`<h2 style="${theme.heading}">${escapeHtml(text)}</h2>`)
+        if (text.length > 0) parts.push(`<h2 style="${styleWithinTable(theme.heading)}">${renderRuns(text, block.runs, linksKept)}</h2>`)
         break
       case 'quote':
-        if (text.length > 0) parts.push(`<blockquote style="${theme.quote}">${escapeHtml(text)}</blockquote>`)
+        if (text.length > 0) parts.push(`<blockquote style="${styleWithinTable(theme.quote)}">${renderRuns(text, block.runs, linksKept)}</blockquote>`)
         break
       case 'list':
-        parts.push(serializeList(block.text, theme))
+        parts.push(block.runs === undefined
+          ? serializeList(block.text, theme)
+          : `<section style="${styleWithinTable(theme.list)}">${renderRuns(block.text, block.runs, linksKept)}</section>`)
         break
       case 'image':
         parts.push(serializeImage(block, theme, input.imageUrl, input.allowRefFallback === true, warnings))
         break
       case 'paragraph':
       default:
-        if (text.length > 0) parts.push(`<p style="${theme.body}">${escapeHtml(text)}</p>`)
+        if (text.length > 0) parts.push(`<p style="${styleWithinTable(theme.body)}">${renderRuns(text, block.runs, linksKept)}</p>`)
         break
     }
   }

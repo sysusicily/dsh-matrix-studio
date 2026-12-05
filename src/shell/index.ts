@@ -14,7 +14,9 @@ import type { AcceptOutcome, Selection, TurnResult } from '../shared/patch.js'
 import type { AdoptOutcome, VersionSummary, VersionView } from '../shared/version.js'
 import type { MaterialOutcome, MaterialRequest, MaterialSnapshot } from '../shared/material.js'
 import type { ToolStatusReport } from '../shared/tool-status.js'
+import type { OfficeEngine, OfficeSettings, TencentParserInput, WpsAuthView } from '../shared/office.js'
 import type { Evidence, BriefInput, Patch, Work, WorkList } from '../shared/work.js'
+import type { StyleCertificate, StyleProbeResult } from '../shared/style-certificate.js'
 import type { StudioApi } from './api.js'
 import { StudioIcon } from './Icon.js'
 import { en, NS, zh } from './locales.js'
@@ -117,6 +119,17 @@ export async function apply(ctx: Context): Promise<void> {
       listMaterials: (workId: string) => unwrap<MaterialSnapshot[]>(studioCtx.remote.studio.listMaterials(workId)),
       resolveLink: (url: string) => unwrap(studioCtx.remote.studio.resolveLink(url)),
       toolStatus: () => unwrap<ToolStatusReport>(studioCtx.remote.studio.toolStatus()),
+      styleCertificate: (accountId: string) => (
+        unwrap<StyleCertificate | undefined>(studioCtx.remote.studio.styleCertificate(accountId))
+      ),
+      verifyStyle: (accountId: string) => unwrap<StyleProbeResult>(studioCtx.remote.studio.verifyStyle(accountId)),
+      officeSettings: () => unwrap<OfficeSettings>(studioCtx.remote.studio.officeSettings()),
+      setOfficeEngine: (engine: OfficeEngine) => unwrap<OfficeSettings>(studioCtx.remote.studio.setOfficeEngine(engine)),
+      saveTencentParser: (input: TencentParserInput) => (
+        unwrap<OfficeSettings>(studioCtx.remote.studio.saveTencentParser(input))
+      ),
+      beginWpsAuth: (action: 'bind' | 'login') => unwrap<WpsAuthView>(studioCtx.remote.studio.beginWpsAuth(action)),
+      wpsAuthState: () => unwrap<WpsAuthView>(studioCtx.remote.studio.wpsAuthState()),
       renameWork: (workId: string, title: string) => (
         unwrap<Work>(studioCtx.remote.studio.renameWork(workId, title))
       ),

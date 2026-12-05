@@ -31,7 +31,7 @@ interface Writes {
   calls: Array<{ cover: CoverUpload; sourceUrl: string; confirmedVersion: number | undefined }>
 }
 
-function mount(overrides: { version?: number; staleVersion?: boolean; locked?: boolean } = {}): {
+function mount(overrides: { version?: number; staleVersion?: boolean; styleUnverified?: boolean } = {}): {
   host: HTMLDivElement
   root: Root
   writes: Writes
@@ -53,6 +53,7 @@ function mount(overrides: { version?: number; staleVersion?: boolean; locked?: b
           available: true,
           ...(overrides.version !== undefined ? { version: overrides.version } : {}),
           ...(overrides.staleVersion !== undefined ? { staleVersion: overrides.staleVersion } : {}),
+          ...(overrides.styleUnverified === true ? { styleUnverified: true } : {}),
           onOpenConfig: () => undefined,
           onWrite: (cover, sourceUrl, confirmedVersion) => {
             writes.calls.push({ cover, sourceUrl, confirmedVersion })
@@ -122,6 +123,13 @@ describe('draft gate in the canvas', () => {
   it('is disabled while an unaccepted patch is open', () => {
     const view = mount({ version: 1 })
     roots.push(view.root)
+    expect(view.host.querySelector<HTMLButtonElement>('[data-action="write-draft"]')?.disabled).toBe(false)
+  })
+
+  it('says the layout is unchecked and still allows a write', () => {
+    const view = mount({ styleUnverified: true })
+    roots.push(view.root)
+    expect(view.host.querySelector('[data-draft="style-unverified"]')?.textContent).toContain('还没验证过排版')
     expect(view.host.querySelector<HTMLButtonElement>('[data-action="write-draft"]')?.disabled).toBe(false)
   })
 

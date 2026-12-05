@@ -18,6 +18,7 @@ import type { MirrorPort } from './mirror-port.js'
 import { briefPrompt } from './brief.js'
 import { VersionDiff, VersionStrip } from './versions.js'
 import { PhonePreview } from './preview.js'
+import type { ArticleTheme } from '../shared/article.js'
 import type { VersionSummary } from '../shared/version.js'
 import type { StudioKey } from './locales.js'
 
@@ -63,6 +64,57 @@ export interface WxDraftControls {
   onSettings?: ((settings: { author: string; openComment: boolean; fansOnlyComment: boolean }) => void) | undefined
   onOpenConfig: () => void
   onWrite: (cover: CoverUpload, sourceUrl: string, confirmedVersion: number | undefined, settings: { author: string; openComment: boolean; fansOnlyComment: boolean; digest: string }) => void
+  /** This account has no current style probe. The write stays available. */
+  styleUnverified?: boolean
+  /** Read the draft that is already in the box. Does not write another. */
+  onRecheck?: () => void
+}
+
+const DIFFERENCE_KEYS = {
+  'missing-bold': 'diffMissingBold',
+  'missing-italic': 'diffMissingItalic',
+  'missing-link': 'diffMissingLink',
+  'missing-style': 'diffMissingStyle',
+  'missing-block': 'diffMissingBlock',
+  'text-changed': 'diffTextChanged',
+  'image-lost': 'diffImageLost',
+} as const
+
+/** The sentence after a write: clean, not yet checked, or checked and different. */
+export function DraftReceipt({
+  t, work, onRecheck,
+}: {
+  t: Translate
+  work: Work
+  onRecheck?: () => void
+}): ReactNode {
+  const fidelity = work.receipt?.fidelity
+  if (work.status === '待复核' && fidelity === 'unread') {
+    return (
+      <div data-draft="unread">
+        <p>{t('draftUnread')}</p>
+        {onRecheck !== undefined ? (
+          <button type="button" data-action="recheck-draft" onClick={onRecheck}>{t('draftRecheck')}</button>
+        ) : null}
+      </div>
+    )
+  }
+  if (fidelity === 'mismatch') {
+    const codes = work.receipt?.differences ?? []
+    return (
+      <div data-draft="mismatch">
+        <p>{t('draftStyleChanged')}</p>
+        {codes.length > 0 ? (
+          <ul>
+            {codes.map(code => (
+              <li key={code}>{t(DIFFERENCE_KEYS[code as keyof typeof DIFFERENCE_KEYS] ?? 'diffMissingStyle')}</li>
+            ))}
+          </ul>
+        ) : null}
+      </div>
+    )
+  }
+  return <p data-draft="done">{t('draftSaved', { id: work.receipt?.draftId ?? '' })}</p>
 }
 export function CreationCanvas({
   t,
@@ -90,6 +142,8 @@ export function CreationCanvas({
   diff,
   materialChars,
   materialKey,
+  previewTheme,
+  linksKept,
 }: {
   t: Translate
   work: Work
@@ -127,6 +181,10 @@ export function CreationCanvas({
   materialChars?: number | undefined
   /** Identifies the current material set, so a change asks again. */
   materialKey?: string | undefined
+  /** Theme the draft write will use. The frame scale does not change this. */
+  previewTheme?: ArticleTheme
+  /** False when this account's probe showed that links do not survive. */
+  linksKept?: boolean
 }): ReactNode {
   const [boundId, setBoundId] = useState(work.id)
   const [selectedId, setSelectedId] = useState<string | undefined>(undefined)
@@ -236,7 +294,13 @@ export function CreationCanvas({
         />
         {diff !== undefined ? <VersionDiff t={t} rows={[...diff]} /> : null}
         {work.channel === 'wx' ? (
-          <PhonePreview t={t} title={title} blocks={reading ?? work.blocks} />
+          <PhonePreview
+            t={t}
+            title={title}
+            blocks={reading ?? work.blocks}
+            {...(previewTheme === undefined ? {} : { theme: previewTheme })}
+            {...(linksKept === undefined ? {} : { linksKept })}
+          />
         ) : null}
         <div className="matrix-studio-evidence-block">
           <h3>{t('evidence')}</h3>
@@ -352,8 +416,8 @@ function WxDraftBar({
       </div>
     )
   }
-  if (work.status === '已交付') {
-    return <p data-draft="done">{t('draftSaved', { id: work.receipt?.draftId ?? '' })}</p>
+  if (work.status === '已交付' || (work.status === '待复核' && work.receipt?.fidelity === 'unread')) {
+    return <DraftReceipt t={t} work={work} {...(draft.onRecheck === undefined ? {} : { onRecheck: draft.onRecheck })} />
   }
   async function chooseCover(event: ChangeEvent<HTMLInputElement>): Promise<void> {
     const file = event.target.files?.[0]
@@ -459,6 +523,9 @@ function WxDraftBar({
         <p role="alert" className="matrix-studio-alert" data-draft="stale-version">
           <span>{t('draftStaleVersion')}</span>
         </p>
+      ) : null}
+      {draft.styleUnverified === true ? (
+        <p className="matrix-studio-hint" data-draft="style-unverified">{t('styleUnverified')}</p>
       ) : null}
       <button
         type="button"

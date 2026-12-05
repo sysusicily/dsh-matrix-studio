@@ -11,6 +11,8 @@ import type { AdoptOutcome, VersionSummary, VersionView } from '../shared/versio
 import type { MaterialOutcome, MaterialRequest } from '../shared/material.js';
 import type { MaterialSnapshot } from '../shared/material.js';
 import type { ToolStatusReport } from '../shared/tool-status.js';
+import { type OfficeSettings, type TencentParserInput, type WpsAuthView } from '../shared/office.js';
+import type { StyleCertificate, StyleProbeResult } from '../shared/style-certificate.js';
 import { WorkStore } from './store.js';
 export declare class StudioRemote extends TypertRemoteService {
     readonly store: WorkStore;
@@ -19,6 +21,8 @@ export declare class StudioRemote extends TypertRemoteService {
     readonly versionsRoot: string;
     /** True when 提出块编辑 was installed on a host tool registry. */
     readonly patchToolRegistered: boolean;
+    /** The Kingsoft browser login currently in progress, if the page started one. */
+    private readonly wpsAuth;
     constructor(ctx: Context, config?: unknown);
     listWorks(): Promise<WorkList>;
     createWork(channel: string, accountId?: string): Promise<Work>;
@@ -68,6 +72,27 @@ export declare class StudioRemote extends TypertRemoteService {
      * first on the next visit, then refreshed in the background.
      */
     toolStatus(): Promise<ToolStatusReport>;
+    /** The last style probe for one account, or nothing when it has never been run. */
+    styleCertificate(accountId: string): Promise<StyleCertificate | undefined>;
+    /**
+     * Write the style fixture into this account's draft box and remember what survived.
+     * Saving credentials does not call this. The fixture draft is not deleted.
+     */
+    verifyStyle(accountId: string): Promise<StyleProbeResult>;
+    /** The engine choice and whether a Tencent secret exists. The secret itself stays in the file. */
+    officeSettings(): Promise<OfficeSettings>;
+    /** Remember which local Office parser this profile uses. */
+    setOfficeEngine(engine: string): Promise<OfficeSettings>;
+    /**
+     * Store the Tencent parser secret beside the other profile secrets.
+     * The answer reports that it was saved, not the key.
+     */
+    saveTencentParser(input: TencentParserInput): Promise<OfficeSettings>;
+    /** Start the Kingsoft browser login and return whatever code is already printed. */
+    beginWpsAuth(action: string): WpsAuthView;
+    /** The login the page is showing, including a code that arrived after it opened. */
+    wpsAuthState(): WpsAuthView;
+    private readOfficeSettings;
     /** The material service for this profile. Built once per remote. */
     private materialService;
     private materials;
