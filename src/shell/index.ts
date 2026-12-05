@@ -11,10 +11,14 @@ import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import type { AdapterOutcome } from '../shared/adapter.js'
 import type { ChannelId } from '../shared/domain.js'
 import type { AcceptOutcome, Selection, TurnResult } from '../shared/patch.js'
-import type { Evidence, Patch, Work, WorkList } from '../shared/work.js'
+import type { AdoptOutcome, VersionSummary, VersionView } from '../shared/version.js'
+import type { MaterialOutcome, MaterialRequest, MaterialSnapshot } from '../shared/material.js'
+import type { ToolStatusReport } from '../shared/tool-status.js'
+import type { Evidence, BriefInput, Patch, Work, WorkList } from '../shared/work.js'
 import type { StudioApi } from './api.js'
 import { StudioIcon } from './Icon.js'
 import { en, NS, zh } from './locales.js'
+import { createMirrorPort, type MirrorPort, type SessionsLike } from './mirror-port.js'
 import { studioRemote } from './remote.js'
 import { StudioMain } from './Studio.js'
 import './slots.js'
@@ -26,6 +30,33 @@ export const PANEL_ID = 'matrix-studio'
  * `remote.studio` is not in this list: `apply` mounts it, then a child context injects it.
  */
 export const inject = ['slots', 'locale', 'remote'] as const
+
+/**
+ * Services the mirror would use when the host provides them. They are optional:
+ * a host without a Session service still gets the studio, just without the
+ * live conversation mirror. Registering them in `inject` would make the whole
+ * panel disappear on such a host, which is worse than losing the mirror.
+ */
+const MIRROR_SERVICES = ['sessions'] as const
+
+/**
+ * The host's plugin page, when it publishes one. Probed structurally because
+ * the plugin-manager package is not a dependency here. Undefined means the
+ * Sources page shows a sentence instead of a button that goes nowhere.
+ */
+function pluginOpener(ctx: Context): (() => void) | undefined {
+  for (const name of ['pluginManager', 'pluginsUi', 'plugins']) {
+    const service = ctx.get(name, false) as
+      | { open?: () => void; show?: () => void; openPage?: () => void }
+      | undefined
+    if (service === undefined) continue
+    for (const method of ['open', 'show', 'openPage'] as const) {
+      const call = service[method]
+      if (typeof call === 'function') return () => { call.call(service) }
+    }
+  }
+  return undefined
+}
 
 async function unwrap<T>(pending: Promise<RemoteResult<T>>): Promise<T> {
   const result = await pending
@@ -42,7 +73,18 @@ export async function apply(ctx: Context): Promise<void> {
   ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'matrix-studio: dictionaries')
   const t = ctx.locale.bind(NS)
   ctx.inject(['remote.studio'], (studioCtx) => {
+    /**
+     * Filled in by a later child context when the host has a Session service.
+     * A getter keeps `api` reading the current value, because the optional
+     * injection may settle after this object is built.
+     */
+    let mirror: MirrorPort | undefined
+    studioCtx.inject(MIRROR_SERVICES, (mirrorCtx) => {
+      mirror = createMirrorPort(mirrorCtx.get('sessions', false) as SessionsLike | undefined)
+    })
     const api: StudioApi = {
+      get mirror() { return mirror },
+      get openPlugins() { return pluginOpener(studioCtx) },
       listWorks: () => unwrap(studioCtx.remote.studio.listWorks()),
       createWork: (channel: ChannelId, accountId?: string) => (
         unwrap<Work>(studioCtx.remote.studio.createWork(channel, accountId ?? ''))
@@ -51,6 +93,30 @@ export async function apply(ctx: Context): Promise<void> {
       addEvidence: (workId: string, evidence: Evidence) => (
         unwrap<Work>(studioCtx.remote.studio.addEvidence(workId, evidence))
       ),
+      saveBrief: (workId: string, brief: BriefInput) => (
+        unwrap<Work>(studioCtx.remote.studio.saveBrief(workId, brief))
+      ),
+      adoptVersion: (workId: string, markdown: string, label = '') => (
+        unwrap<AdoptOutcome>(studioCtx.remote.studio.adoptVersion(workId, markdown, label))
+      ),
+      listVersions: (workId: string) => unwrap<VersionSummary[]>(studioCtx.remote.studio.listVersions(workId)),
+      getVersion: (workId: string, n: number) => (
+        unwrap<VersionView>(studioCtx.remote.studio.getVersion(workId, n))
+      ),
+      copyWork: (workId: string) => unwrap<Work>(studioCtx.remote.studio.copyWork(workId)),
+      cachedToolStatus: () => unwrap<ToolStatusReport | undefined>(studioCtx.remote.studio.cachedToolStatus()),
+      restoreVersion: (workId: string, n: number) => (
+        unwrap<AdoptOutcome>(studioCtx.remote.studio.restoreVersion(workId, n))
+      ),
+      addMaterial: (workId: string, request: MaterialRequest) => (
+        unwrap<MaterialOutcome>(studioCtx.remote.studio.addMaterial(workId, request))
+      ),
+      removeMaterial: (workId: string, materialId: string) => (
+        unwrap<Work>(studioCtx.remote.studio.removeMaterial(workId, materialId))
+      ),
+      listMaterials: (workId: string) => unwrap<MaterialSnapshot[]>(studioCtx.remote.studio.listMaterials(workId)),
+      resolveLink: (url: string) => unwrap(studioCtx.remote.studio.resolveLink(url)),
+      toolStatus: () => unwrap<ToolStatusReport>(studioCtx.remote.studio.toolStatus()),
       renameWork: (workId: string, title: string) => (
         unwrap<Work>(studioCtx.remote.studio.renameWork(workId, title))
       ),
@@ -79,8 +145,7 @@ export async function apply(ctx: Context): Promise<void> {
       key: PANEL_ID,
       locale: NS,
       inject: (): StudioApi => api,
-    }, StudioMain))
-  })
+    }, StudioMain))  })
 }
 
 export type { WorkList }

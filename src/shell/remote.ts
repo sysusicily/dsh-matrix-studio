@@ -6,7 +6,16 @@
 import type { RemoteResult, TypertRemoteContribution, TypertRemoteNamespace } from '@deepseek-ai/dsh-typert-protocol'
 import type { AdapterOutcome } from '../shared/adapter.js'
 import type { AcceptOutcome, Selection, TurnResult } from '../shared/patch.js'
-import type { Evidence, Patch, Work, WorkList } from '../shared/work.js'
+import type { AdoptOutcome, VersionSummary, VersionView } from '../shared/version.js'
+import type { MaterialOutcome, MaterialRequest, MaterialSnapshot } from '../shared/material.js'
+import type { ToolStatusReport } from '../shared/tool-status.js'
+
+/** What `resolveLink` answers: the provider, or that the link is not a document. */
+export interface LinkResolution {
+  provider?: string
+  unsupported?: true
+}
+import type { Evidence, BriefInput, Patch, Work, WorkList } from '../shared/work.js'
 
 function strictCodec(typeSymbol: string, parse: (value: unknown) => unknown): TypertRemoteContribution['descriptors'][number]['result'] {
   return {
@@ -23,6 +32,31 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
     'studio/createWork'(channel: string, accountId: string, signal?: AbortSignal): Promise<RemoteResult<Work>>
     'studio/ensureSession'(workId: string, signal?: AbortSignal): Promise<RemoteResult<Work>>
     'studio/addEvidence'(workId: string, evidence: Evidence, signal?: AbortSignal): Promise<RemoteResult<Work>>
+    'studio/saveBrief'(workId: string, brief: BriefInput, signal?: AbortSignal): Promise<RemoteResult<Work>>
+    'studio/adoptVersion'(
+      workId: string,
+      markdown: string,
+      label: string,
+      signal?: AbortSignal,
+    ): Promise<RemoteResult<AdoptOutcome>>
+    'studio/listVersions'(workId: string, signal?: AbortSignal): Promise<RemoteResult<VersionSummary[]>>
+    'studio/getVersion'(workId: string, n: number, signal?: AbortSignal): Promise<RemoteResult<VersionView>>
+    'studio/copyWork'(workId: string, signal?: AbortSignal): Promise<RemoteResult<Work>>
+    'studio/cachedToolStatus'(signal?: AbortSignal): Promise<RemoteResult<ToolStatusReport | undefined>>
+    'studio/addMaterial'(
+      workId: string,
+      request: MaterialRequest,
+      signal?: AbortSignal,
+    ): Promise<RemoteResult<MaterialOutcome>>
+    'studio/removeMaterial'(workId: string, materialId: string, signal?: AbortSignal): Promise<RemoteResult<Work>>
+    'studio/listMaterials'(workId: string, signal?: AbortSignal): Promise<RemoteResult<MaterialSnapshot[]>>
+    'studio/resolveLink'(url: string, signal?: AbortSignal): Promise<RemoteResult<LinkResolution>>
+    'studio/toolStatus'(signal?: AbortSignal): Promise<RemoteResult<ToolStatusReport>>
+    'studio/restoreVersion'(
+      workId: string,
+      n: number,
+      signal?: AbortSignal,
+    ): Promise<RemoteResult<AdoptOutcome>>
     'studio/renameWork'(workId: string, title: string, signal?: AbortSignal): Promise<RemoteResult<Work>>
     'studio/deleteWork'(workId: string, signal?: AbortSignal): Promise<RemoteResult<string>>
     'studio/acceptPatch'(workId: string, patch: Patch, signal?: AbortSignal): Promise<RemoteResult<AcceptOutcome>>
@@ -92,6 +126,63 @@ const evidenceCodec = strictCodec('matrix-studio#Evidence', (value): Evidence =>
   return { id: raw.id, source: raw.source, capturedAt: raw.capturedAt, excerpt: raw.excerpt }
 })
 
+/** A brief crosses the wire as plain JSON; the host re-validates every field. */
+const briefCodec = strictCodec('matrix-studio#BriefInput', (value): BriefInput => {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error('matrix-studio: brief must be an object')
+  }
+  const raw = value as Record<string, unknown>
+  if (typeof raw.topic !== 'string') throw new Error('matrix-studio: brief topic is missing')
+  const text = (key: string): string | undefined => {
+    const found = raw[key]
+    if (found === undefined) return undefined
+    if (typeof found !== 'string') throw new Error(`matrix-studio: brief ${key} must be a string`)
+    return found
+  }
+  return {
+    topic: raw.topic,
+    ...(text('requirements') === undefined ? {} : { requirements: text('requirements') }),
+    ...(text('audience') === undefined ? {} : { audience: text('audience') }),
+    ...(text('tone') === undefined ? {} : { tone: text('tone') }),
+    ...(text('length') === undefined ? {} : { length: text('length') }),
+  }
+})
+
+const materialRequestCodec = strictCodec('matrix-studio#MaterialRequest', (value): MaterialRequest => {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error('matrix-studio: material request must be an object')
+  }
+  const raw = value as Record<string, unknown>
+  const kind = raw.kind
+  if (kind !== 'local-text' && kind !== 'local-doc' && kind !== 'image' && kind !== 'cloud-doc' && kind !== 'pasted') {
+    throw new Error('matrix-studio: material kind is invalid')
+  }
+  const text = (key: string): string | undefined => {
+    const found = raw[key]
+    if (found === undefined) return undefined
+    if (typeof found !== 'string') throw new Error(`matrix-studio: material ${key} must be a string`)
+    return found
+  }
+  return {
+    kind,
+    ...(text('path') === undefined ? {} : { path: text('path') }),
+    ...(text('url') === undefined ? {} : { url: text('url') }),
+    ...(text('text') === undefined ? {} : { text: text('text') }),
+    ...(text('title') === undefined ? {} : { title: text('title') }),
+  }
+})
+
+const numberCodec = strictCodec('number', value => {  if (typeof value !== 'number' || !Number.isInteger(value) || value < 1) {
+    throw new Error('matrix-studio: a version number must be a positive integer')
+  }
+  return value
+})
+
+const emptyCodec = strictCodec('string', value => {
+  if (typeof value !== 'string') throw new Error('matrix-studio: label must be a string')
+  return value
+})
+
 /** Mount this before reading `ctx.remote.studio`. Nothing else publishes the namespace. */
 export const studioRemote: TypertRemoteContribution = {
   package: 'matrix-studio',
@@ -139,6 +230,141 @@ export const studioRemote: TypertRemoteContribution = {
     ],
     cancellation: { parameter: 'signal' },
     result: identity('matrix-studio#Work'),
+  }, {
+    id: 'matrix-studio#studio/saveBrief',
+    service: 'studio',
+    namespace: 'studio',
+    method: 'saveBrief',
+    invocation: { kind: 'direct' },
+    parameters: [
+      { name: 'workId', wire: 'workId', source: 'json', codec: stringCodec },
+      { name: 'brief', wire: 'brief', source: 'json', codec: briefCodec },
+    ],
+    cancellation: { parameter: 'signal' },
+    result: identity('matrix-studio#Work'),
+  }, {
+    id: 'matrix-studio#studio/adoptVersion',
+    service: 'studio',
+    namespace: 'studio',
+    method: 'adoptVersion',
+    invocation: { kind: 'direct' },
+    parameters: [
+      { name: 'workId', wire: 'workId', source: 'json', codec: stringCodec },
+      { name: 'markdown', wire: 'markdown', source: 'json', codec: stringCodec },
+      { name: 'label', wire: 'label', source: 'json', codec: emptyCodec },
+    ],
+    cancellation: { parameter: 'signal' },
+    result: identity('matrix-studio#AdoptOutcome'),
+  }, {
+    id: 'matrix-studio#studio/listVersions',
+    service: 'studio',
+    namespace: 'studio',
+    method: 'listVersions',
+    invocation: { kind: 'direct' },
+    parameters: [
+      { name: 'workId', wire: 'workId', source: 'json', codec: stringCodec },
+    ],
+    cancellation: { parameter: 'signal' },
+    result: identity('matrix-studio#VersionSummaryList'),
+  }, {
+    id: 'matrix-studio#studio/getVersion',
+    service: 'studio',
+    namespace: 'studio',
+    method: 'getVersion',
+    invocation: { kind: 'direct' },
+    parameters: [
+      { name: 'workId', wire: 'workId', source: 'json', codec: stringCodec },
+      { name: 'n', wire: 'n', source: 'json', codec: numberCodec },
+    ],
+    cancellation: { parameter: 'signal' },
+    result: identity('matrix-studio#VersionView'),
+  }, {
+    id: 'matrix-studio#studio/copyWork',
+    service: 'studio',
+    namespace: 'studio',
+    method: 'copyWork',
+    invocation: { kind: 'direct' },
+    parameters: [
+      { name: 'workId', wire: 'workId', source: 'json', codec: stringCodec },
+    ],
+    cancellation: { parameter: 'signal' },
+    result: identity('matrix-studio#Work'),
+  }, {
+    id: 'matrix-studio#studio/cachedToolStatus',
+    service: 'studio',
+    namespace: 'studio',
+    method: 'cachedToolStatus',
+    invocation: { kind: 'direct' },
+    parameters: [],
+    cancellation: { parameter: 'signal' },
+    result: identity('matrix-studio#ToolStatusReportOrNone'),
+  }, {
+    id: 'matrix-studio#studio/restoreVersion',
+    service: 'studio',
+    namespace: 'studio',
+    method: 'restoreVersion',
+    invocation: { kind: 'direct' },
+    parameters: [
+      { name: 'workId', wire: 'workId', source: 'json', codec: stringCodec },
+      { name: 'n', wire: 'n', source: 'json', codec: numberCodec },
+    ],
+    cancellation: { parameter: 'signal' },
+    result: identity('matrix-studio#AdoptOutcome'),
+  }, {
+    id: 'matrix-studio#studio/addMaterial',
+    service: 'studio',
+    namespace: 'studio',
+    method: 'addMaterial',
+    invocation: { kind: 'direct' },
+    parameters: [
+      { name: 'workId', wire: 'workId', source: 'json', codec: stringCodec },
+      { name: 'request', wire: 'request', source: 'json', codec: materialRequestCodec },
+    ],
+    cancellation: { parameter: 'signal' },
+    result: identity('matrix-studio#MaterialOutcome'),
+  }, {
+    id: 'matrix-studio#studio/removeMaterial',
+    service: 'studio',
+    namespace: 'studio',
+    method: 'removeMaterial',
+    invocation: { kind: 'direct' },
+    parameters: [
+      { name: 'workId', wire: 'workId', source: 'json', codec: stringCodec },
+      { name: 'materialId', wire: 'materialId', source: 'json', codec: stringCodec },
+    ],
+    cancellation: { parameter: 'signal' },
+    result: identity('matrix-studio#Work'),
+  }, {
+    id: 'matrix-studio#studio/resolveLink',
+    service: 'studio',
+    namespace: 'studio',
+    method: 'resolveLink',
+    invocation: { kind: 'direct' },
+    parameters: [
+      { name: 'url', wire: 'url', source: 'json', codec: stringCodec },
+    ],
+    cancellation: { parameter: 'signal' },
+    result: identity('matrix-studio#LinkResolution'),
+  }, {
+    id: 'matrix-studio#studio/listMaterials',
+    service: 'studio',
+    namespace: 'studio',
+    method: 'listMaterials',
+    invocation: { kind: 'direct' },
+    parameters: [
+      { name: 'workId', wire: 'workId', source: 'json', codec: stringCodec },
+    ],
+    cancellation: { parameter: 'signal' },
+    result: identity('matrix-studio#MaterialSnapshotList'),
+  }, {
+    id: 'matrix-studio#studio/toolStatus',
+    service: 'studio',
+    namespace: 'studio',
+    method: 'toolStatus',
+    invocation: { kind: 'direct' },
+    parameters: [],
+    cancellation: { parameter: 'signal' },
+    result: identity('matrix-studio#ToolStatusReport'),
   }, {
     id: 'matrix-studio#studio/renameWork',
     service: 'studio',

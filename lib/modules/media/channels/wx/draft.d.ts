@@ -1,8 +1,13 @@
 /**
  * Draft write uploads the user's cover, then adds one draft.
  * No cover means no request. The draft id is the only value kept on the work.
+ *
+ * The body comes from the shared serializer, so the draft box and the phone
+ * preview cannot disagree. Inline images are uploaded first: a draft with a
+ * missing image is never sent.
  */
-import { type Work } from '../../../../shared/work.js';
+import { type ArticleWarning } from '../../../../shared/article.js';
+import { type Block, type Work } from '../../../../shared/work.js';
 import { type WxHttp } from './http.js';
 import { type ProbeCode } from './probe.js';
 import { type WxDraftSettings } from './settings.js';
@@ -15,19 +20,41 @@ export interface DraftFields {
     title: string;
     digest: string;
     content: string;
+    warnings: ArticleWarning[];
 }
 export interface DraftOptions {
     author: string;
     contentSourceUrl: string;
     openComment: boolean;
     fansOnlyComment: boolean;
+    /** A summary typed at the gate. Overrides the serializer's digest when present. */
+    digest?: string;
+}
+export interface InlineImage {
+    /** The block id this image belongs to. */
+    blockId: string;
+    filename: string;
+    mime: string;
+    bytes: Uint8Array;
 }
 export type DraftFailure = {
     ok: false;
-    code: ProbeCode | 'cover' | 'empty';
+    code: ProbeCode | 'cover' | 'empty' | 'image' | 'title-long' | 'digest-long' | 'author-long';
     detail?: string;
 };
-export declare function articleFields(work: Work): DraftFields | undefined;
+/**
+ * The body a draft write would send, with no image URLs resolved.
+ * `serializeArticle` decides title, digest, and which blocks reach the body.
+ */
+export declare function articleFields(work: Work, digestOverride?: string): DraftFields | undefined;
+/**
+ * Resolve inline image blocks to the URLs WeChat returned for them.
+ * A block without a resolved URL is left out of the body; the caller refuses
+ * the write rather than sending a draft with a hole in it.
+ */
+export declare function withImageUrls(blocks: readonly Block[], urls: ReadonlyMap<string, string>): Block[];
+/** Blocks whose image has no uploaded URL yet. */
+export declare function unresolvedImages(blocks: readonly Block[], urls: ReadonlyMap<string, string>): Block[];
 /**
  * The article override wins, then a source block on the work, then the channel default.
  * A value that is not an http(s) URL is skipped.

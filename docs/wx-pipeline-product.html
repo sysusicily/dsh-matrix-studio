@@ -1,0 +1,925 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>矩阵工坊 · 公众号创作流水线 · 产品设计</title>
+  <style>
+    :root {
+      --bg: #f3f0ea;
+      --paper: #fbfaf7;
+      --ink: #221e1a;
+      --muted: #6d655c;
+      --line: #e4dcd2;
+      --accent: #1d5c40;
+      --accent-ink: #f4faf6;
+      --soft: #efe8de;
+      --pick: #e5f2ea;
+      --warn: #8a4b12;
+      --warn-bg: #f8efe4;
+      --bad: #8c2f2f;
+      --bad-bg: #f9edec;
+      --shadow: 0 16px 40px rgba(34, 30, 26, 0.06);
+      color-scheme: light;
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: "Avenir Next", "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", sans-serif;
+      font-size: 16px;
+      line-height: 1.65;
+    }
+    a { color: var(--accent); text-decoration-thickness: 1px; text-underline-offset: 3px; }
+    .layout {
+      display: grid;
+      grid-template-columns: 214px minmax(0, 1fr);
+      max-width: 1180px;
+      margin: 0 auto;
+      gap: 28px;
+      padding: 28px 20px 80px;
+    }
+    nav { position: sticky; top: 20px; align-self: start; display: flex; flex-direction: column; gap: 5px; padding-top: 8px; }
+    nav a { color: var(--muted); text-decoration: none; font-size: 13.5px; padding: 3px 0; }
+    nav a:hover, nav a:focus-visible { color: var(--ink); }
+    main { min-width: 0; }
+    header.hero { margin-bottom: 24px; }
+    .eyebrow { letter-spacing: 0.08em; text-transform: uppercase; font-size: 12px; color: var(--accent); font-weight: 600; }
+    h1 { font-size: 38px; line-height: 1.15; font-weight: 560; margin: 8px 0 12px; }
+    h2 { font-size: 27px; line-height: 1.25; font-weight: 560; margin: 46px 0 12px; }
+    h3 { font-size: 18px; font-weight: 600; margin: 24px 0 8px; }
+    p { margin: 0 0 12px; }
+    ul, ol { margin: 0 0 14px; padding-left: 22px; }
+    li { margin: 3px 0; }
+    .lead { font-size: 18px; max-width: 70ch; }
+    .muted { color: var(--muted); }
+    section { scroll-margin-top: 18px; }
+    code { font-family: "SF Mono", ui-monospace, Menlo, Consolas, monospace; font-size: 0.92em; background: var(--soft); border-radius: 5px; padding: 1px 5px; }
+    table { width: 100%; border-collapse: collapse; font-size: 14px; margin: 8px 0 18px; }
+    th, td { text-align: left; vertical-align: top; padding: 9px 8px; border-bottom: 1px solid var(--line); }
+    th { color: var(--muted); font-weight: 600; font-size: 12px; }
+    .callout { background: var(--paper); border: 1px solid var(--line); border-left: 3px solid var(--accent); border-radius: 12px; padding: 12px 14px; margin: 14px 0; }
+    .callout p:last-child { margin-bottom: 0; }
+    .callout.warn { border-left-color: var(--warn); background: var(--warn-bg); }
+    .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+    .steps { display: grid; gap: 10px; margin: 12px 0 18px; }
+    .step { display: grid; grid-template-columns: 26px minmax(0, 1fr); gap: 10px; align-items: start; }
+    .num { width: 26px; height: 26px; border-radius: 50%; display: inline-grid; place-items: center; background: var(--accent); color: var(--accent-ink); font-size: 12.5px; }
+    .step p { margin: 2px 0 0; }
+
+    /* ---------- 界面示意：与 docs/wx-accounts-product.html 同一套壳 ---------- */
+    .frame { background: var(--paper); border: 1px solid var(--line); border-radius: 16px; box-shadow: var(--shadow); overflow: hidden; margin: 16px 0 6px; }
+    .frame-note { font-size: 13px; color: var(--muted); margin: 0; padding: 8px 14px 12px; }
+    .app { color: var(--ink); font-size: 13.5px; line-height: 1.5; }
+    .app .btn, .app input, .app textarea, .app select { font: inherit; color: inherit; }
+    .app .btn { border: 1px solid var(--line); background: #fff; border-radius: 999px; padding: 5px 11px; }
+    .app .btn.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+    .app .btn.ghost { background: transparent; }
+    .app .btn.danger { color: var(--bad); border-color: #e7c7c7; background: #fff; }
+    .app .btn:disabled { opacity: .45; }
+    .split { display: grid; grid-template-columns: 178px minmax(0, 1fr); min-height: 300px; }
+    .catalog { padding: 12px 10px; border-right: 1px solid var(--line); background: #f0ece4; font-size: 12.5px; }
+    .catalog .brand { display: block; margin-bottom: 10px; font-weight: 650; }
+    .catalog ul { list-style: none; margin: 0; padding: 0; }
+    .catalog ul ul { padding-left: 14px; margin-top: 2px; }
+    .catalog li { margin: 1px 0; }
+    .node-leaf { display: block; padding: 3px 8px; border-radius: 8px; color: var(--muted); }
+    .node-root { padding: 3px 6px; font-weight: 650; }
+    .node-leaf[aria-current="true"] { background: var(--paper); color: var(--ink); font-weight: 600; box-shadow: 0 0 0 1px var(--line); }
+    .desk-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 10px 14px; border-bottom: 1px solid var(--line); }
+    .desk-head .grow { margin-right: auto; }
+    .path-title { font-size: 14.5px; font-weight: 650; display: block; }
+    .path-crumb { font-size: 11.5px; color: var(--muted); }
+    .desk { padding: 14px; }
+    .banner { border: 1px solid var(--line); border-radius: 10px; padding: 9px 11px; background: var(--pick); margin-bottom: 10px; font-size: 13px; }
+    .banner.warn { background: var(--warn-bg); border-color: #e4cbb6; color: #5d3a11; }
+    .banner.bad { background: var(--bad-bg); border-color: #e7c7c7; color: #4e1717; }
+    .banner p { margin: 0; }
+    .card { border: 1px solid var(--line); border-radius: 12px; padding: 11px 12px; background: #fff; margin-bottom: 10px; }
+    .card h3 { margin: 0 0 6px; font-size: 14.5px; }
+    .hint { color: var(--muted); font-size: 12.5px; margin: 0 0 8px; }
+    .field { display: flex; flex-direction: column; gap: 3px; margin-bottom: 8px; }
+    .field span { font-size: 12px; color: var(--muted); }
+    .field input, .field textarea, .field select { border: 1px solid var(--line); border-radius: 9px; padding: 6px 9px; background: var(--paper); font-size: 13px; }
+    .row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+    .chip { display: inline-flex; align-items: center; gap: 5px; background: var(--soft); border-radius: 999px; padding: 2px 9px; font-size: 12px; }
+    .chip.ok { background: var(--pick); color: var(--accent); }
+    .chip.warn { background: var(--warn-bg); color: var(--warn); }
+    .chip.bad { background: var(--bad-bg); color: var(--bad); }
+
+    /* 三段式画布 */
+    .canvas3 { display: grid; grid-template-columns: minmax(0, 1.12fr) minmax(210px, .88fr); gap: 10px; }
+    .sheet { background: #fff; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+    .sheet-bar { display: flex; align-items: center; gap: 8px; padding: 7px 10px; border-bottom: 1px solid var(--line); background: #faf7f2; }
+    .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 999px; overflow: hidden; background: #fff; }
+    .seg span { padding: 3px 10px; font-size: 12px; color: var(--muted); }
+    .seg span[aria-current="true"] { background: var(--accent); color: var(--accent-ink); }
+    .doc { padding: 14px 16px 18px; font-size: 13px; line-height: 1.8; }
+    .doc h4 { margin: 0 0 4px; font-size: 16px; line-height: 1.35; }
+    .doc .meta { font-size: 11.5px; color: var(--muted); margin-bottom: 10px; }
+    .doc h5 { margin: 14px 0 4px; font-size: 13.5px; }
+    .doc p { margin: 0 0 8px; }
+    .doc blockquote { margin: 8px 0; padding: 2px 0 2px 10px; border-left: 3px solid var(--line); color: var(--muted); }
+    .doc ul { margin: 0 0 8px; padding-left: 18px; }
+    .doc figcaption { font-size: 11.5px; color: var(--muted); text-align: center; }
+    .doc .imgph { height: 84px; border-radius: 6px; background: linear-gradient(160deg, #d9e7df, #f3efe8); margin: 6px 0 3px; }
+    .versionbar { display: flex; align-items: center; gap: 6px; padding: 6px 10px; border-bottom: 1px solid var(--line); background: #fff; font-size: 12px; overflow-x: auto; }
+    .vpill { border: 1px solid var(--line); border-radius: 999px; padding: 1px 8px; white-space: nowrap; color: var(--muted); }
+    .vpill[aria-current="true"] { background: var(--pick); border-color: #c9e2d3; color: var(--accent); font-weight: 600; }
+
+    /* 会话镜像 */
+    .talk { background: #fff; border: 1px solid var(--line); border-radius: 12px; display: flex; flex-direction: column; min-height: 340px; }
+    .talk-head { padding: 7px 10px; border-bottom: 1px solid var(--line); font-size: 12px; color: var(--muted); display: flex; gap: 8px; align-items: center; }
+    .talk-body { padding: 10px; display: flex; flex-direction: column; gap: 8px; flex: 1; overflow-y: auto; }
+    .msg { border-radius: 10px; padding: 7px 10px; font-size: 12.5px; line-height: 1.6; max-width: 100%; }
+    .msg.me { background: var(--soft); align-self: flex-end; }
+    .msg.bot { background: #faf8f4; border: 1px solid var(--line); }
+    .msg .who { display: block; font-size: 10.5px; color: var(--muted); margin-bottom: 2px; }
+    .msg .tool { display: block; margin-top: 5px; font-size: 11.5px; color: var(--muted); border-top: 1px dashed var(--line); padding-top: 4px; }
+    .talk-foot { border-top: 1px solid var(--line); padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; }
+    .talk-foot textarea { border: 1px solid var(--line); border-radius: 9px; padding: 6px 8px; font-size: 12.5px; min-height: 54px; background: var(--paper); resize: vertical; }
+    .attach { display: flex; flex-wrap: wrap; gap: 4px; }
+    .attach .chip { font-size: 11px; }
+
+    /* 手机预览 */
+    .phone-wrap { display: grid; place-items: center; background: #ece7de; padding: 16px; }
+    .phone { width: 208px; height: 380px; border-radius: 22px; border: 7px solid #2a2622; background: #fff; overflow: hidden; display: flex; flex-direction: column; box-shadow: 0 10px 24px rgba(34,30,26,.16); }
+    .phone .notch { height: 14px; background: #2a2622; border-radius: 0 0 10px 10px; width: 60px; margin: 0 auto; }
+    .phone .screen { padding: 8px 10px 14px; font-size: 10px; line-height: 1.75; overflow: hidden; flex: 1; }
+    .phone h4 { font-size: 13px; margin: 0 0 3px; line-height: 1.35; }
+    .phone .meta { font-size: 9px; color: var(--muted); margin-bottom: 7px; }
+    .phone h5 { font-size: 10.5px; margin: 9px 0 2px; }
+    .phone p { margin: 0 0 6px; }
+    .phone .imgph { height: 66px; border-radius: 4px; background: linear-gradient(160deg, #d9e7df, #f3efe8); }
+    .phone .line { display: block; height: 3px; background: var(--line); border-radius: 2px; margin: 3px 0; }
+    .phone .line.w80 { width: 80%; } .phone .line.w60 { width: 60%; } .phone .line.w92 { width: 92%; }
+    .phone .bottom { height: 14px; background: #faf8f4; border-top: 1px solid var(--line); }
+
+    /* 发布闸门 */
+    .gate { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 10px; align-items: start; }
+    .coverph { width: 96px; height: 60px; border-radius: 8px; background: linear-gradient(160deg, #d9e7df, #f3efe8); position: relative; }
+    .coverph::after { content: "封面"; position: absolute; inset: auto 0 4px 0; text-align: center; font-size: 10.5px; color: var(--muted); }
+
+    /* 来源页 */
+    .toolrow { display: grid; grid-template-columns: 110px minmax(0,1fr) auto; gap: 10px; align-items: center; padding: 9px 0; border-bottom: 1px solid var(--line); }
+    .toolrow:last-child { border-bottom: 0; }
+    .toolrow b { font-weight: 600; }
+    .dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; margin-right: 5px; vertical-align: middle; }
+    .dot.ok { background: #2f7d55; } .dot.warn { background: #b47512; } .dot.bad { background: #a53434; } .dot.off { background: #b6ada1; }
+
+    .matrix { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+    .matrix th { text-align: left; font-size: 11.5px; color: var(--muted); padding: 8px 8px; border-bottom: 1px solid var(--line); }
+    .matrix td { padding: 8px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+    footer.doc-end { margin-top: 56px; padding-top: 14px; border-top: 1px solid var(--line); color: var(--muted); font-size: 13px; }
+    @media (max-width: 900px) {
+      .layout { grid-template-columns: 1fr; padding-top: 14px; }
+      nav { position: static; flex-direction: row; flex-wrap: wrap; gap: 6px 14px; }
+      h1 { font-size: 31px; }
+      .grid-2, .canvas3, .split, .gate { grid-template-columns: 1fr; }
+      .catalog { border-right: 0; border-bottom: 1px solid var(--line); }
+    }
+  </style>
+</head>
+<body>
+  <div class="layout">
+    <nav aria-label="文内目录">
+      <a href="#story">一句话</a>
+      <a href="#who">为谁做</a>
+      <a href="#principles">四条原则</a>
+      <a href="#flow">三段流水线</a>
+      <a href="#stage1">① 选题</a>
+      <a href="#stage2">② 成稿</a>
+      <a href="#stage3">③ 交付</a>
+      <a href="#ia">信息架构</a>
+      <a href="#canvas">画布</a>
+      <a href="#preview">手机预览</a>
+      <a href="#sources">来源页</a>
+      <a href="#states">状态与文案</a>
+      <a href="#interact">交互细节</a>
+      <a href="#errors">错误与空态</a>
+      <a href="#journeys">三条完整路径</a>
+      <a href="#a11y">可访问性与键盘</a>
+      <a href="#scope">不做</a>
+      <a href="#metrics">怎么算好</a>
+    </nav>
+    <main>
+      <header class="hero">
+        <div class="eyebrow">matrix-studio · product / ui / interaction</div>
+        <h1>公众号创作流水线</h1>
+        <p class="lead">从一句「我想写这个」到一篇可以预览、可以写进公众号草稿箱的成稿，中间只有两次由人决定的转弯：<b>材料要不要用</b>，和<b>这一版要不要</b>。</p>
+        <p class="muted">设计稿，描述拟议行为。技术实现见 <a href="./wx-pipeline-technical.html">技术方案</a>；账号与多号行为见 <a href="./wx-accounts-product.html">公众号多账号</a>。</p>
+      </header>
+
+      <section id="story">
+        <h2>一句话</h2>
+        <p>运营人员在工坊里说清楚「写什么」，把手上零散的东西（本地 Word、手机拍的图、飞书里的执行清单、腾讯文档里的排期表）丢进去，然后和模型来回改，改到满意，一点写进草稿箱，再用手机看一遍最终样子。</p>
+        <div class="callout">
+          <p><b>不做的事：</b>不替人决定标题党，不自动群发，不把材料里的敏感内容悄悄发给模型，不在同一句里既要「改这块」又要「整篇重写」。</p>
+        </div>
+      </section>
+
+      <section id="who">
+        <h2>为谁做</h2>
+        <table>
+          <thead><tr><th>角色</th><th>每天在做什么</th><th>在这条流水线上最怕什么</th></tr></thead>
+          <tbody>
+            <tr>
+              <td>品牌/门店运营</td>
+              <td>一周 2–5 篇推文，素材散在群、文档和手机相册里</td>
+              <td>「改到第 6 版，忘了第 3 版那段最好」；「发出去发现图没上传」</td>
+            </tr>
+            <tr>
+              <td>内容外包 / 代运营</td>
+              <td>同时管几个号，一篇稿要反复给客户看</td>
+              <td>「给客户看的和最后发的是两版」；「在手机上看着挺好，到公众号里全乱了」</td>
+            </tr>
+            <tr>
+              <td>技术型作者</td>
+              <td>自己写、自己发，素材多是代码块和截图</td>
+              <td>「模型把我贴的代码格式化坏了」；「每次都要重贴一遍背景资料」</td>
+            </tr>
+          </tbody>
+        </table>
+        <p>共同点：<b>他们不想要一个写作器，想要一个不会丢东西的稿子</b>。所以「版本」「素材」「回执」在这个产品里比「生成」更重要。</p>
+      </section>
+
+      <section id="principles">
+        <h2>四条原则</h2>
+        <div class="grid-2">
+          <div class="card">
+            <h3>一、人只做两次决定</h3>
+            <p class="hint">素材要不要进；这一版要不要用。其余都是可回到上一步的操作，不弹确认框、不要求填表单。</p>
+          </div>
+          <div class="card">
+            <h3>二、能看见的就是会发出去的</h3>
+            <p class="hint">预览和草稿箱用同一份排版。预览里的手机框不是装饰，是这个产品唯一可信的「最终样子」。</p>
+          </div>
+          <div class="card">
+            <h3>三、对话是手段，稿子是主体</h3>
+            <p class="hint">会话在右侧，稿子在左侧。关掉对话窗口，稿子还在；换一场对话，稿子不会跟着走。</p>
+          </div>
+          <div class="card">
+            <h3>四、缺工具不是错误</h3>
+            <p class="hint">没装飞书插件，不等于不能写。退到「本地文件 + 粘贴正文」，并明确告诉人少了什么、去哪装。</p>
+          </div>
+        </div>
+      </section>
+
+      <section id="flow">
+        <h2>三段流水线</h2>
+        <pre class="mono" style="background:var(--paper);border:1px solid var(--line);border-radius:12px;padding:14px;overflow-x:auto;font-size:12.5px;line-height:1.5;margin:10px 0 16px;">
+   ① 选题                          ② 成稿                                   ③ 交付
+┌────────────────────────┐   ┌──────────────────────────────────┐   ┌──────────────────────────────┐
+│ 这一篇要写什么          │   │ 左边：正文 / 手机预览              │   │ 闸门：封面 · 摘要 · 作者 · 链接 │
+│  · 主题                │   │ 顶上：v1  v2  v3 …（可回退）      │──▶│ 按钮：写入草稿箱               │
+│  · 要求                │──▶│ 右边：这场对话                     │   │ 之后：回执卡 + 去后台          │
+│  · 受众 / 语气 / 篇幅   │   │  · 你说一句，它改一版              │   │ 或：复制为新作品                │
+│ 素材：本地 / 图片 / 链接 │   │  · 选中一段，只说这段              │   └──────────────────────────────┘
+│ 粘贴正文               │   │  · 生成中可停、可重来              │
+└────────────────────────┘   └──────────────────────────────────┘
+        没有素材也能开始                 没有「满意」这个按钮，      「写进草稿箱」不是「发表」
+                                        只有「采用这一版」
+        </pre>
+        <p>三段的边界很清楚：<b>①</b> 结束时作品从「还没正文」变成「有正文」；<b>②</b> 结束时作品从「创作中」变成「待确认」；<b>③</b> 结束时变成「已交付」。</p>
+      </section>
+
+      <section id="stage1">
+        <h2>① 选题</h2>
+        <p>新建公众号作品后，画布左边出现的不是空白稿纸，而是一张<b>选题卡</b>。它问五个问题，只有第一个必填。</p>
+        <div class="frame">
+          <div class="app">
+            <div class="split">
+              <div class="catalog">
+                <span class="brand">矩阵工坊</span>
+                <ul>
+                  <li class="node-root">▾ 自媒体</li>
+                  <li><ul>
+                    <li class="node-root">▾ 公众号</li>
+                    <li><ul>
+                      <li><span class="node-leaf">配置</span></li>
+                      <li><span class="node-leaf" aria-current="true">● 创作</span></li>
+                      <li><span class="node-leaf">来源</span></li>
+                      <li><span class="node-leaf">看板</span></li>
+                    </ul></li>
+                  </ul></li>
+                </ul>
+              </div>
+              <div>
+                <div class="desk-head">
+                  <div class="grow">
+                    <span class="path-title">写新的一篇</span>
+                    <span class="path-crumb">自媒体 › 公众号 › 创作</span>
+                  </div>
+                  <button class="btn ghost" type="button">← 作品</button>
+                </div>
+                <div class="desk">
+                  <div class="card">
+                    <h3>这一篇要写什么</h3>
+                    <p class="hint">只有主题是必填。其他留空也可以开始，模型会按公众号的常见写法补。</p>
+                    <div class="field"><span>主题 · 必填</span><input value="春季上新，讲清三处工艺改动" aria-label="主题"></div>
+                    <div class="field"><span>要求</span><textarea rows="3" aria-label="要求">不要形容词堆砌，写清三处改动对穿着者的实际影响；结尾给一次到店理由。</textarea></div>
+                    <div class="row">
+                      <div class="field" style="flex:1 1 120px"><span>受众</span><input value="老客与附近写字楼白领" aria-label="受众"></div>
+                      <div class="field" style="flex:0 0 96px"><span>语气</span><select aria-label="语气"><option>克制可信</option></select></div>
+                      <div class="field" style="flex:0 0 100px"><span>篇幅</span><select aria-label="篇幅"><option>1200–1600 字</option></select></div>
+                    </div>
+                  </div>
+                  <div class="card">
+                    <h3>素材 <span class="chip">2 条</span></h3>
+                    <p class="hint">拖进文件、粘贴云文档链接，或直接贴正文。素材会存一份快照，之后链接改了也不影响这篇。</p>
+                    <div class="row" style="margin-bottom:8px">
+                      <button class="btn" type="button">＋ 选择文件</button>
+                      <button class="btn" type="button">＋ 粘贴链接</button>
+                      <button class="btn" type="button">＋ 粘贴正文</button>
+                    </div>
+                    <div class="row">
+                      <span class="chip">📄 2026 春季面料说明.docx <span style="color:var(--muted)">8.4k 字</span></span>
+                      <span class="chip">🔗 飞书 · 门店执行清单 <span class="warn" style="color:var(--warn)">节选</span></span>
+                    </div>
+                  </div>
+                  <div class="row" style="justify-content:flex-end; gap:8px">
+                    <span class="hint" style="margin:0">将发送约 1.4 万字到当前模型</span>
+                    <button class="btn primary" type="button">开始写 →</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <p class="frame-note">「开始写」之后这张卡收起，正文出现。想改要求，展开「选题」小卡即可，改动只影响下一轮。</p>
+        <h3>为什么这些字段</h3>
+        <table>
+          <thead><tr><th>字段</th><th>为什么问</th><th>留空的后果</th></tr></thead>
+          <tbody>
+            <tr><td>主题</td><td>没有它无法开始，也是标题的第一素材</td><td>不能开始</td></tr>
+            <tr><td>要求</td><td>最常被反复纠正的那句话，先写下来就少改两轮</td><td>模型按「信息清楚、语气平实」默认写</td></tr>
+            <tr><td>受众</td><td>决定用词与举例的密度</td><td>按「对该话题有兴趣的普通读者」</td></tr>
+            <tr><td>语气</td><td>四个预设，比自由文本好选</td><td>克制可信</td></tr>
+            <tr><td>篇幅</td><td>影响结构（几段、要不要小标题）</td><td>1000–1500 字</td></tr>
+          </tbody>
+        </table>
+      </section>
+
+      <section id="stage2">
+        <h2>② 成稿</h2>
+        <p>这是待得最久的一屏。左边是稿子，右边是这场对话，中间没有人需要点的按钮。</p>
+        <div class="frame">
+          <div class="app">
+            <div class="desk-head">
+              <div class="grow">
+                <span class="path-title">春季上新，先看这三个细节</span>
+                <span class="path-crumb">← 作品 · 自媒体 › 公众号 · 品牌主号</span>
+              </div>
+              <div class="row">
+                <span class="chip">待确认</span>
+                <button class="btn" type="button">复制为新作品</button>
+              </div>
+            </div>
+            <div class="desk">
+              <div class="canvas3">
+                <div class="sheet">
+                  <div class="sheet-bar">
+                    <div class="seg"><span aria-current="true">正文</span><span>手机预览</span></div>
+                    <span style="margin-left:auto" class="hint">选中一段可只改那段</span>
+                  </div>
+                  <div class="versionbar">
+                    <span class="vpill">v1</span>
+                    <span class="vpill">v2</span>
+                    <span class="vpill" aria-current="true">v3 当前</span>
+                    <span class="hint" style="margin:0 0 0 4px">11:31 采用</span>
+                  </div>
+                  <div class="doc">
+                    <h4>春季上新，先看这三个细节</h4>
+                    <div class="meta">品牌主号 · 预计阅读 4 分钟 · 摘要：肩线、扣位、内衬，三处改动看得见。</div>
+                    <div class="imgph"></div>
+                    <p class="cap" style="text-align:center;font-size:11.5px;color:var(--muted)">封面由你上传 · 在下方闸门里选</p>
+                    <h5>一、肩线低了 8 毫米</h5>
+                    <p>这一处最容易被忽略。肩缝下移之后，同样的版型在坐下时不会再顶住锁骨，通勤穿一整天的人最先感觉到。</p>
+                    <blockquote>「第一天穿去开会，中午靠在椅背上，才发现肩膀没被硌。」——门店回访记录</blockquote>
+                    <h5>二、第二颗扣位上移</h5>
+                    <p>扣位只动了 6 毫米，但门襟的垂坠感变了。站着不动时看不出，走路时会。</p>
+                    <ul>
+                      <li>合上时：颈部线条更干净</li>
+                      <li>敞开时：内搭露出更少</li>
+                    </ul>
+                    <h5>三、内衬换了织法</h5>
+                    <p>原来的平纹换成斜纹，摩擦声小了，也更不容易在衬衫上留下印子。</p>
+                  </div>
+                </div>
+                <div class="talk">
+                  <div class="talk-head">
+                    <span class="dot ok"></span>这场对话 · 已连上
+                    <span style="margin-left:auto">…</span>
+                  </div>
+                  <div class="talk-body">
+                    <div class="msg bot"><span class="who">助手</span>读完两份材料，按「三处改动 + 一次到店理由」搭了个骨架。第一版写在左边了，v1。</div>
+                    <div class="msg me"><span class="who">你</span>第一段太虚，直接告诉我肩膀为什么会顶。</div>
+                    <div class="msg bot"><span class="who">助手</span>改好了，v2。<span class="tool">已读材料：春季面料说明.docx · 门店执行清单（节选）</span></div>
+                    <div class="msg me"><span class="who">你</span>引一句门店回访，要有画面感。</div>
+                    <div class="msg bot"><span class="who">助手</span>加了回访原话，v3 在左边。要不要把「三」写得更短一点？</div>
+                  </div>
+                  <div class="talk-foot">
+                    <div class="attach">
+                      <span class="chip">2 条素材</span>
+                      <span class="chip">选中：一、肩线低了 8 毫米</span>
+                    </div>
+                    <textarea aria-label="这一轮的要求" placeholder="说一句想怎么改…">把「三」压到两句话</textarea>
+                    <div class="row" style="justify-content:space-between">
+                      <span class="hint" style="margin:0">Enter 发送 · Shift+Enter 换行</span>
+                      <button class="btn primary" type="button">发送</button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <p class="frame-note">右侧就是左侧聊天里那一场会话，内容完全一致。从左边关掉画布，对话仍在聊天里。</p>
+
+        <h3>「采用这一版」是唯一的落地动作</h3>
+        <p>模型每轮都会产出正文，但<b>正文不会自动变</b>。每一轮的回答下方有一个「采用为 v4」的按钮；点它才覆盖左边，并新增一个版本节点。这是为了让「我还没想好」和「这版可以了」分开。</p>
+        <div class="callout">
+          <p>反过来，<b>块级微调</b>仍然是「选中 → 说 → 接受」。区别在于：</p>
+          <ul style="margin-bottom:0">
+            <li>整篇采用会产生新版本，可整体回退。</li>
+            <li>块级接受只改一块，版本号不变，但块上会留 revision，别人改过就拒绝。</li>
+          </ul>
+        </div>
+
+        <h3>版本条</h3>
+        <table>
+          <thead><tr><th>操作</th><th>结果</th></tr></thead>
+          <tbody>
+            <tr><td>点旧版本</td><td>左边切到只读预览，顶部横幅「正在看 v2 · 这不是当前版本」，「恢复为当前」按钮出现</td></tr>
+            <tr><td>恢复</td><td>以 v2 内容生成 <b>v4</b>（不覆盖历史），并回到「当前」</td></tr>
+            <tr><td>对比</td><td>两个版本点「对比」，左边切成上下两栏，只标出增删段落</td></tr>
+            <tr><td>超过 20 版</td><td>最早的自动折叠成「更早的 5 个版本」，不删文件（技术侧另有淘汰策略）</td></tr>
+          </tbody>
+        </table>
+      </section>
+
+      <section id="stage3">
+        <h2>③ 交付</h2>
+        <p>「写入草稿箱」在画布下方，是一个需要填三件东西的闸门，而不是一个直接执行的按钮。</p>
+        <div class="frame">
+          <div class="app">
+            <div class="desk">
+              <div class="card" style="border-color:#c9e2d3;background:#f7fbf8">
+                <h3 style="display:flex;align-items:center;gap:8px">写入公众号草稿箱 <span class="chip ok">草稿权限可用</span></h3>
+                <div class="gate" style="margin-top:8px">
+                  <div class="coverph"></div>
+                  <div>
+                    <div class="row" style="margin-bottom:6px">
+                      <button class="btn" type="button">选择封面</button>
+                      <span class="hint" style="margin:0">JPG / PNG · 建议 2.35:1 · ≤ 2MB</span>
+                    </div>
+                    <div class="field"><span>摘要</span><input value="肩线、扣位、内衬，三处改动看得见。" aria-label="摘要"></div>
+                    <div class="row">
+                      <div class="field" style="flex:1 1 120px"><span>作者</span><input value="品牌主理人" aria-label="作者"></div>
+                      <div class="field" style="flex:1 1 160px"><span>原文链接（可选）</span><input placeholder="https://" aria-label="原文链接"></div>
+                    </div>
+                    <div class="row" style="margin-bottom:8px">
+                      <label class="chip"><input type="checkbox" checked disabled> 开启留言</label>
+                      <label class="chip"><input type="checkbox"> 仅粉丝可评论</label>
+                    </div>
+                  </div>
+                </div>
+                <div class="row" style="justify-content:space-between;border-top:1px solid var(--line);padding-top:9px">
+                  <span class="hint" style="margin:0">写入的是「品牌主号」的草稿箱 · 当前版本 v3</span>
+                  <button class="btn primary" type="button">写入草稿箱</button>
+                </div>
+              </div>
+              <div class="card">
+                <h3>写入之后</h3>
+                <p class="hint">成功会留下一张回执卡，作品移到「已交付」。</p>
+                <div class="row">
+                  <span class="chip ok">已写入</span>
+                  <span class="chip">草稿 id · 9f3c…</span>
+                  <button class="btn ghost" type="button">去公众号后台 →</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <p class="frame-note">不是「发表」。工坊不调群发接口，也不从微信侧删草稿。</p>
+
+        <h3>三种被挡住的情况</h3>
+        <table>
+          <thead><tr><th>情况</th><th>闸门的样子</th><th>人该做什么</th></tr></thead>
+          <tbody>
+            <tr>
+              <td>没有封面</td>
+              <td>按钮为灰，封面位红框，提示「先选一张封面，公众号草稿必须有封面图」</td>
+              <td>选封面</td>
+            </tr>
+            <tr>
+              <td>有一份补丁没接受</td>
+              <td>按钮为灰，横幅「左边还有一处没定稿的修改」，旁边「去处理」</td>
+              <td>接受或放弃</td>
+            </tr>
+            <tr>
+              <td>草稿权限探测失败</td>
+              <td>整个闸门收起，换成一条说明：白名单 / 权限 / 凭据 / 网络四类原因之一，加「去配置」</td>
+              <td>去配置页按提示修</td>
+            </tr>
+            <tr>
+              <td>正文在确认后有变化（比如又采用了一版）</td>
+              <td>按钮文案变成「已更新到 v4，重新确认后写入」</td>
+              <td>再点一次（这是防「看着 v3 发了 v4」）</td>
+            </tr>
+          </tbody>
+        </table>
+
+        <h3>写完还想改</h3>
+        <p>公众号后台一篇草稿对应一个 <code>media_id</code>，工坊不覆盖，也不删。要改就「复制为新作品」：带同样的块和素材，状态回到「创作中」，写出的是一篇新草稿。</p>
+      </section>
+
+      <section id="ia">
+        <h2>信息架构</h2>
+        <p>目录仍是三层：领域 → 渠道 → 页面。公众号下多一个页面「来源」，因为它管的是「素材从哪来」这件事，与某个号、某篇稿都无关。</p>
+        <table>
+          <thead><tr><th>页面</th><th>管什么</th><th>不属于谁</th></tr></thead>
+          <tbody>
+            <tr><td>配置</td><td>当前公众号的密钥、草稿默认；小程序密钥</td><td>不属于某一篇作品</td></tr>
+            <tr><td>创作</td><td>作品表 → 打开某篇 → 画布（选题 / 正文 / 预览 / 对话 / 闸门）</td><td>—</td></tr>
+            <tr><td><b>来源</b></td><td>素材工具：飞书、腾讯文档、金山文档、本机 Office 解析</td><td>不属于某个号，全 profile 共用</td></tr>
+            <tr><td>看板</td><td>当前号的用户与图文、本机草稿数</td><td>—</td></tr>
+          </tbody>
+        </table>
+        <h3>为什么不把「来源」塞进配置</h3>
+        <ul>
+          <li>配置页已经有两块（账号、小程序），再加三块工具会变成一页表单。</li>
+          <li>工具的安装/授权是低频高干扰动作（可能弹浏览器、可能装二进制），需要自己的位置和文案。</li>
+          <li>它跟「当前账号」无关，放进配置会让切换账号时让人以为工具也跟着换。</li>
+        </ul>
+        <p class="muted">已定：独立成页。它不属于某个账号，也不随账号切换而变。</p>
+      </section>
+
+      <section id="canvas">
+        <h2>画布</h2>
+        <h3>三段布局与三种宽度</h3>
+        <pre class="mono" style="background:var(--paper);border:1px solid var(--line);border-radius:12px;padding:14px;overflow-x:auto;font-size:12.5px;line-height:1.5;margin:10px 0 16px;">
+宽（≥ 1020）        中（860–1020）              窄（&lt; 860，含分屏/窄窗口）
+┌────────┬────────┐   ┌────────┬─────┐         ┌──────────────┐
+│ 正文    │ 对话    │   │ 正文    │对话  │         │ 正 文 / 对话  │
+│        │        │   │        │折叠 │         │ 分页签切换    │
+├────────┴────────┤   ├────────┴─────┤         ├──────────────┤
+│ 闸门（整宽）      │   │ 闸门          │         │ 闸门（底部吸底）│
+└─────────────────┘   └──────────────┘         └──────────────┘
+        </pre>
+        <p>窄屏时对话变成第二个页签，但「发送」后自动切回正文并显示一个「助手在改…」的角标；否则人会盯着对话看，看不到稿子在动。</p>
+        <h3>正文区的选择行为</h3>
+        <ul>
+          <li>点任意段落 → 该段描边，输入框上方出现「选中：这一段的前 20 字」。再点一次取消。</li>
+          <li>有选中时发送，模型只改这一段；没选中时发送，按「整篇调整」理解，结果仍需要「采用」才落地。</li>
+          <li>正文里的文字不可直接编辑（避免两套撤销栈与两处 revision 源）。想手改，用块上的「手动改这段」小按钮，弹出单块文本框——这个动作也走补丁接受。</li>
+        </ul>
+      </section>
+
+      <section id="preview">
+        <h2>手机预览</h2>
+        <div class="frame">
+          <div class="app">
+            <div class="sheet-bar">
+              <div class="seg"><span>正文</span><span aria-current="true">手机预览</span></div>
+              <span class="hint" style="margin-left:auto">与写入草稿箱的排版一致</span>
+            </div>
+            <div class="phone-wrap">
+              <div class="phone">
+                <div class="notch"></div>
+                <div class="screen">
+                  <h4>春季上新，先看这三个细节</h4>
+                  <div class="meta">品牌主号 · 2026-12-04</div>
+                  <div class="imgph"></div>
+                  <h5>一、肩线低了 8 毫米</h5>
+                  <p>这一处最容易被忽略。</p>
+                  <span class="line w92"></span><span class="line w80"></span><span class="line w60"></span>
+                  <h5>二、第二颗扣位上移</h5>
+                  <span class="line w92"></span><span class="line w92"></span><span class="line w80"></span>
+                  <h5>三、内衬换了织法</h5>
+                  <span class="line w92"></span><span class="line w60"></span>
+                </div>
+                <div class="bottom"></div>
+              </div>
+            </div>
+            <div class="desk" style="border-top:1px solid var(--line)">
+              <div class="row" style="justify-content:space-between">
+                <div class="row">
+                  <span class="hint" style="margin:0">字号</span>
+                  <div class="seg"><span>小</span><span aria-current="true">标准</span><span>大</span></div>
+                  <span class="hint" style="margin:0">背景</span>
+                  <div class="seg"><span aria-current="true">白</span><span>米</span><span>夜间</span></div>
+                </div>
+                <div class="row">
+                  <span class="hint" style="margin:0">预览与写入用的是同一份排版</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <p class="frame-note">切字号与背景只影响预览，不改正文、不进作品文件。刷新后回到默认。</p>
+        <div class="callout">
+          <p><b>本版只有画布内的设备框预览。</b>不提供局域网地址，也不生成二维码——预览不进任何 HTTP 路由，稿子不会因为你打开了预览就出现在同网段的其它设备上。若以后要做「手机扫码看」，那是一个独立能力，需要显式确认风险。</p>
+        </div>
+        <h3>预览必须回答的三个担心</h3>
+        <table>
+          <thead><tr><th>担心</th><th>预览怎么回答</th></tr></thead>
+          <tbody>
+            <tr><td>「到公众号里排版会不会乱？」</td><td>预览与写入共用同一份 HTML 与内联样式；页面上一行字说明这一点</td></tr>
+            <tr><td>「手机上段落是不是太密？」</td><td>375 宽真机比例 + 三档字号；段距按公众号常见值 1.2em</td></tr>
+            <tr><td>「图片显示正常吗？」</td><td>预览里图片就是写入时会上传的那张；尺寸超限会在这里就报错，不必等到写入失败</td></tr>
+          </tbody>
+        </table>
+      </section>
+
+      <section id="sources">
+        <h2>来源页</h2>
+        <p>四个工具，四种状态。<b>状态先，动作后</b>：能用的只显示一条绿点；不能用的才出现按钮。</p>
+        <div class="frame">
+          <div class="app">
+            <div class="desk-head">
+              <div class="grow">
+                <span class="path-title">来源</span>
+                <span class="path-crumb">自媒体 › 公众号</span>
+              </div>
+              <button class="btn ghost" type="button">重新检测</button>
+            </div>
+            <div class="desk">
+              <div class="banner">
+                <p>缺一个工具也能写。没有的工具会在选题时灰掉对应入口，其余照常。</p>
+              </div>
+              <div class="card">
+                <h3>云文档</h3>
+                <div class="toolrow">
+                  <b><span class="dot ok"></span>飞书文档</b>
+                  <span class="hint" style="margin:0">已安装 · lark-cli 已登录（品牌部 张敏）</span>
+                  <span class="chip ok">可用</span>
+                </div>
+                <div class="toolrow">
+                  <b><span class="dot warn"></span>腾讯文档</b>
+                  <span class="hint" style="margin:0">插件已安装，账号未授权。授权时会在浏览器里打开腾讯文档。</span>
+                  <button class="btn" type="button">去授权</button>
+                </div>
+                <div class="toolrow">
+                  <b><span class="dot bad"></span>金山文档</b>
+                  <span class="hint" style="margin:0">没有检测到 wps365-cli，也没有配置 WPS MCP 令牌。两条路装好任意一条就能用。</span>
+                  <div class="row"><button class="btn" type="button">安装 CLI（推荐）</button><button class="btn" type="button">改用 MCP 令牌</button></div>
+                </div>
+              </div>
+              <div class="card">
+                <h3>本机</h3>
+                <div class="toolrow">
+                  <b><span class="dot ok"></span>Office 文档解析</b>
+                  <span class="hint" style="margin:0">Word / Excel / PPT / PDF 可读（LibreOffice 引擎可用）</span>
+                  <span class="chip ok">可用</span>
+                </div>
+                <div class="toolrow">
+                  <b><span class="dot ok"></span>图片</b>
+                  <span class="hint" style="margin:0">JPG / PNG / WebP，单张 ≤ 2MB</span>
+                  <span class="chip ok">可用</span>
+                </div>
+              </div>
+              <div class="card">
+                <h3>预览</h3>
+                <div class="toolrow">
+                  <b><span class="dot ok"></span>画布内预览</b>
+                  <span class="hint" style="margin:0">375 宽设备框，三档字号三档背景。用与写入草稿箱同一份排版。</span>
+                  <span class="chip ok">内置</span>
+                </div>
+                <div class="toolrow">
+                  <b><span class="dot off"></span>局域网预览</b>
+                  <span class="hint" style="margin:0">本版不做。它会把这篇文章放上同网段，需要单独的风险确认与鉴权设计。</span>
+                  <span class="chip">未提供</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <p class="frame-note">「安装」与「授权」都跳到宿主已有的插件页（Plugins → 对应插件），本页只回来显示结果。</p>
+        <p>金山没有官方插件可用，所以这一行给两条路：<b>装 <code>wps365-cli</code> 优先</b>，装完一条命令就能取 Markdown；不想装二进制的人才走「改用 MCP 令牌」，需要去 WPS 开放平台建应用拿 token。两条任一生效即视为可用，状态一致。</p>
+        <h3>状态词</h3>
+        <div class="grid-2">
+          <div class="card">
+            <h3>四种状态</h3>
+            <ul>
+              <li><span class="dot ok"></span><b>可用</b>：能立刻取文档。</li>
+              <li><span class="dot warn"></span><b>待授权</b>：工具在，身份没了。需要一次浏览器授权。</li>
+              <li><span class="dot bad"></span><b>未安装</b>：没检测到可执行或插件。</li>
+              <li><span class="dot off"></span><b>不可用</b>：本机缺依赖（比如没有 LibreOffice 引擎），装不装这个插件都一样。</li>
+            </ul>
+          </div>
+          <div class="card">
+            <h3>不显示的东西</h3>
+            <ul>
+              <li>不显示令牌、<code>AppID</code>、CLI 的绝对路径。</li>
+              <li>不显示「MCP」「OAuth」「stdio」这类词（术语只出现在折叠的「技术细节」里）。</li>
+              <li>不显示版本号，除非检测失败需要报版本。</li>
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      <section id="states">
+        <h2>状态与文案</h2>
+        <p>作品的四个状态在这条流水线上有具体含义，界面直接用它，不加第五个。</p>
+        <table>
+          <thead><tr><th>状态</th><th>流水线里意味着</th><th>卡片上的动作</th><th>下一状态</th></tr></thead>
+          <tbody>
+            <tr><td>创作中</td><td>还没正文（选题）或有正文但未定稿（改稿）</td><td>「开始写」/「继续改」</td><td>待确认</td></tr>
+            <tr><td>待确认</td><td>有一版人已经采用；可能还没选封面</td><td>「写进草稿箱」</td><td>已交付</td></tr>
+            <tr><td>已交付</td><td>草稿箱里有一篇，带回执</td><td>「复制为新作品」/「去后台」</td><td>—</td></tr>
+            <tr><td>待复核</td><td>写入结果不确定（网络中断、返回了无法解释的响应）</td><td>「去后台看看」/「重新写入」</td><td>已交付</td></tr>
+          </tbody>
+        </table>
+        <div class="callout warn">
+          <p><b>「待复核」要慎用。</b>只有「请求已经发出、回执没拿到」时才进这个状态。凡是明确失败（校验失败、权限不足、封面超限），状态不动，只报错。</p>
+        </div>
+        <h3>关键文案</h3>
+        <table>
+          <thead><tr><th>位置</th><th>文案</th><th>说明</th></tr></thead>
+          <tbody>
+            <tr><td>采用按钮</td><td>采用为 v4</td><td>带版本号，明确会产生新版本</td></tr>
+            <tr><td>覆盖提醒</td><td>将用这一版替换当前正文（v3 → v4）。旧版本仍可回退。</td><td>一次点击前的唯一提示</td></tr>
+            <tr><td>材料发送提示</td><td>将发送约 1.4 万字到当前模型</td><td>始终显示，不是一次性同意</td></tr>
+            <tr><td>写入成功</td><td>已写入「品牌主号」的草稿箱。这篇没有发表。</td><td>明确区分「草稿」与「发表」</td></tr>
+            <tr><td>会话缺失</td><td>这场对话没了（可能被删）。新建一场对话继续改这篇。</td><td>不静默新建</td></tr>
+            <tr><td>工具缺失</td><td>没有检测到飞书文档工具。仍可以贴本地文件或正文。</td><td>先说还能做什么</td></tr>
+          </tbody>
+        </table>
+      </section>
+
+      <section id="interact">
+        <h2>交互细节</h2>
+        <h3>键盘</h3>
+        <table>
+          <thead><tr><th>键</th><th>行为</th></tr></thead>
+          <tbody>
+            <tr><td>Enter</td><td>发送这一轮（输入框允许多行时为 Shift+Enter 换行）</td></tr>
+            <tr><td>Esc</td><td>清掉选中的块；输入框有内容时先清选中，再清内容</td></tr>
+            <tr><td>⌘/Ctrl + I</td><td>在「正文」与「手机预览」间切换</td></tr>
+            <tr><td>⌘/Ctrl + Enter</td><td>点「写入草稿箱」（仍受闸门校验）</td></tr>
+            <tr><td>⌘/Ctrl + Z</td><td>只撤销输入框内容，不撤销稿子版本（版本回退是显式动作）</td></tr>
+          </tbody>
+        </table>
+        <h3>时序：一轮对话发生了什么</h3>
+        <div class="steps">
+          <div class="step"><span class="num">1</span><div><strong>提交</strong><p>输入框清空，右侧出现你的气泡；左下角状态从「待确认」不变，正文不动。</p></div></div>
+          <div class="step"><span class="num">2</span><div><strong>流式中</strong><p>助手气泡逐字长出；「发送」变「停止」；正文右上出现一个淡淡的「正在改…」。</p></div></div>
+          <div class="step"><span class="num">3</span><div><strong>完成</strong><p>气泡末尾出现两个动作：「采用为 v4」「继续改」。若这轮没产出正文（只是在回答问题），只有第二个。</p></div></div>
+          <div class="step"><span class="num">4</span><div><strong>采用</strong><p>左侧闪一下替换（150ms 淡入），版本条末尾多一个 v4；如果当前状态是创作中，状态变成待确认。</p></div></div>
+        </div>
+        <h3>停止与重来</h3>
+        <ul>
+          <li>停止：立刻中断，已流出的内容保留在气泡里并标「已停止」。可选择「采用这段（不完整）」或「丢掉重来」。</li>
+          <li>重来：复用同一条消息不重复入队，界面上表现为「重新生成这一轮」，旧气泡折叠成「上一次尝试」。</li>
+          <li>模型报错：气泡变红，给出原因摘要与「重试」；正文与版本不受影响。</li>
+        </ul>
+        <h3>素材的加与减</h3>
+        <table>
+          <thead><tr><th>动作</th><th>界面</th><th>影响</th></tr></thead>
+          <tbody>
+            <tr><td>拖文件进画布</td><td>整页虚线高亮，落下后出现一条素材 chip（名字 + 字数 + 「解析中」）</td><td>解析完成才可发送；只影响下一轮</td></tr>
+            <tr><td>粘贴链接</td><td>输入框识别到域名就把「粘贴链接」按钮变成「读取飞书文档」，点一下才取</td><td>不自动取，避免误触外部请求</td></tr>
+            <tr><td>移除素材</td><td>chip 上的 ×；已用过的版本不受影响</td><td>下一轮不再发送它</td></tr>
+            <tr><td>来源已更新</td><td>chip 上出现小圆点，悬浮写「链接内容在 12-04 15:40 有更新」</td><td>可选「重新取一份」，会新增一条素材而不是替换</td></tr>
+          </tbody>
+        </table>
+      </section>
+
+      <section id="errors">
+        <h2>错误与空态</h2>
+        <table>
+          <thead><tr><th>场景</th><th>显示</th><th>下一步</th></tr></thead>
+          <tbody>
+            <tr>
+              <td>还没有任何作品</td>
+              <td>空状态：「这个账号还没有作品」，一个「写新的一篇」按钮</td>
+              <td>点按钮进选题</td>
+            </tr>
+            <tr>
+              <td>还没有公众号</td>
+              <td>「先添加一个公众号，作品会写在它名下」+「添加账号」</td>
+              <td>添加</td>
+            </tr>
+            <tr>
+              <td>打开一篇没有会话的作品</td>
+              <td>「这场对话还没建好」，自动建一次（不到 1 秒），失败才显示按钮</td>
+              <td>重试</td>
+            </tr>
+            <tr>
+              <td>模型不可用</td>
+              <td>发送后提示「当前模型不可用：&lt;原因&gt;」，正文不动</td>
+              <td>去设置换模型</td>
+            </tr>
+            <tr>
+              <td>文档解析失败</td>
+              <td>chip 变红，悬浮显示「这个文件读不了（可能加密或格式不支持）」，提供「粘贴正文」</td>
+              <td>换方式</td>
+            </tr>
+            <tr>
+              <td>云文档无权限</td>
+              <td>chip 变红「这个文档没有权限」，附「去授权」</td>
+              <td>授权后重取</td>
+            </tr>
+            <tr>
+              <td>图片过大</td>
+              <td>就地提示「这张 4.2MB，上限 2MB」，提供「压缩后加入」</td>
+              <td>压缩或换图</td>
+            </tr>
+            <tr>
+              <td>写入草稿失败</td>
+              <td>闸门下方红条，按四类原因给具体句子 + 「去配置」或「重试」</td>
+              <td>处理后重试</td>
+            </tr>
+            <tr>
+              <td>回执拿到但没有 id</td>
+              <td>状态转「待复核」，文案「微信没有返回草稿号，去后台看看是否存在」</td>
+              <td>去后台核对</td>
+            </tr>
+          </tbody>
+        </table>
+        <h3>空态的语气</h3>
+        <p>每条空态都说三件事：<b>现在是什么</b>、<b>为什么</b>（若知道）、<b>可以做什么</b>。不写「暂无数据」，不写「出错了」。</p>
+      </section>
+
+      <section id="journeys">
+        <h2>三条完整路径</h2>
+        <h3>路径一：手上只有一份本地 Word</h3>
+        <div class="steps">
+          <div class="step"><span class="num">1</span><div><strong>新建 → 选题</strong><p>主题「春季上新，讲清三处工艺改动」，要求留空。</p></div></div>
+          <div class="step"><span class="num">2</span><div><strong>拖入 Word</strong><p>chip 显示 8.4k 字，解析完成。提示「将发送约 8.4k 字」。</p></div></div>
+          <div class="step"><span class="num">3</span><div><strong>开始写</strong><p>约 20 秒后 v1 出现在右边气泡，正文还空。点「采用为 v1」，左边出现正文，状态转待确认。</p></div></div>
+          <div class="step"><span class="num">4</span><div><strong>改两轮</strong><p>「第一段太虚」→ v2；「压缩第三部分」→ v3。每轮都点采用。</p></div></div>
+          <div class="step"><span class="num">5</span><div><strong>预览</strong><p>切「手机预览」，看段落密度，切到「大字号」再看一遍。</p></div></div>
+          <div class="step"><span class="num">6</span><div><strong>写入</strong><p>选封面、改摘要、填作者，写入。回执卡出现。</p></div></div>
+        </div>
+
+        <h3>路径二：素材在飞书，工具没装</h3>
+        <div class="steps">
+          <div class="step"><span class="num">1</span><div><strong>粘贴链接</strong><p>输入框识别到 feishu.cn，但「来源」页显示未安装。提示「没有飞书工具，仍可贴正文」。</p></div></div>
+          <div class="step"><span class="num">2</span><div><strong>去安装</strong><p>点提示里的「去装飞书工具」跳到插件页，装完回来，来源页变「待授权」。</p></div></div>
+          <div class="step"><span class="num">3</span><div><strong>授权</strong><p>「去授权」打开浏览器，授权完回来自动刷新成「可用」。</p></div></div>
+          <div class="step"><span class="num">4</span><div><strong>回来取文档</strong><p>再点「读取飞书文档」，chip 出现，标题取自文档标题。</p></div></div>
+        </div>
+
+        <h3>路径三：第 5 版用了，第 6 版反悔</h3>
+        <div class="steps">
+          <div class="step"><span class="num">1</span><div><strong>发现不对</strong><p>采用 v6 之后读了一遍，觉得 v5 结尾更好。</p></div></div>
+          <div class="step"><span class="num">2</span><div><strong>点 v5</strong><p>左边变只读，横幅「正在看 v5 · 不是当前版本」。</p></div></div>
+          <div class="step"><span class="num">3</span><div><strong>对比</strong><p>点「对比 v5 / v6」，上下两栏，只标出结尾三段的差异。</p></div></div>
+          <div class="step"><span class="num">4</span><div><strong>恢复</strong><p>点「恢复为当前」，生成 v7（内容等于 v5）。v6 仍在版本条上，可以再切回去。</p></div></div>
+        </div>
+      </section>
+
+      <section id="a11y">
+        <h2>可访问性与键盘</h2>
+        <ul>
+          <li>版本条是可横向滚动的 <code>tablist</code>，方向键切换，<code>aria-current</code> 标当前。</li>
+          <li>正文段是 <code>button</code>（可聚焦、可读屏），选中态用 <code>aria-pressed</code>；不要用 div + onClick。</li>
+          <li>「采用为 v4」在流式结束后把焦点留在原处，并用 <code>role="status"</code> 播报「助手已完成这一轮，可以采用了」。</li>
+          <li>手机预览的 iframe 有 <code>title</code>，外部说明「只读预览，不含交互」。</li>
+          <li>颜色不是唯一信息：工具状态同时有文字（可用 / 待授权 / 未安装）；错误同时有图标与句子。</li>
+          <li>动效：替换正文用 150ms 淡入，尊重 <code>prefers-reduced-motion</code> 时取消。</li>
+        </ul>
+      </section>
+
+      <section id="scope">
+        <h2>不做</h2>
+        <table>
+          <thead><tr><th>不做</th><th>为什么</th><th>如果以后做</th></tr></thead>
+          <tbody>
+            <tr><td>在正文里直接富文本编辑</td><td>两套撤销栈、两处 revision 源，几乎必然与对话结果打架</td><td>只在单块内给「手动改这段」</td></tr>
+            <tr><td>自动发布/定时群发</td><td>风险高且不可撤回；公众号后台做这件事更好</td><td>不做</td></tr>
+            <tr><td>素材市场、模板库</td><td>与「写这一篇」无关</td><td>另立产品</td></tr>
+            <tr><td>多人实时协作</td><td>作品是本地文件，同步语义要重做</td><td>先做「导出 / 分享预览链接」</td></tr>
+            <tr><td>自动抓热点选题</td><td>选题是人的判断</td><td>可做「素材里出现的重复话题」提示</td></tr>
+            <tr><td>一次写多篇、合辑</td><td>公众号一次一篇</td><td>复制为新作品已够用</td></tr>
+          </tbody>
+        </table>
+      </section>
+
+      <section id="metrics">
+        <h2>怎么算好</h2>
+        <p>这条流水线的价值不是「生成得更快」，而是「少返工」。可观察的指标：</p>
+        <table>
+          <thead><tr><th>指标</th><th>怎么读</th><th>目标方向</th></tr></thead>
+          <tbody>
+            <tr><td>从新建到「待确认」的轮数</td><td>多数稿子应该在 2–4 轮</td><td>下降；若长期 &gt; 6 轮，说明选题卡问得不够</td></tr>
+            <tr><td>采用率</td><td>助手每轮被采用的比例</td><td>过低的轮次说明材料或要求没给对</td></tr>
+            <tr><td>版本回退次数</td><td>点了旧版本的次数</td><td>不是坏事；高说明版本条有用，低说明采用前的预览不够</td></tr>
+            <tr><td>写入一次成功率</td><td>点写入后成功 / 总点次数</td><td>接近 1；失败集中在封面与权限</td></tr>
+            <tr><td>工具缺失导致的放弃</td><td>看到「未安装」后离开的比例</td><td>下降；说明引导是否到位</td></tr>
+          </tbody>
+        </table>
+        <p class="muted">这些数字只在本地统计（作品文件与工具状态里有足够信息），不上传。</p>
+      </section>
+
+      <footer class="doc-end">
+        矩阵工坊 · matrix-studio · 产品 / UI / 交互设计草稿。界面示意为静态稿，实际排版以 <code>src/shell/styles.ts</code> 为准。
+      </footer>
+    </main>
+  </div>
+</body>
+</html>

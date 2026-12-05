@@ -4,13 +4,17 @@ export type DomainId = 'media' | 'commerce' | 'office' | 'stock'
 
 export type ChannelId = 'xhs' | 'wx'
 
-export type PageId = 'config' | 'create' | 'board'
+export type PageId = 'config' | 'create' | 'board' | 'sources'
 
 export const PAGES: readonly PageId[] = ['config', 'create']
 
-/** 公众号 has a data board. Other channels stay on config and create. */
+/**
+ * 公众号 has a data board and a sources page; other channels stay on config and create.
+ * `sources` was added with the creation pipeline: it lists the material tools and
+ * belongs to the channel, not to one account or one work.
+ */
 export function pagesFor(channel: ChannelId): readonly PageId[] {
-  if (channel === 'wx') return ['config', 'create', 'board']
+  if (channel === 'wx') return ['config', 'create', 'sources', 'board']
   return PAGES
 }
 

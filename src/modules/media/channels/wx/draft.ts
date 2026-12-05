@@ -1,9 +1,14 @@
 /**
  * Draft write uploads the user's cover, then adds one draft.
  * No cover means no request. The draft id is the only value kept on the work.
+ *
+ * The body comes from the shared serializer, so the draft box and the phone
+ * preview cannot disagree. Inline images are uploaded first: a draft with a
+ * missing image is never sent.
  */
 
-import { createBlock, type Work } from '../../../../shared/work.js'
+import { serializeArticle, type ArticleWarning } from '../../../../shared/article.js'
+import { createBlock, type Block, type Work } from '../../../../shared/work.js'
 import { parseJson, type WxHttp } from './http.js'
 import { explainWechatError, type ProbeCode } from './probe.js'
 import { normalizeSourceUrl, type WxDraftSettings } from './settings.js'
@@ -21,6 +26,7 @@ export interface DraftFields {
   title: string
   digest: string
   content: string
+  warnings: ArticleWarning[]
 }
 
 export interface DraftOptions {
@@ -28,23 +34,56 @@ export interface DraftOptions {
   contentSourceUrl: string
   openComment: boolean
   fansOnlyComment: boolean
+  /** A summary typed at the gate. Overrides the serializer's digest when present. */
+  digest?: string
 }
 
-export type DraftFailure = { ok: false; code: ProbeCode | 'cover' | 'empty'; detail?: string }
+export interface InlineImage {
+  /** The block id this image belongs to. */
+  blockId: string
+  filename: string
+  mime: string
+  bytes: Uint8Array
+}
 
-export function articleFields(work: Work): DraftFields | undefined {
-  const title = (work.blocks.find(block => block.kind === 'title')?.text ?? work.title).trim()
-  const digest = (work.blocks.find(block => block.kind === 'digest')?.text ?? '').trim()
-  const paragraphs = work.blocks
-    .filter(block => block.kind === 'paragraph')
-    .map(block => block.text.trim())
-    .filter(text => text.length > 0)
-  if (title.length === 0 || paragraphs.length === 0) return undefined
+export type DraftFailure = {
+  ok: false
+  code: ProbeCode | 'cover' | 'empty' | 'image' | 'title-long' | 'digest-long' | 'author-long'
+  detail?: string
+}
+
+/**
+ * The body a draft write would send, with no image URLs resolved.
+ * `serializeArticle` decides title, digest, and which blocks reach the body.
+ */
+export function articleFields(work: Work, digestOverride?: string): DraftFields | undefined {
+  const article = serializeArticle({
+    blocks: work.blocks,
+    ...(digestOverride === undefined ? {} : { digest: digestOverride }),
+  })
+  if (article.html.trim().length === 0) return undefined
   return {
-    title,
-    digest,
-    content: paragraphs.map(paragraph => `<p>${escapeHtml(paragraph)}</p>`).join(''),
+    title: article.title.length > 0 ? article.title : work.title,
+    digest: article.digest,
+    content: article.html,
+    warnings: [...article.warnings],
   }
+}
+
+/**
+ * Resolve inline image blocks to the URLs WeChat returned for them.
+ * A block without a resolved URL is left out of the body; the caller refuses
+ * the write rather than sending a draft with a hole in it.
+ */
+export function withImageUrls(blocks: readonly Block[], urls: ReadonlyMap<string, string>): Block[] {
+  return blocks.map(block => (
+    block.kind === 'image' && urls.has(block.id) ? block : { ...block }
+  ))
+}
+
+/** Blocks whose image has no uploaded URL yet. */
+export function unresolvedImages(blocks: readonly Block[], urls: ReadonlyMap<string, string>): Block[] {
+  return blocks.filter(block => block.kind === 'image' && !urls.has(block.id))
 }
 
 /**
@@ -124,7 +163,7 @@ export async function addDraft(
       article_type: 'news',
       title: fields.title,
       ...(options.author.length > 0 ? { author: options.author } : {}),
-      digest: fields.digest,
+      digest: (options.digest ?? '').trim().length > 0 ? (options.digest ?? '').trim().slice(0, 120) : fields.digest,
       content: fields.content,
       content_source_url: options.contentSourceUrl,
       thumb_media_id: thumbMediaId,
@@ -161,12 +200,4 @@ function mediaIdFrom(body: unknown): { ok: true; mediaId: string; draftId: strin
 function asRecord(value: unknown): Record<string, unknown> | undefined {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return undefined
   return value as Record<string, unknown>
-}
-
-function escapeHtml(value: string): string {
-  return value
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;')
 }

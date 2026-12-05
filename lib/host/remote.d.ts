@@ -6,11 +6,17 @@ import type { Context } from '@deepseek-ai/cordis';
 import { TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol';
 import type { AdapterOutcome } from '../shared/adapter.js';
 import type { AcceptOutcome, Selection, TurnResult } from '../shared/patch.js';
-import { type Evidence, type Patch, type Work, type WorkList } from '../shared/work.js';
+import { type BriefInput, type Evidence, type Patch, type Work, type WorkList } from '../shared/work.js';
+import type { AdoptOutcome, VersionSummary, VersionView } from '../shared/version.js';
+import type { MaterialOutcome, MaterialRequest } from '../shared/material.js';
+import type { MaterialSnapshot } from '../shared/material.js';
+import type { ToolStatusReport } from '../shared/tool-status.js';
 import { WorkStore } from './store.js';
 export declare class StudioRemote extends TypertRemoteService {
     readonly store: WorkStore;
     readonly profileDir: string | undefined;
+    /** Where whole-article version snapshots live. Empty when there is no profile. */
+    readonly versionsRoot: string;
     /** True when 提出块编辑 was installed on a host tool registry. */
     readonly patchToolRegistered: boolean;
     constructor(ctx: Context, config?: unknown);
@@ -24,8 +30,69 @@ export declare class StudioRemote extends TypertRemoteService {
      */
     ensureSession(workId: string): Promise<Work>;
     addEvidence(workId: string, evidence: Evidence): Promise<Work>;
+    /**
+     * Store the topic card's content. Only the topic is required; omitted fields
+     * are dropped. Blocks, status, and account ownership stay as stored.
+     */
+    saveBrief(workId: string, brief: BriefInput): Promise<Work>;
+    /**
+     * Adopt one assistant answer as the work's body.
+     *
+     * The Markdown is split into blocks and stored, and the same blocks are
+     * appended as a version so the previous body can be restored. The status
+     * moves from 创作中 to 待确认; a delivered work is not rewritten.
+     */
+    adoptVersion(workId: string, markdown: string, label?: string): Promise<AdoptOutcome>;
+    /** Every stored version of one work, newest first. */
+    listVersions(workId: string): Promise<VersionSummary[]>;
+    /**
+     * Fetch one material, store its snapshot, and attach the reference.
+     * A failure writes nothing, so the work never points at a missing snapshot.
+     */
+    addMaterial(workId: string, request: MaterialRequest): Promise<MaterialOutcome>;
+    /** Drop one source reference and its snapshot. Blocks stay as stored. */
+    removeMaterial(workId: string, materialId: string): Promise<Work>;
+    /**
+     * The snapshot bodies of one work, in the order the work lists them.
+     * Read at send time so the page never holds material text longer than needed.
+     */
+    listMaterials(workId: string): Promise<MaterialSnapshot[]>;
+    private worksDir;
+    /** Name the provider a link would use, without fetching it. */
+    resolveLink(url: string): {
+        provider?: string;
+        unsupported?: true;
+    };
+    /**
+     * Detect the material tools and cache the answer. A cached report is drawn
+     * first on the next visit, then refreshed in the background.
+     */
+    toolStatus(): Promise<ToolStatusReport>;
+    /** The material service for this profile. Built once per remote. */
+    private materialService;
+    private materials;
+    /**
+     * Restore one stored version. This appends a new version rather than
+     * rewriting history, so the version a user came from stays selectable.
+     */
+    restoreVersion(workId: string, n: number): Promise<AdoptOutcome>;
     renameWork(workId: string, title: string): Promise<Work>;
     deleteWork(workId: string): Promise<string>;
+    /**
+     * Copy a work into a new one so a delivered article can be revised without
+     * touching its receipt. Blocks and material references come along; the
+     * status returns to 创作中 and no session or receipt is carried over.
+     */
+    copyWork(workId: string): Promise<Work>;
+    /** Copy every snapshot body of one work into another work's directory. */
+    private duplicateSnapshots;
+    /**
+     * One stored version, read-only. The canvas shows it without touching the
+     * body; restoring it is a separate call.
+     */
+    getVersion(workId: string, n: number): Promise<VersionView>;
+    /** The cached tool report, so the Sources page paints before it rechecks. */
+    cachedToolStatus(): Promise<ToolStatusReport | undefined>;
     acceptPatch(workId: string, patch: Patch): Promise<AcceptOutcome>;
     /**
      * The host can open an empty session log, but this package has no path that

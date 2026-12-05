@@ -1,0 +1,933 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>矩阵工坊 · 公众号创作流水线 · 技术方案</title>
+  <style>
+    :root {
+      --bg: #f3f0ea;
+      --paper: #fbfaf7;
+      --ink: #221e1a;
+      --muted: #6d655c;
+      --line: #e4dcd2;
+      --accent: #1d5c40;
+      --accent-ink: #f4faf6;
+      --soft: #efe8de;
+      --pick: #e5f2ea;
+      --warn: #8a4b12;
+      --warn-bg: #f8efe4;
+      --bad: #8c2f2f;
+      --bad-bg: #f9edec;
+      --shadow: 0 16px 40px rgba(34, 30, 26, 0.06);
+      color-scheme: light;
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: "Avenir Next", "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", sans-serif;
+      font-size: 16px;
+      line-height: 1.65;
+    }
+    a { color: var(--accent); text-decoration-thickness: 1px; text-underline-offset: 3px; }
+    .layout {
+      display: grid;
+      grid-template-columns: 214px minmax(0, 1fr);
+      max-width: 1180px;
+      margin: 0 auto;
+      gap: 28px;
+      padding: 28px 20px 80px;
+    }
+    nav {
+      position: sticky;
+      top: 20px;
+      align-self: start;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      padding-top: 8px;
+    }
+    nav a { color: var(--muted); text-decoration: none; font-size: 13.5px; padding: 3px 0; }
+    nav a:hover, nav a:focus-visible { color: var(--ink); }
+    main { min-width: 0; }
+    header.hero { margin-bottom: 24px; }
+    .eyebrow {
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      font-size: 12px;
+      color: var(--accent);
+      font-weight: 600;
+    }
+    h1 { font-size: 38px; line-height: 1.15; font-weight: 560; margin: 8px 0 12px; }
+    h2 { font-size: 27px; line-height: 1.25; font-weight: 560; margin: 46px 0 12px; }
+    h3 { font-size: 18px; font-weight: 600; margin: 24px 0 8px; }
+    h4 { font-size: 15px; font-weight: 650; margin: 18px 0 6px; color: var(--muted); letter-spacing: 0.02em; }
+    p { margin: 0 0 12px; }
+    ul, ol { margin: 0 0 14px; padding-left: 22px; }
+    li { margin: 3px 0; }
+    .lead { font-size: 18px; max-width: 70ch; }
+    .muted { color: var(--muted); }
+    section { scroll-margin-top: 18px; }
+    code, .mono { font-family: "SF Mono", ui-monospace, Menlo, Consolas, monospace; font-size: 0.92em; }
+    p code, li code, td code { background: var(--soft); border-radius: 5px; padding: 1px 5px; }
+    pre {
+      background: #1f2421;
+      color: #e8eee9;
+      border-radius: 12px;
+      padding: 14px 16px;
+      overflow-x: auto;
+      font-size: 12.5px;
+      line-height: 1.55;
+      margin: 10px 0 16px;
+    }
+    pre.ascii {
+      background: var(--paper);
+      color: var(--ink);
+      border: 1px solid var(--line);
+      font-size: 12.5px;
+      line-height: 1.45;
+    }
+    pre.json { background: #f4f1ea; color: #2a2622; border: 1px solid var(--line); }
+    table { width: 100%; border-collapse: collapse; font-size: 14px; margin: 8px 0 18px; }
+    th, td { text-align: left; vertical-align: top; padding: 9px 8px; border-bottom: 1px solid var(--line); }
+    th { color: var(--muted); font-weight: 600; font-size: 12px; letter-spacing: 0.02em; }
+    tbody tr:hover { background: #f6f2eb; }
+    .callout {
+      background: var(--paper);
+      border: 1px solid var(--line);
+      border-left: 3px solid var(--accent);
+      border-radius: 12px;
+      padding: 12px 14px;
+      margin: 14px 0;
+    }
+    .callout p:last-child { margin-bottom: 0; }
+    .callout.warn { border-left-color: var(--warn); background: var(--warn-bg); color: #5d3a11; }
+    .callout.bad { border-left-color: var(--bad); background: var(--bad-bg); color: #4e1717; }
+    .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+    .card {
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      padding: 12px 14px;
+      background: #fff;
+    }
+    .card h3 { margin-top: 0; }
+    .pill {
+      display: inline-block;
+      border: 1px solid var(--line);
+      background: #fff;
+      border-radius: 999px;
+      padding: 2px 9px;
+      font-size: 12px;
+      color: var(--muted);
+      margin: 0 4px 4px 0;
+    }
+    .pill.ok { background: var(--pick); border-color: #c9e2d3; color: var(--accent); }
+    .pill.warn { background: var(--warn-bg); border-color: #e4cbb6; color: var(--warn); }
+    .pill.bad { background: var(--bad-bg); border-color: #e7c7c7; color: var(--bad); }
+    .tag-new { color: var(--accent); font-weight: 600; }
+    .tag-touch { color: var(--warn); font-weight: 600; }
+    .steps { display: grid; gap: 10px; margin: 12px 0 18px; }
+    .step { display: grid; grid-template-columns: 26px minmax(0, 1fr); gap: 10px; align-items: start; }
+    .num {
+      width: 26px; height: 26px; border-radius: 50%;
+      display: inline-grid; place-items: center;
+      background: var(--accent); color: var(--accent-ink);
+      font-size: 12.5px;
+    }
+    .step p { margin: 2px 0 0; }
+    .decision { border-left: 3px solid var(--accent); padding: 2px 0 2px 14px; margin: 18px 0; }
+    .decision h3 { margin-top: 0; }
+    .alt {
+      border: 1px dashed var(--line);
+      border-radius: 12px;
+      padding: 10px 14px;
+      margin: 10px 0;
+      background: #faf7f2;
+      font-size: 14.5px;
+    }
+    .alt b { color: var(--muted); font-size: 12px; letter-spacing: 0.04em; text-transform: uppercase; display: block; margin-bottom: 4px; }
+    footer.doc-end { margin-top: 56px; padding-top: 14px; border-top: 1px solid var(--line); color: var(--muted); font-size: 13px; }
+    @media (max-width: 860px) {
+      .layout { grid-template-columns: 1fr; padding-top: 14px; }
+      nav { position: static; flex-direction: row; flex-wrap: wrap; gap: 6px 14px; }
+      h1 { font-size: 31px; }
+      .grid-2 { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <div class="layout">
+    <nav aria-label="文内目录">
+      <a href="#summary">结论</a>
+      <a href="#gap">现状与差距</a>
+      <a href="#scope">范围</a>
+      <a href="#model">领域模型</a>
+      <a href="#store">存储与迁移</a>
+      <a href="#material">素材摄取</a>
+      <a href="#tools">依赖工具</a>
+      <a href="#session">会话与改稿</a>
+      <a href="#render">渲染与预览</a>
+      <a href="#publish">发布草稿箱</a>
+      <a href="#protocol">协议增量</a>
+      <a href="#files">文件落点</a>
+      <a href="#options">备选与取舍</a>
+      <a href="#risk">风险</a>
+      <a href="#plan">实施顺序</a>
+      <a href="#tests">测试清单</a>
+      <a href="#open">开放问题</a>
+    </nav>
+    <main>
+      <header class="hero">
+        <div class="eyebrow">matrix-studio · technical design · 0.1 draft</div>
+        <h1>公众号创作流水线</h1>
+        <p class="lead">把「选题 → 对话成稿 → 写入草稿箱 / 手机预览」做成一条有状态的流水线：素材可来自本地办公文档、图片和云文档链接，改稿发生在这篇作品自己的 harness 会话里，发布沿用现有草稿箱通道。</p>
+        <p class="muted">这份是技术方案，描述拟议实现，不是已完成的行为。产品、界面与交互见 <a href="./wx-pipeline-product.html">公众号创作流水线 · 产品设计</a>。已有实现见 <a href="./technical-design.html">技术方案</a> 与 <a href="./wx-accounts-technical.html">公众号多账号技术实现</a>。</p>
+      </header>
+
+      <section id="summary">
+        <h2>结论</h2>
+        <p>流水线只有三段，其余都是这三段的辅助：</p>
+<pre class="ascii">
+ ① 选题 Brief                ② 对话成稿                        ③ 交付
+┌──────────────────┐   ┌────────────────────────────┐   ┌────────────────────────┐
+│ 主题 / 要求       │   │ 本篇会话（真实 harness 会话）│   │ 块状正文 + 主题样式      │
+│ 受众 / 语气 / 篇幅│──▶│  ── 一直对话，直到满意     │──▶│ ──▶ 手机预览（同一序列化器）│
+│ 素材：本地 / 图片  │   │  ── 「采用此版本」才进正文  │   │ ──▶ 写入公众号草稿箱     │
+│       / 云文档链接 │   │  ── 版本 v1 v2 v3 …         │   │       （标题 + 正文 + 封面）│
+└──────────────────┘   └────────────────────────────┘   └────────────────────────┘
+   写入 brief + sources      读 session/events、写 session/prompt       读 blocks、调 cgi-bin/draft/add
+</pre>
+        <p>五个决定定了这条流水线的形状：</p>
+        <div class="callout">
+          <ol style="margin-bottom:0">
+            <li><b>对话不再自绘。</b>画布右侧换成这篇作品真实会话的镜像：事件从 <code>ctx.sessions</code> 的 <code>eventSource</code> 读，消息用 <code>remote.session.prompt</code> 提交。今天 <code>src/host/turn.ts</code> 的 <code>unavailableTurn()</code> 说明插件提交不了，这条路打通后它就退成离线兜底。</li>
+            <li><b>阶段由现有状态派生，不加字段。</b><code>创作中 + 无块</code> = 选题，<code>创作中 + 有块</code> = 改稿，<code>待确认</code> = 可发布，<code>已交付</code> = 有回执。作品版本仍是 1，只加 <code>brief</code> 与 <code>sources</code> 两个可选字段。</li>
+            <li><b>素材在宿主侧摄取成快照。</b>本地 docx/xlsx/pptx 走 <code>ctx.officeKit</code>，飞书走 <code>lark-cli docs +fetch</code>，腾讯文档走已注册的 <code>tencent-docs</code> MCP，金山走 WPS MCP / <code>wps365-cli</code>。取回的 Markdown 存成带摘要的快照，链接之后改了也不影响这篇稿。</li>
+            <li><b>预览与发布共用一个序列化器。</b>块 → HTML 只在一处生成，inline style，白名单标签，公众号后台剥样式也不走形。手机预览渲染同一份 HTML。</li>
+            <li><b>依赖工具是「可发现的」，不是「硬依赖」。</b>检测到就显示已连接并可用；没装就给出安装/授权入口；都不具备时退到「只用本地文件与粘贴文字」，流水线不阻塞。</li>
+          </ol>
+        </div>
+      </section>
+
+      <section id="gap">
+        <h2>现状与差距</h2>
+        <p>今天已经能用的：作品按渠道登记、每个作品绑一个会话 id、块文档 + 补丁接受、公众号多账号、探测草稿权限、上传封面、写入草稿箱、公开文章检索。</p>
+        <p>要做这条流水线，缺的东西很具体：</p>
+        <table>
+          <thead><tr><th>缺口</th><th>今天的代码</th><th>要做的事</th></tr></thead>
+          <tbody>
+            <tr>
+              <td>插件提交不了一轮</td>
+              <td><code>src/host/turn.ts</code> → <code>unavailableTurn()</code>；<code>StudioRemote.completeTurn</code> 直接返回不可用</td>
+              <td>改由浏览器调用宿主已有的 <code>remote.session.prompt</code>，画布只负责组内容与镜像事件</td>
+            </tr>
+            <tr>
+              <td>没有素材入口</td>
+              <td>只有公开文章检索写 <code>evidence</code></td>
+              <td>新增素材摄取通道与快照存储，<code>Work.sources</code> 记元数据</td>
+            </tr>
+            <tr>
+              <td>正文只有段落</td>
+              <td><code>draft.ts</code> 的 <code>articleFields()</code> 只拼 <code>&lt;p&gt;</code>；<code>WX_KINDS</code> 只有 cover/title/digest/paragraph/source</td>
+              <td>扩块类型（小标题、引用、列表、图片），块 → HTML 统一序列化</td>
+            </tr>
+            <tr>
+              <td>没有手机预览</td>
+              <td>画布只是块列表</td>
+              <td>设备框预览，复用发布序列化器（本版不做局域网路由）</td>
+            </tr>
+            <tr>
+              <td>没有「版本」概念</td>
+              <td>接受补丁即改块，<code>revision</code> 加一，没有整篇快照</td>
+              <td>整篇版本快照文件 + <code>adoptVersion</code>；补丁仍按块走</td>
+            </tr>
+            <tr>
+              <td>依赖工具无处配置</td>
+              <td>目录只有 配置 / 创作 / 看板</td>
+              <td>公众号下新增 <code>来源</code> 页（仍是三层），列出三个云文档提供商与本机能力</td>
+            </tr>
+          </tbody>
+        </table>
+        <div class="callout warn">
+          <p><b>不要做的事：</b>不要为了「能对话」在插件里造一个私有 transcript。宿主会话已经带流式片段、工具卡片、审批、上下文压缩、会话标题和持久化；再写一遍必然与左侧聊天不一致，也会重复计费。</p>
+        </div>
+      </section>
+
+      <section id="scope">
+        <h2>范围</h2>
+        <div class="grid-2">
+          <div class="card">
+            <h3>这一版要做</h3>
+            <ul>
+              <li>选题：主题、要求、受众、语气、篇幅、目标读者动作。</li>
+              <li>素材：本地办公文档与图片、<code>@</code> 选择文件、粘贴云文档链接、直接粘贴正文。</li>
+              <li>成稿：真实会话对话，流式可见，可停止，可重来；整篇版本快照与「采用此版本」。</li>
+              <li>块级微调：保留现有「选中块 → 接受补丁」。</li>
+              <li>预览：手机框预览，含封面、标题、摘要、正文、样式主题。</li>
+              <li>发布：标题 + 正文 HTML + 封面 + 作者 + 原文链接 + 留言开关，写入草稿箱，记回执。</li>
+              <li>依赖工具页：飞书、腾讯文档、金山文档的检测 / 安装 / 授权入口；本机 Office 解析能力检测。</li>
+            </ul>
+          </div>
+          <div class="card">
+            <h3>这一版不做</h3>
+            <ul>
+              <li>群发、定时发表、从微信侧删草稿。</li>
+              <li>多篇合辑、转载声明、原创校验。</li>
+              <li>素材的写回（不回写飞书/腾讯/金山文档）。</li>
+              <li>云端排版市场、模板商店。</li>
+              <li>把图片上传到公众号素材库以外的第三方图床。</li>
+              <li>小红书复用同一流水线（先只做公众号）。</li>
+              <li>模型侧自动选题排行榜、热点抓取。</li>
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      <section id="model">
+        <h2>领域模型</h2>
+        <h3>作品字段增量</h3>
+        <p><code>Work.version</code> 保持 <code>1</code>，与 <code>sessionId</code>、<code>receipt</code>、<code>accountId</code> 的加法方式一致。解析器是白名单，旧文件缺这两个字段照常读。</p>
+<pre class="json">{
+  "version": 1,
+  "id": "6f0c…",
+  "channel": "wx",
+  "status": "创作中",
+  "title": "春季上新，先看这三个细节",
+  "accountId": "acc_9f03",
+  "sessionId": "s_4a1e…",
+  "brief": {
+    "topic": "春季上新，讲三处工艺改动",
+    "requirements": "不要形容词堆砌，写清三处改动的实际影响；结尾给一次到店理由。",
+    "audience": "老客与附近写字楼白领",
+    "tone": "克制、可信、具体",
+    "length": "1200-1600 字",
+    "updatedAt": "2026-12-04T15:02:11.000Z"
+  },
+  "sources": [
+    {
+      "id": "mat_1",
+      "kind": "local-doc",
+      "title": "2026 春季面料说明.docx",
+      "origin": "file:///Users/me/Documents/春季面料说明.docx",
+      "digest": "sha256:9f2c…",
+      "chars": 8421,
+      "truncated": false,
+      "capturedAt": "2026-12-04T15:03:02.000Z",
+      "provider": "office-kit"
+    },
+    {
+      "id": "mat_2",
+      "kind": "cloud-doc",
+      "title": "春季上新 · 门店执行清单",
+      "origin": "https://xxx.feishu.cn/docx/Z1Fj…",
+      "digest": "sha256:41ab…",
+      "chars": 5203,
+      "truncated": true,
+      "capturedAt": "2026-12-04T15:04:40.000Z",
+      "provider": "feishu"
+    }
+  ],
+  "blocks": [
+    { "id": "title", "kind": "title", "revision": 3, "text": "春季上新，先看这三个细节" },
+    { "id": "b1", "kind": "paragraph", "revision": 1, "text": "…" }
+  ],
+  "evidence": []
+}</pre>
+        <table>
+          <thead><tr><th>字段</th><th>约束</th><th>说明</th></tr></thead>
+          <tbody>
+            <tr>
+              <td><code>brief</code></td>
+              <td>可选；<code>topic</code> 1–200，<code>requirements</code> 0–2000，<code>audience</code>/<code>tone</code> 0–80，<code>length</code> 0–40</td>
+              <td>只描述「要写什么」。已写过一轮后修改它不会自动重写，界面提示「修改只影响下一轮」。</td>
+            </tr>
+            <tr>
+              <td><code>sources[]</code></td>
+              <td>最多 12 条；<code>digest</code> 必填；正文不进作品文件</td>
+              <td>快照正文在 <code>materials/</code> 下另存。作品文件要留在几 KB 内，避免 works 目录读起来变慢。</td>
+            </tr>
+            <tr>
+              <td><code>blocks[].kind</code></td>
+              <td>公众号新增 <code>heading</code> / <code>quote</code> / <code>list</code> / <code>image</code></td>
+              <td>顺序即数组顺序。旧文件只有 cover/title/digest/paragraph/source，解析不受影响。</td>
+            </tr>
+            <tr>
+              <td>阶段</td>
+              <td>派生，不落盘</td>
+              <td><code>status === '创作中' &amp;&amp; blocks 无正文</code> → 选题；有正文 → 改稿；<code>待确认</code> → 可发布；<code>已交付</code> → 有回执；<code>待复核</code> → 停。</td>
+            </tr>
+          </tbody>
+        </table>
+
+        <h3>素材快照</h3>
+        <p>快照是「那一刻读到的东西」，不是链接。同一链接再取一次是另一条快照，<code>digest</code> 不同就在 UI 上提示「来源已更新」。</p>
+<pre class="json">{
+  "id": "mat_2",
+  "workId": "6f0c…",
+  "kind": "cloud-doc",
+  "provider": "feishu",
+  "title": "春季上新 · 门店执行清单",
+  "origin": "https://xxx.feishu.cn/docx/Z1Fj…",
+  "digest": "sha256:41ab…",
+  "capturedAt": "2026-12-04T15:04:40.000Z",
+  "markdown": "# 门店执行清单\n\n- 主推款 …",
+  "chars": 5203,
+  "outline": ["门店执行清单", "陈列", "话术"],
+  "images": [],
+  "truncated": true
+}</pre>
+        <p>快照文件放在 <code>$DSH_HOME/profiles/&lt;profile&gt;/matrix-studio/materials/&lt;workId&gt;/&lt;materialId&gt;.json</code>，权限 <code>0600</code>，与密钥文件同级目录但不进 <code>works/</code>（作品目录保持「一篇一个 json」的整齐）。</p>
+
+        <h3>整篇版本</h3>
+        <p>「采用此版本」把当时那版整篇存成快照，再写进 <code>blocks</code>。版本文件不参与接受补丁的 revision 校验，只读。</p>
+<pre class="json">{
+  "version": 1,
+  "workId": "6f0c…",
+  "n": 3,
+  "createdAt": "2026-12-04T15:31:09.000Z",
+  "origin": "turn",
+  "turnSeq": 42,
+  "title": "春季上新，先看这三个细节",
+  "blocks": [
+    { "id": "title", "kind": "title", "revision": 1, "text": "春季上新，先看这三个细节" },
+    { "id": "b1", "kind": "heading", "revision": 1, "text": "一、肩线" },
+    { "id": "b2", "kind": "paragraph", "revision": 1, "text": "…" }
+  ],
+  "digest": "sha256:7d10…"
+}</pre>
+        <p>目录：<code>versions/&lt;workId&gt;/0003.json</code>。保留最近 20 版，超出按时间淘汰最旧的；被「已交付」引用的那一版不淘汰。</p>
+      </section>
+
+      <section id="store">
+        <h2>存储与迁移</h2>
+        <table>
+          <thead><tr><th>文件</th><th>内容</th><th>写入者</th></tr></thead>
+          <tbody>
+            <tr><td><code>works/&lt;id&gt;.json</code></td><td>作品（新增可选 <code>brief</code>、<code>sources</code>）</td><td><code>WorkStore</code>，原子改名</td></tr>
+            <tr><td><code>materials/&lt;workId&gt;/&lt;matId&gt;.json</code></td><td>素材快照（含 Markdown 正文）</td><td>素材摄取服务</td></tr>
+            <tr><td><code>versions/&lt;workId&gt;/&lt;nnnn&gt;.json</code></td><td>整篇版本</td><td>采用动作</td></tr>
+            <tr><td><code>source-cache.json</code></td><td>云文档取回缓存（<code>origin</code> → digest + 时间）</td><td>素材摄取服务，仅用于「来源已更新」提示</td></tr>
+            <tr><td><code>tool-state.json</code></td><td>依赖工具最近一次检测结果（不含任何 token）</td><td><code>来源</code> 页</td></tr>
+          </tbody>
+        </table>
+        <h3>兼容与升级</h3>
+        <ul>
+          <li><code>parseWork</code> 增加 <code>brief</code> / <code>sources</code> / 新块类型的解析分支，其余保持白名单拒绝。旧作品读出来字段缺失，不补齐、不改写。</li>
+          <li>旧作品第一次进入流水线时才写 <code>brief</code>（用户填）与 <code>sources</code>（用户加）。没有隐式回填。</li>
+          <li><code>WX_KINDS</code> 扩容后，<code>saveWork</code> 的「revision 只能由 accept 改」规则不变；新块第一次写入时 <code>revision: 1</code>。</li>
+          <li>删除作品时一并删 <code>materials/&lt;workId&gt;</code> 与 <code>versions/&lt;workId&gt;</code>；这两处删失败只记日志，不阻塞作品删除（作品文件是唯一真相）。</li>
+          <li>回退到旧版本：旧解析器白名单会忽略 <code>brief</code>/<code>sources</code>，作品仍可读；新块类型会被旧解析器拒绝，因此回退前要确认没有用到 <code>heading</code> 等新块，或在旧版本前把正文摊平成段落。</li>
+        </ul>
+        <div class="callout warn">
+          <p>回退说明要写进 README。这是这个仓库第一次出现「旧版本读不了新作品」，比多账号迁移更硬。</p>
+        </div>
+      </section>
+
+      <section id="material">
+        <h2>素材摄取</h2>
+        <h3>一条通道，四个 provider</h3>
+        <p>浏览器只发「要什么」，宿主决定「怎么拿」。这样密钥、CLI 路径、MCP 授权都留在宿主，页面只拿到已脱敏的结果。</p>
+<pre class="ascii">
+ 浏览器                                   宿主 (MaterialService)
+┌──────────────────────┐   studio/addMaterial   ┌──────────────────────────────────────┐
+│ @ 选择本地文件        │ ─────────────────────▶ │ 1 识别 kind（本地/图片/云文档/粘贴）   │
+│ 粘贴云文档链接        │  {kind, path?, url?,   │ 2 选 provider：office-kit / feishu /   │
+│ 拖入图片              │   text?}               │    tencent-docs / wps / 本地文本       │
+│ 直接粘贴正文          │ ◀───────────────────── │ 3 取回 → 归一成 markdown → 摘要/大纲   │
+└──────────────────────┘  AdapterOutcome + 快照  │ 4 写快照文件 → 作品加 sources[]        │
+                                                └──────────────────────────────────────┘
+</pre>
+        <table>
+          <thead><tr><th>kind</th><th>识别</th><th>provider</th><th>取法</th><th>失败码</th></tr></thead>
+          <tbody>
+            <tr>
+              <td><code>local-text</code></td>
+              <td>md / txt / csv / json</td>
+              <td>内置</td>
+              <td><code>fs.readBytes</code> 直接读，UTF-8，超过 512 KB 截断</td>
+              <td><code>too-large</code>、<code>unreadable</code></td>
+            </tr>
+            <tr>
+              <td><code>local-doc</code></td>
+              <td>docx / doc / xlsx / xls / pptx / ppt / odt / ods / pdf</td>
+              <td><code>office-kit</code></td>
+              <td>Word/PPT 用 <code>officeKit.convertTo(txt|pdf)</code>；表格 <code>convertTo(csv, {sheet})</code> 拼成小标题 + 表格；PDF 先 <code>convertTo(txt)</code>，失败再 <code>renderImages</code> 交模型看图</td>
+              <td><code>office-unavailable</code>、<code>unsupported-format</code>、<code>too-large</code></td>
+            </tr>
+            <tr>
+              <td><code>image</code></td>
+              <td>png / jpg / webp / heic</td>
+              <td>内置 + 附件</td>
+              <td>读字节 → 尺寸与字节上限校验 → 进快照 <code>images[]</code>，并在提示里作为 <code>{type:'image'}</code> 内联</td>
+              <td><code>image-too-large</code>、<code>image-unsupported</code></td>
+            </tr>
+            <tr>
+              <td><code>cloud-doc</code>（飞书）</td>
+              <td><code>*.feishu.cn/docx/</code>、<code>/wiki/</code>、<code>larksuite.com</code></td>
+              <td><code>feishu</code></td>
+              <td><code>lark-cli docs +fetch --doc &lt;url&gt; --doc-format markdown</code>，经 <code>ctx.subprocess</code> 执行；<code>--scope outline</code> 先取大纲，超长再按节取</td>
+              <td><code>tool-missing</code>、<code>logged-out</code>、<code>denied</code>、<code>fetch-failed</code></td>
+            </tr>
+            <tr>
+              <td><code>cloud-doc</code>（腾讯）</td>
+              <td><code>docs.qq.com/doc/</code>、<code>/sheet/</code></td>
+              <td><code>tencent-docs</code></td>
+              <td>已注册的 <code>mcp__tencent-docs__*</code> 工具：读取文档 / 导出 Markdown。未连接时返回 <code>not-connected</code></td>
+              <td><code>not-connected</code>、<code>tool-missing</code>、<code>denied</code></td>
+            </tr>
+            <tr>
+              <td><code>cloud-doc</code>（金山）</td>
+              <td><code>kdocs.cn/l/</code>、<code>wps.cn</code>、<code>docs.wps.cn</code></td>
+              <td><code>wps</code></td>
+              <td>优先 <code>wps365-cli</code>（本机检测到就用它，取 Markdown 最直接）；没有 CLI 时用 WPS MCP <code>kso_yundoc_extract_yundoc_content</code>（<code>file_url</code> + <code>drive_id</code>）。两条都产出同一份归一 Markdown，<code>provider</code> 分别记 <code>wps-cli</code> / <code>wps-mcp</code></td>
+              <td><code>tool-missing</code>、<code>no-token</code>、<code>drive-required</code></td>
+            </tr>
+            <tr>
+              <td><code>cloud-doc</code>（其他）</td>
+              <td>其他 https 链接</td>
+              <td><code>web-fetch</code></td>
+              <td>若宿主挂了 web fetch：取正文并转文本；否则提示「粘贴正文」</td>
+              <td><code>unavailable</code>、<code>fetch-failed</code></td>
+            </tr>
+            <tr>
+              <td><code>pasted</code></td>
+              <td>直接粘正文</td>
+              <td>内置</td>
+              <td>原样进快照，<code>title</code> 取第一行或「粘贴的正文」</td>
+              <td>—</td>
+            </tr>
+          </tbody>
+        </table>
+
+        <h3>归一与预算</h3>
+        <ul>
+          <li>所有 provider 输出 <b>Markdown</b>。表格转成 Markdown 表；图片抽成 <code>images[]</code> 并把相对引用留下。</li>
+          <li>单条快照正文上限 20 万字符，超出按「先取大纲，再按节取」或截断并置 <code>truncated: true</code>。</li>
+          <li>进入提示的材料总预算 6 万字符：按「最新加入优先 + 大纲优先」拼，超预算的只给大纲与首段。预算值可配（<code>materialBudgetChars</code>）。</li>
+          <li>快照 <code>digest</code> 是对归一 Markdown 的 sha256。同 <code>origin</code> 已存在且 digest 相同则复用旧快照，不重复写盘。</li>
+        </ul>
+
+        <h3>提示组装</h3>
+        <p>每一轮发给模型的 <code>content</code> 由三部分组成，顺序固定，便于命中缓存：</p>
+<pre>[
+  { "type": "text", "text": "【选题】…\n【要求】…\n【受众】…\n【语气】…\n【篇幅】…" },
+  { "type": "text", "text": "【素材 1/2 · 春季面料说明.docx】\n&lt;markdown 或摘录&gt;" },
+  { "type": "text", "text": "【素材 2/2 · 门店执行清单（节选）】\n…" },
+  { "type": "image", "mediaType": "image/png", "data": "&lt;base64&gt;", "name": "陈列图.png" },
+  { "type": "text", "text": "用户这一轮的要求：…" }
+]</pre>
+        <p>材料在前、指令在后，模型更容易把材料当资料而不是当指令。图片用内联 base64（单张 ≤ 2 MB、长边 ≤ 8192），走 <code>prompt</code> admission 已有的图片校验，不额外开上传通道。</p>
+        <p>另外给会话装一节系统提示（<code>ctx.systemPrompt.section()</code>，只在作品会话的作用域内注册），说明：正文用 Markdown、不要写公众号后台字段、结尾不要写「点击关注」这类套话、需要确认的地方直接问。</p>
+      </section>
+
+      <section id="tools">
+        <h2>依赖工具</h2>
+        <p>三种能力，三种接法。检测一律在宿主做，页面只显示结果与入口。</p>
+        <table>
+          <thead><tr><th>工具</th><th>宿主落点</th><th>检测</th><th>安装 / 授权入口</th></tr></thead>
+          <tbody>
+            <tr>
+              <td>飞书云文档</td>
+              <td><code>@deepseek-ai/dsh-feishu</code>（bundle，含 <code>lark-cli</code> 与 <code>feishu</code> skill）</td>
+              <td>插件是否在 profile 里；<code>lark-cli</code> 可执行文件是否存在；登录态</td>
+              <td><code>remote.pluginManager.installBundle('@deepseek-ai/dsh-feishu')</code>，随后在 Plugins 页连接账号（<code>connectorAccounts</code>）；本页只做跳转与状态回显</td>
+            </tr>
+            <tr>
+              <td>腾讯文档</td>
+              <td><code>@deepseek-ai/dsh-tencent-docs</code>（MCP + OAuth）</td>
+              <td><code>ctx.mcpManager</code> 里是否存在 <code>tencent-docs</code> 且已授权</td>
+              <td>同上安装；授权走 MCP 账号服务（OAuth），页面显示「未连接 / 连接中 / 已连接」</td>
+            </tr>
+            <tr>
+              <td>金山文档 / WPS</td>
+              <td>宿主暂无官方包，由本插件提供两条路</td>
+              <td>先看 PATH 上是否有 <code>wps365-cli</code>；没有再看密钥文件里是否有 WPS MCP 端点 + 令牌</td>
+              <td>CLI 优先：给出官方安装命令并调用 <code>ctx.subprocess</code> 执行，装完可直接取；MCP 备选：让使用者粘端点与 <code>access_token</code>，存进 <code>secrets.json</code> 的 <code>wps/mcp</code> 条目。两条任一生效即可用</td>
+            </tr>
+            <tr>
+              <td>本机 Office 解析</td>
+              <td><code>ctx.officeKit</code></td>
+              <td><code>officeKit.discoverRuntime()</code></td>
+              <td>不需要授权；不可用时说明「Word/PPT/Excel 解析需要本机 LibreOffice 引擎」，退到纯文本与图片</td>
+            </tr>
+          </tbody>
+        </table>
+        <div class="callout">
+          <p><b>令牌不落在作品、不进会话。</b>WPS 的 <code>access_token</code> 进 <code>secrets.json</code> 的独立条目；飞书与腾讯的凭据由各自插件的凭据存储管理，本插件只读状态，不读 token。</p>
+        </div>
+        <p>检测结果写 <code>tool-state.json</code>，只含状态与时间，用于刷新页面时先画出来；真实状态每次进页面重测一次（并带 5 秒超时，避免拖住页面）。</p>
+      </section>
+
+      <section id="session">
+        <h2>会话与改稿</h2>
+        <h3>为什么用宿主会话</h3>
+        <p>作品已经有 <code>sessionId</code>。把这个会话原样展示在画布右侧，好处是：<b>一条会话两处可见</b>（左侧聊天和画布看到同一段对话）、流式与工具卡片都是现成的、上下文压缩与 token 统计不用重做、失败重试与停止有既定语义。</p>
+        <h3>读：事件镜像</h3>
+<pre class="ascii">
+  ① 保留引用                     ② 读事件窗口                 ③ 渲染
+  ctx.sessions.retain(          binding.eventSource          user/message  → 用户气泡
+    sessionId,                  .getSnapshot().entries        assistant/message → 正文气泡
+    { source: 'matrixStudio',   ── 订阅变化 ──▶              assistant/live-chunk → 流式尾巴
+      connection: true })                                     tool/result → 折叠的工具行
+                                                            turn/end → 结束态（可发布提示）
+</pre>
+        <p>需要给 <code>SessionReferenceSourceMap</code> 加一个 <code>matrixStudio</code> 键（声明合并，与 <code>goalActivation</code>、<code>commandCatalog</code> 相同的做法）。引用在画布卸载时释放，不长期占住连接。</p>
+
+        <h3>依赖与注入</h3>
+        <p>今天这个包只注入 <code>slots / locale / remote</code>，并且客户端没有 session-controller。镜像会话要加三样，都在 <code>package.json</code> 与 <code>src/shell/index.ts</code>：</p>
+        <table>
+          <thead><tr><th>加什么</th><th>在哪</th><th>不满足时</th></tr></thead>
+          <tbody>
+            <tr>
+              <td><code>@deepseek-ai/dsh-api-session-controller</code>（peer + dev）</td>
+              <td><code>package.json</code>；客户端以 type-only 引入 <code>/client</code></td>
+              <td>不引入就没有 <code>ctx.sessions</code> 与 <code>remote.session</code> 的类型</td>
+            </tr>
+            <tr>
+              <td><code>dsh.client.inject</code> 增加该包的 <code>/client</code></td>
+              <td><code>package.json</code> 的 <code>dsh.client.inject</code></td>
+              <td>宿主不保证该命名空间已挂上，<code>remote.session</code> 可能不存在</td>
+            </tr>
+            <tr>
+              <td>客户端 <code>inject</code> 增加 <code>'sessions'</code>、<code>'remote.session'</code></td>
+              <td><code>src/shell/index.ts</code>；用 <code>ctx.inject([...], …)</code> 二次注入，缺服务时走兜底</td>
+              <td>直接 <code>apply</code> 会因缺服务不激活，中栏整个不出现——不可接受</td>
+            </tr>
+          </tbody>
+        </table>
+        <p>因此 <code>sessions</code> 与 <code>remote.session</code> 必须做成<b>可选注入</b>：先注册中栏，再用 <code>ctx.inject(['sessions','remote.session'], scope =&gt; …)</code> 打开镜像能力；没注入成功就把镜像区画成今天的自绘对话并说明原因。这样旧宿主上中栏照常可用。</p>
+        <p>历史只读最近一段即可：打开作品时拉一页，向上滚动再 <code>loadOlder()</code>。不需要把整段会话塞进作品文件。</p>
+
+        <h3>写：提交一轮</h3>
+        <p>浏览器直接调用宿主已有的 <code>remote.session.prompt</code>，不再走 <code>studio/completeTurn</code>：</p>
+<pre>await ctx.remote.session.prompt({
+  sessionId,                      // 作品绑定的会话
+  requestId,                      // 客户端生成一次，重试必须复用
+  mode: 'queue',
+  content: [
+    { type: 'text', text: briefBlock },
+    ...materialBlocks,
+    { type: 'text', text: instruction },
+  ],
+})</pre>
+        <ul>
+          <li>提交前检查会话状态：正在跑就变成排队（或按设置改成 <code>steer</code>，默认排队）。</li>
+          <li>停止用 <code>remote.session.cancel</code>，按钮绑在“生成中”的三点上。</li>
+          <li><code>requestId</code> 复用即可天然幂等，重试不会重复入队。</li>
+          <li>会话不存在（作品被外部删了）：先 <code>sessions.create({ sessionId })</code> 再提交，并写回 <code>sessionId</code>。</li>
+        </ul>
+
+        <h3>采用：从对话到块</h3>
+        <p>模型输出的是 Markdown 正文。用户点「采用此版本」时，插件做三件事，都在宿主侧完成、可测试：</p>
+        <div class="steps">
+          <div class="step"><span class="num">1</span><div><strong>选源</strong><p>取该轮 <code>assistant/message</code> 的最后一个文本块；若该轮有多条，取最长的那条。用户也可以选中一段文字「只采用这段」。</p></div></div>
+          <div class="step"><span class="num">2</span><div><strong>切块</strong><p><code>markdownToBlocks()</code>：一级/二级标题 → <code>heading</code>；普通段落 → <code>paragraph</code>；引用 → <code>quote</code>；有序/无序列表 → <code>list</code>（一段一条，保留序号）；独立图片 → <code>image</code>；首个非空行若像标题（≤ 64 字、无句号）→ <code>title</code>，否则保留原 <code>title</code> 并把该行作为正文首段。</p></div></div>
+          <div class="step"><span class="num">3</span><div><strong>落版本</strong><p>写 <code>versions/&lt;workId&gt;/000N.json</code>；再把块写进作品（新块 <code>revision: 1</code>，已有块按 id 复用并保留 revision 递增走 <code>accept</code>）。<code>status</code> 若是 <code>创作中</code> 则移到 <code>待确认</code>。</p></div></div>
+        </div>
+        <div class="callout warn">
+          <p>采用是<b>覆盖</b>正文，不是合并。覆盖前界面明确写「将替换当前正文（v2 → v3）」，并在版本条上留回退。已有但用户手改过的块会丢，这一点必须说清。</p>
+        </div>
+
+        <h3>块级微调继续保留</h3>
+        <p>选中块发送时，把 <code>{ blockId, quote, revision }</code> 拼进指令文本，模型返回整块替换内容。接受仍走 <code>acceptPatch</code>（revision 必须匹配），拒绝不动。这条与今天的行为一致，只是改由真实会话执行。</p>
+
+        <h3>兜底</h3>
+        <p>当 <code>remote.session</code> 不可用（老宿主、精简 profile）时，画布退回今天的行为：自绘对话 + <code>studio/interpretTurn</code> 解析补丁，并显示一行「本机没有可用的会话服务，改稿不会调用模型」。不静默失败。</p>
+      </section>
+
+      <section id="render">
+        <h2>渲染与预览</h2>
+        <h3>一个序列化器，两处使用</h3>
+<pre class="ascii">
+  blocks ──▶ serializeArticle(blocks, theme) ──▶ { title, digest, html }
+                                   │
+              ┌────────────────────┴────────────────────┐
+              ▼                                         ▼
+      手机预览 iframe srcDoc                    draft/add content
+      （同一份 html + 设备壳）                   （微信后台存的就是它）
+</pre>
+        <ul>
+          <li>允许的标签：<code>section, p, h2, h3, blockquote, ul, ol, li, strong, em, a, img, figure, figcaption, br</code>。其他一律转义。</li>
+          <li><b>样式全部内联</b>：微信会剥 <code>&lt;style&gt;</code> 与 class。主题是一组 CSS 字面量：字号 17px、行高 1.75、段距 1.2em、引用左边框 3px、图片 <code>max-width:100%;height:auto;border-radius:6px</code>。</li>
+          <li>列表项用 <code>&lt;section&gt;</code> + 缩进模拟，避免公众号编辑器把 <code>&lt;ul&gt;</code> 吃掉（沿用常见做法，序列化器里做，不做成模板文件）。</li>
+          <li><code>a</code> 保留 <code>href</code>，但公众号正文外链会被拦，摘要里提示「外链在公众号内可能无法点击」。</li>
+          <li>图片必须先上传成 <code>media_id</code> 才能在正文里用。写入草稿时：正文里每张 <code>image</code> 块先 <code>material/add_material</code> 换 URL，再拼进 HTML；失败则该图位置留占位并整体拒绝写入（避免发出缺图的稿）。</li>
+          <li>摘要 <code>digest</code>：显式块优先；否则取首段前 54 字；长度上限 120（微信限制），超出截断并提示。</li>
+          <li>标题上限 64，作者上限 16（与现有 <code>settings.ts</code> 一致）。</li>
+        </ul>
+
+        <h3>手机预览</h3>
+        <p>预览是一个 <code>iframe srcDoc</code>，外面套 375×812 的设备壳，可切「浅色 / 深色正文背景」，可切字号 15/17/19。iframe 用 <code>sandbox="allow-same-origin"</code>（不放行脚本），外链一律 <code>target="_blank" rel="noreferrer"</code> 在预览里改成不可点。</p>
+        <div class="callout">
+          <p><b>本版只做画布内的设备框预览。</b>不注册局域网路由、不生成二维码、不起静态服务。这样预览不需要任何鉴权设计，也不会把未发布的稿子放上 LAN。若以后要「手机扫码看」，再作为独立能力加，届时必须显式风险确认与连接鉴权。</p>
+        </div>
+        <p>因此在协议上也没有对应方法：预览由浏览器用 <code>previewHtml</code> 拿到的 HTML 直接放进 <code>srcDoc</code>，不经过任何 HTTP 路由。字号与背景只是预览外壳的本地状态，不改作品、不进版本。</p>
+
+        <h3>画布形态</h3>
+        <p>画布从「块列表 + 对话」变成三段式，但仍是一页：</p>
+        <table>
+          <thead><tr><th>区域</th><th>内容</th><th>不做什么</th></tr></thead>
+          <tbody>
+            <tr><td>左（主）</td><td>「正文」/「手机预览」两个视图切换；版本条在顶部</td><td>不在正文里直接打字（编辑走对话，避免两套撤销栈）</td></tr>
+            <tr><td>右（副）</td><td>真实会话镜像 + 输入框 + 停止/重试</td><td>不自绘工具卡片，不复制审批</td></tr>
+            <tr><td>底部（发布闸门）</td><td>封面、摘要、作者、原文链接、留言、写入按钮</td><td>不群发，不写「发表」</td></tr>
+          </tbody>
+        </table>
+      </section>
+
+      <section id="publish">
+        <h2>发布草稿箱</h2>
+        <p>沿用 <code>deliver</code> 通道，扩的是载荷与拼装，不是协议：</p>
+<pre>// 浏览器 → studio/callAdapter('wx', 'deliver', payload)
+{
+  "op": "draft",
+  "workId": "6f0c…",
+  "cover": { "filename": "cover.jpg", "mime": "image/jpeg", "base64": "…" },
+  "overrides": { "author": "品牌主理人", "digest": "…", "openComment": true, "fansOnlyComment": false },
+  "confirmedVersion": 3
+}</pre>
+        <ol>
+          <li>校验：<code>status === '待确认'</code>；有 <code>title</code> 块；正文非空；没有待接受补丁；封面存在且未超限。</li>
+          <li><code>confirmedVersion</code> 与当前版本不一致时拒绝（<code>stale-version</code>），要求重新确认——防止「看着 v2、发出去 v3」。</li>
+          <li>上传封面 → <code>add_material(type=image)</code> → <code>thumb_media_id</code>。</li>
+          <li>正文图片逐张上传，替换成微信返回的 URL。</li>
+          <li><code>draft/add</code>，带 <code>title</code>/<code>author</code>/<code>digest</code>/<code>content</code>/<code>content_source_url</code>/<code>thumb_media_id</code>/<code>need_open_comment</code>/<code>only_fans_can_comment</code>。</li>
+          <li>成功：写 <code>receipt.draftId</code>，<code>status → 已交付</code>，界面显示回执卡（草稿 id + 「去公众号后台」链接）。失败：<code>status</code> 不动，按 <code>probe.ts</code> 的既有错误分类给文案（白名单 / 权限 / 凭据 / 平台 / 网络）。</li>
+        </ol>
+        <div class="callout bad">
+          <p><b>绝不调用群发接口</b>（<code>message/mass/*</code>），也不调用删除草稿。这一条与现有 <code>wx-channel</code> 规范一致，测试里要有一条断言：本模块源码里不出现 <code>mass</code> 路径。</p>
+        </div>
+        <p>写入成功后允许「再写一版」：新建一个 <code>待复核</code> 的分支不可行（一篇一草稿），因此改为「复制为新作品」——旧作品保留回执，新作品带同样块与账号，状态 <code>创作中</code>。</p>
+      </section>
+
+      <section id="protocol">
+        <h2>协议增量</h2>
+        <p>都挂在现有 <code>studio</code> 命名空间，参数保持字符串或小对象，不引入流式 Remote（流式由 <code>session</code> 命名空间负责）。</p>
+        <table>
+          <thead><tr><th>方法</th><th>请求</th><th>返回</th></tr></thead>
+          <tbody>
+            <tr><td><code>getBrief</code></td><td><code>workId</code></td><td><code>{ brief?, sources[], materials? }</code></td></tr>
+            <tr><td><code>saveBrief</code></td><td><code>workId, brief</code></td><td><code>Work</code></td></tr>
+            <tr><td><code>addMaterial</code></td><td><code>workId, request</code>（<code>kind</code> + 路径/链接/文本）</td><td><code>{ work, material, failure? }</code></td></tr>
+            <tr><td><code>removeMaterial</code></td><td><code>workId, materialId</code></td><td><code>Work</code></td></tr>
+            <tr><td><code>resolveLink</code></td><td><code>url</code>（只做识别，不取回）</td><td><code>{ provider, kind, title? }</code> 或 <code>unsupported</code></td></tr>
+            <tr><td><code>toolStatus</code></td><td>空</td><td><code>{ office, feishu, tencent, wps }</code>，每项 <code>ready | not-installed | not-authorized | unavailable</code> + 原因</td></tr>
+            <tr><td><code>previewHtml</code></td><td><code>workId, theme?</code></td><td><code>{ html, title, digest, warnings[] }</code></td></tr>
+            <tr><td><code>adoptVersion</code></td><td><code>workId, markdown, label</code></td><td><code>{ work, version }</code></td></tr>
+            <tr><td><code>listVersions</code></td><td><code>workId</code></td><td><code>VersionSummary[]</code></td></tr>
+            <tr><td><code>restoreVersion</code></td><td><code>workId, n</code></td><td><code>Work</code>（恢复成一个新版本，不删历史）</td></tr>
+          </tbody>
+        </table>
+        <p><code>callAdapter('wx','deliver')</code> 的载荷扩展见上一节，方法名与返回类型不变，旧载荷（只有 workId/phase）继续可用。</p>
+        <p>每个方法都要在 <code>src/shell/remote.ts</code> 加 descriptor（字符串 codec + identity），并在 <code>src/shell/api.ts</code> 加一层 <code>unwrap</code> 包装。这是本仓库既有的写法，不引入新协议。</p>
+      </section>
+
+      <section id="files">
+        <h2>文件落点</h2>
+        <table>
+          <thead><tr><th>路径</th><th>动作</th><th>内容</th></tr></thead>
+          <tbody>
+            <tr><td><code>src/shared/work.ts</code></td><td class="tag-touch">改</td><td><code>WX_KINDS</code> 扩容；<code>Brief</code>、<code>SourceRef</code>；<code>withBrief</code> / <code>withSources</code>；解析分支</td></tr>
+            <tr><td><code>src/shared/material.ts</code></td><td class="tag-new">新</td><td><code>MaterialSnapshot</code>、<code>MaterialRequest</code>、失败码枚举、预算常量</td></tr>
+            <tr><td><code>src/shared/article.ts</code></td><td class="tag-new">新</td><td><code>markdownToBlocks()</code>、<code>blocksToMarkdown()</code>、<code>serializeArticle()</code>、主题 tokens</td></tr>
+            <tr><td><code>src/shared/version.ts</code></td><td class="tag-new">新</td><td>版本摘要与文件名校验</td></tr>
+            <tr><td><code>src/host/materials/registry.ts</code></td><td class="tag-new">新</td><td>provider 能力表与 URL 识别（纯函数，可单测）</td></tr>
+            <tr><td><code>src/host/materials/office.ts</code></td><td class="tag-new">新</td><td><code>officeKit</code> 取文与 PDF 兜底</td></tr>
+            <tr><td><code>src/host/materials/cloud.ts</code></td><td class="tag-new">新</td><td>飞书 CLI / 腾讯 MCP / WPS 三种取回，统一返回 Markdown</td></tr>
+            <tr><td><code>src/host/materials/store.ts</code></td><td class="tag-new">新</td><td>快照读写、digest 复用、预算裁剪</td></tr>
+            <tr><td><code>src/host/tools-status.ts</code></td><td class="tag-new">新</td><td><code>toolStatus()</code> 检测与缓存</td></tr>
+            <tr><td><code>src/host/versions.ts</code></td><td class="tag-new">新</td><td>版本读写与淘汰</td></tr>
+            <tr><td><code>src/host/remote.ts</code></td><td class="tag-touch">改</td><td>新 Remote 方法；<code>completeTurn</code> 保留为兜底</td></tr>
+            <tr><td><code>src/host/profile.ts</code></td><td class="tag-touch">改</td><td><code>materialsDir</code> / <code>versionsDir</code> / <code>toolStateFile</code></td></tr>
+            <tr><td><code>src/modules/media/channels/wx/draft.ts</code></td><td class="tag-touch">改</td><td>正文改由 <code>serializeArticle</code> 产出；正文图片上传</td></tr>
+            <tr><td><code>src/modules/media/channels/wx/adapter.ts</code></td><td class="tag-touch">改</td><td><code>deliver</code> 校验 <code>confirmedVersion</code> 与待接受补丁</td></tr>
+            <tr><td><code>src/shell/canvas.tsx</code></td><td class="tag-touch">改</td><td>三段式；会话镜像；版本条；预览切换</td></tr>
+            <tr><td><code>src/shell/session-mirror.ts</code></td><td class="tag-new">新</td><td><code>sessions.retain</code> + 事件 → 气泡的数据转换（无 React）</td></tr>
+            <tr><td><code>src/shell/brief.tsx</code> / <code>preview.tsx</code> / <code>sources.tsx</code></td><td class="tag-new">新</td><td>选题卡、设备预览、来源页</td></tr>
+            <tr><td><code>src/shell/entries.ts</code> · <code>src/shared/domain.ts</code></td><td class="tag-touch">改</td><td><code>PageId</code> 增加 <code>sources</code>；<code>pagesFor('wx')</code> 四项</td></tr>
+            <tr><td><code>src/shell/view-state.ts</code></td><td class="tag-touch">改</td><td>页面枚举与恢复兼容（旧记录 page 值仍合法）</td></tr>
+            <tr><td><code>src/shell/locales.ts</code></td><td class="tag-touch">改</td><td>新增文案键；英文同步</td></tr>
+            <tr><td><code>src/shell/styles.ts</code></td><td class="tag-touch">改</td><td>设备框、版本条、素材卡、闸门样式</td></tr>
+          </tbody>
+        </table>
+        <p>不新增 <code>src/channels/</code>，不改包导出子路径，不动 <code>lib/</code> 的生成方式。</p>
+      </section>
+
+      <section id="options">
+        <h2>备选与取舍</h2>
+        <div class="decision">
+          <h3>对话：镜像宿主会话 / 自绘 + 解析</h3>
+          <p><b>采用镜像。</b>自绘方案今天已经在（<code>TurnResult</code> + <code>visiblePatches</code>），但它拿不到流式、工具卡片、审批、上下文压缩，而且两侧对话会分叉。</p>
+        </div>
+        <div class="alt">
+          <b>备选 A</b>
+          把整块宿主 Conversation（<code>conversation.session</code> 插槽）嵌进中栏。视觉最一致，但插槽是 session 域的、由宿主主面板拥有，第三方插件复用会侵入宿主布局约定，且样式不受本插件控制。放弃。
+          <br><b>备选 B</b>
+          宿主新增 <code>studio/completeTurn</code> 真正提交（在插件里调 <code>sessionController.prompt</code>）。可行，但等于把流式再中转一遍给浏览器，还要自建订阅；浏览器直连 <code>remote.session</code> 更短。留作 <code>remote.session</code> 不存在时的兜底。
+        </div>
+        <div class="decision">
+          <h3>正文表示：块 / Markdown 单字段</h3>
+          <p><b>块。</b>Markdown 单字段最简单，但会丢掉今天的「选中块接受补丁」「revision 防过期」「块级定位」，而这些是这个仓库的既有语义。做法是 Markdown 只在对话与版本里出现，落盘一律切块。</p>
+        </div>
+        <div class="decision">
+          <h3>素材：宿主摄取 / 交给模型自己读</h3>
+          <p><b>宿主摄取。</b>模型自己读当然更通用，但：云文档需要 CLI 与令牌，模型每轮都要重新取，链接内容会漂移，也不适合「材料预算」。宿主摄取一次、留快照，可复现、可审计、可预算。</p>
+        </div>
+        <div class="alt">
+          <b>折中</b>
+          保留 <code>@</code> 提及原样发给模型（当模型有 <code>read</code> 工具时），同时提供「摄取为素材」按钮。两者并存，按用户的动作区分，不做隐式选择。
+        </div>
+        <div class="decision">
+          <h3>工具依赖：内置集成 / 复用宿主插件</h3>
+          <p><b>复用。</b>飞书与腾讯文档在宿主里已经有官方包（含 CLI 下载、OAuth、凭据管理与 Plugins 页账号区）。本插件再实现一遍是重复，而且拿不到授权流程。金山没有官方包，才由本插件提供「装 CLI 或填 MCP 令牌」两条路。</p>
+        </div>
+      </section>
+
+      <section id="risk">
+        <h2>风险</h2>
+        <table>
+          <thead><tr><th>风险</th><th>表现</th><th>应对</th></tr></thead>
+          <tbody>
+            <tr>
+              <td>会话与作品分叉</td>
+              <td>作品文件里的 <code>sessionId</code> 指向不存在的会话</td>
+              <td>打开画布先 probe；缺失则 <code>sessions.create({ sessionId })</code> 重建并把「对话记录已丢失」写进界面，不静默新建空会话冒充</td>
+            </tr>
+            <tr>
+              <td>预览与实发不一致</td>
+              <td>微信剥样式后排版变形</td>
+              <td>同一序列化器 + 只允许 inline style + 白名单标签；测试里断言 HTML 不含 <code>&lt;style</code> 与 <code>class=</code></td>
+            </tr>
+            <tr>
+              <td>图片写入失败</td>
+              <td>草稿缺图或整篇失败</td>
+              <td>先全部换 URL 再 add_draft；任一失败整体拒绝，已上传素材保留（可重试命中）</td>
+            </tr>
+            <tr>
+              <td>版本错配</td>
+              <td>用户看着 v2，实发 v3</td>
+              <td><code>confirmedVersion</code> 闸门；版本变化时按钮回到「重新确认」</td>
+            </tr>
+            <tr>
+              <td>材料过长挤爆上下文</td>
+              <td>提交失败或首轮质量差</td>
+              <td>摄取时切大纲与预算；提示里标注「节选」；超预算给提示而不是静默截断</td>
+            </tr>
+            <tr>
+              <td>云文档权限/令牌失效</td>
+              <td>取回 401/403</td>
+              <td>返回 <code>not-authorized</code> 并给「去授权」入口；不吞错误、不把 401 当空文档</td>
+            </tr>
+            <tr>
+              <td>素材里有敏感信息</td>
+              <td>公司内部文档内容进模型</td>
+              <td>摄取前显示「将发送 N 字到当前模型」并需一次确认；<code>sources</code> 记 provider 与标题，便于追溯</td>
+            </tr>
+            <tr>
+              <td>预览被脚本注入</td>
+              <td>素材里的 HTML 带 <code>&lt;script&gt;</code> 或事件属性</td>
+              <td>序列化器只输出白名单标签并转义其余内容；预览 iframe 不放行脚本执行；素材 Markdown 里的原始 HTML 一律当文本</td>
+            </tr>
+            <tr>
+              <td>回退不可读</td>
+              <td>旧版本解析器拒绝新块</td>
+              <td>README 与升级说明写明；提供「导出为纯段落」动作作为回退前处理</td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+
+      <section id="plan">
+        <h2>实施顺序</h2>
+        <ol>
+          <li><b>序列化器先落地。</b><code>shared/article.ts</code> + 测试。它是预览和发布共同的地基，先做能立刻验证「块 → 微信 HTML」。</li>
+          <li><b>块类型扩容 + 解析兼容。</b>作品读写、旧文件读取、revision 规则不变。</li>
+          <li><b>会话镜像。</b><code>sessions.retain</code> + 事件转换 + 提交一轮 + 停止。这一步完成后，画布右侧就是真的对话。</li>
+          <li><b>采用版本。</b><code>markdownToBlocks</code> + 版本文件 + 版本条 + 回退。</li>
+          <li><b>选题卡与 Brief。</b>没有素材也能跑通「要什么 → 写出来」。</li>
+          <li><b>本地素材。</b>txt/md/docx/xlsx/pptx/pdf + 图片，走 <code>officeKit</code>。</li>
+          <li><b>云文档 provider。</b>先飞书（CLI 最直），再腾讯（MCP），最后金山。</li>
+          <li><b>来源页与工具检测。</b>安装/授权入口一律跳宿主既有页面，本页只做状态与引导。</li>
+          <li><b>发布闸门 + 回执。</b>接 <code>deliver</code>，包含版本闸门与正文图片。</li>
+        </ol>
+        <p>1–4 步之间每个提交都能独立使用：序列化器上线不影响现有发布；会话镜像上线后旧作品也能直接对话。</p>
+        <p>金山排在飞书与腾讯之后（第 7 步内），先接 <code>wps365-cli</code>（装完体验最顺，一条命令取 Markdown），再接 WPS MCP 作为「不想装二进制」的第二条路。两条都只产出一份归一 Markdown，<code>provider</code> 字段记 <code>wps-cli</code> 或 <code>wps-mcp</code>，便于排错。</p>
+      </section>
+
+      <section id="tests">
+        <h2>测试清单</h2>
+        <table>
+          <thead><tr><th>层</th><th>用例</th></tr></thead>
+          <tbody>
+            <tr>
+              <td><code>shared/article</code></td>
+              <td>标题/小标题/引用/列表/图片/段落各自序列化；HTML 转义 <code>&amp; &lt; &gt; " '</code>；不含 <code>&lt;style</code>、<code>class=</code>；摘要取首段 54 字、超 120 截断；标题超 64 拒绝</td>
+            </tr>
+            <tr>
+              <td>块解析</td>
+              <td>Markdown 到块：ATX 与 setext 标题、引用、有序/无序列表、围栏代码块降级为段落、图片单独成块、首个短行升为 title</td>
+            </tr>
+            <tr>
+              <td>作品读写</td>
+              <td>旧文件（无 brief/sources）读出成功；<code>sources</code> 超 12 条拒绝；<code>digest</code> 缺失拒绝；新块 kind 被接受，旧 kind 仍接受；revision 不可被普通保存改动</td>
+            </tr>
+            <tr>
+              <td>会话镜像</td>
+              <td>事件序列 <code>turn/start → user/message → assistant/message → turn/end</code> 转成气泡；<code>assistant/live-chunk</code> 只进尾部；工具结果折叠；未知事件忽略；引用释放后不再订阅</td>
+            </tr>
+            <tr>
+              <td>提交一轮</td>
+              <td>content 组装顺序（选题 → 素材 → 指令）；图片内联；预算裁剪标注「节选」；<code>requestId</code> 复用不重复入队；会话缺失时先建后发</td>
+            </tr>
+            <tr>
+              <td>素材</td>
+              <td>URL 识别表（飞书/腾讯/金山/其他）；office-kit 不可用返回 <code>office-unavailable</code>；digest 相同复用快照；超限截断置 <code>truncated</code></td>
+            </tr>
+            <tr>
+              <td>发布</td>
+              <td>无封面拒绝；有待接受补丁拒绝；<code>confirmedVersion</code> 不匹配返回 <code>stale-version</code>；成功写 <code>receipt.draftId</code> 且状态 <code>已交付</code>；失败不改状态；源码中无 <code>message/mass</code></td>
+            </tr>
+            <tr>
+              <td>界面</td>
+              <td>选题 → 采用 → 待确认 → 发布 的整条 happy path；预览切换不改作品；版本回退生成新版本；<code>来源</code>页四种工具状态渲染；空/错/加载态</td>
+            </tr>
+            <tr>
+              <td>恢复</td>
+              <td><code>sources</code> 页在视图记录里的往返；刷新后仍停在原页；旧视图记录（无 sources）落在创作页</td>
+            </tr>
+          </tbody>
+        </table>
+        <p>测试继续用现有 <code>happy-dom</code> + 内存 <code>StudioApi</code> 的做法（见 <code>tests/wx-channel.spec.tsx</code>），会话相关用假 <code>sessions</code>/<code>remote.session</code>，不触网、不 spawn CLI。</p>
+      </section>
+
+      <section id="open">
+        <h2>已定与开放问题</h2>
+        <h3>已定</h3>
+        <table>
+          <thead><tr><th>问题</th><th>决定</th></tr></thead>
+          <tbody>
+            <tr><td>依赖工具的配置入口</td><td>公众号下新增独立「来源」页（目录仍是三层），配置页不加工具区块</td></tr>
+            <tr><td>金山文档走哪条路</td><td>两条都做，<code>wps365-cli</code> 优先，WPS MCP 作为不装二进制的第二条路</td></tr>
+            <tr><td>手机预览的范围</td><td>只做画布内设备框预览（iframe srcDoc + 字号/背景切换）；不做局域网路由与二维码</td></tr>
+            <tr><td>本版是否开 OpenSpec change</td><td>先只保留这两份设计稿，实施时再开 change</td></tr>
+          </tbody>
+        </table>
+        <h3>仍开放</h3>
+        <ol>
+          <li><b>素材快照要不要进会话历史？</b>现在设计是每轮重发（命中缓存友好）。如果模型在长对话里遗忘材料，可以改成「首轮发全文，后续轮发摘要」。需要实测。</li>
+          <li><b>一篇作品是否允许多个「已交付」草稿？</b>当前设计是一次一草稿，重写要「复制为新作品」。如果实际运营需要「同一选题多版草稿」，<code>receipt</code> 要变成数组。</li>
+          <li><b>块级「手动改这段」要不要做？</b>产品稿里留了这个入口（走补丁接受，不新开编辑栈）。如果评审认为它鼓励绕过对话，可以删掉，正文就只能靠对话改。</li>
+          <li><b>版本保留上限</b>现在是 20 版 + 已交付那版不淘汰。长跑项目可能需要「按作品设置」。</li>
+        </ol>
+      </section>
+
+      <footer class="doc-end">
+        矩阵工坊 · matrix-studio · 技术方案草稿。文中路径与符号对应本仓库当前源码；接口细节以实现时为准。
+      </footer>
+    </main>
+  </div>
+</body>
+</html>

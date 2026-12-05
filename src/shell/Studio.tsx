@@ -9,9 +9,15 @@ import type { AdapterFailure, AdapterOutcome, WxAccountSummary } from '../shared
 import { pagesFor, type ChannelId, type Domain, type DomainId, type PageId } from '../shared/domain.js'
 import { domains } from '../modules/index.js'
 import type { AcceptOutcome } from '../shared/patch.js'
-import { WORK_TITLE_MAX, type Patch, type Work, type WorkStatus } from '../shared/work.js'
+import { WORK_TITLE_MAX, type BriefInput, type Patch, type Work, type WorkStatus } from '../shared/work.js'
+import { diffBlocks } from '../shared/markdown-blocks.js'
+import type { VersionSummary, VersionView } from '../shared/version.js'
+import { budgetMaterials, estimatePromptChars, type MaterialExcerpt, type MaterialFailure, type MaterialRequest } from '../shared/material.js'
+import type { ToolStatusReport } from '../shared/tool-status.js'
 import type { StudioApi } from './api.js'
 import { BoardPage } from './board.js'
+import { BriefCard, turnPrompt } from './brief.js'
+import { SourcesPage } from './sources.js'
 import { CreationCanvas, type CoverUpload, type PublishControls } from './canvas.js'
 import { Glyph, type GlyphName } from './glyphs.js'
 import { StudioIcon } from './Icon.js'
@@ -39,6 +45,7 @@ const CHANNEL_LABEL: Record<ChannelId, StudioKey> = {
 const PAGE_LABEL: Record<PageId, StudioKey> = {
   config: 'pageConfig',
   create: 'pageCreate',
+  sources: 'pageSources',
   board: 'pageBoard',
 }
 
@@ -57,6 +64,7 @@ const CHANNEL_GLYPH: Record<ChannelId, GlyphName> = {
 const PAGE_GLYPH: Record<PageId, GlyphName> = {
   config: 'config',
   create: 'create',
+  sources: 'plug',
   board: 'board',
 }
 
@@ -103,11 +111,21 @@ type StudioInjected = { t: Translate } & StudioApi
 
 /** Centre page. The slot passes locale `t` and the remote methods; a session id is not required. */
 export function StudioMain({
-  t, listWorks, createWork, ensureSession, addEvidence, renameWork, deleteWork, acceptPatch, completeTurn, callAdapter,
+  t, listWorks, createWork, ensureSession, addEvidence, saveBrief, adoptVersion, listVersions, getVersion, copyWork,
+  cachedToolStatus, restoreVersion,
+  addMaterial, removeMaterial, listMaterials, resolveLink, toolStatus, renameWork, deleteWork, acceptPatch, completeTurn, callAdapter,
 }: StudioInjected): ReactNode {
   const api = useMemo<StudioApi>(
-    () => ({ listWorks, createWork, ensureSession, addEvidence, renameWork, deleteWork, acceptPatch, completeTurn, callAdapter }),
-    [listWorks, createWork, ensureSession, addEvidence, renameWork, deleteWork, acceptPatch, completeTurn, callAdapter],
+    () => ({
+      listWorks, createWork, ensureSession, addEvidence, saveBrief, adoptVersion, listVersions, getVersion, copyWork,
+      cachedToolStatus, restoreVersion,
+      addMaterial, removeMaterial, listMaterials, resolveLink, toolStatus, renameWork, deleteWork, acceptPatch, completeTurn, callAdapter,
+    }),
+    [
+      listWorks, createWork, ensureSession, addEvidence, saveBrief, adoptVersion, listVersions, getVersion, copyWork,
+      cachedToolStatus, restoreVersion,
+      addMaterial, removeMaterial, listMaterials, resolveLink, toolStatus, renameWork, deleteWork, acceptPatch, completeTurn, callAdapter,
+    ],
   )
   return <Studio t={t} api={api} host="main" />
 }
@@ -146,6 +164,16 @@ export function Studio({ t, api, host, width, entries }: StudioProps): ReactNode
   const [wxAccounts, setWxAccounts] = useState<readonly WxAccountSummary[] | undefined>(undefined)
   const [accountMenu, setAccountMenu] = useState(false)
   const [addingAccount, setAddingAccount] = useState(false)
+  /** Versions of the work currently open in the canvas. Keyed by work id in memory only. */
+  const [versions, setVersions] = useState<readonly VersionSummary[]>([])
+  const [versionsLoading, setVersionsLoading] = useState(false)
+  const [versionsError, setVersionsError] = useState<string | undefined>(undefined)
+  const [materialError, setMaterialError] = useState<string | undefined>(undefined)
+  const [addingMaterial, setAddingMaterial] = useState(false)
+  /** Material bodies trimmed to the prompt budget, refreshed when the set changes. */
+  const [materials, setMaterials] = useState<readonly MaterialExcerpt[]>([])
+  /** The last tool report, read once so the Sources page paints before it rechecks. */
+  const [toolCache, setToolCache] = useState<ToolStatusReport | undefined>(undefined)
   const busy = useRef(false)
   const domainsInOrder = visibleDomainIds(DOMAIN_ORDER, shown)
     .map(domainInOrder)
@@ -458,6 +486,150 @@ export function Studio({ t, api, host, width, entries }: StudioProps): ReactNode
     setWorks(current => current.map(item => item.id === work.id ? work : item))
   }
 
+  /** Read the version list for the work now on screen. Failures stay local to the strip. */
+  async function loadVersions(workId: string): Promise<void> {
+    setVersionsLoading(true)
+    setVersionsError(undefined)
+    try {
+      setVersions(await api.listVersions(workId))
+    } catch {
+      setVersions([])
+      setVersionsError(t('versionListFailed'))
+    } finally {
+      setVersionsLoading(false)
+    }
+  }
+
+  /** Adopt one answer, then refresh the body and the strip together. */
+  async function adoptVersion(workId: string, markdown: string): Promise<void> {
+    setNotice(undefined)
+    try {
+      const outcome = await api.adoptVersion(workId, markdown)
+      replaceWork(outcome.work)
+      await loadVersions(workId)
+    } catch {
+      setNotice(t('adoptFailed'))
+    }
+  }
+
+  /** Restore an older version as a new one; history is not rewritten. */
+  async function restoreVersion(workId: string, n: number): Promise<void> {
+    setNotice(undefined)
+    try {
+      const outcome = await api.restoreVersion(workId, n)
+      replaceWork(outcome.work)
+      await loadVersions(workId)
+    } catch {
+      setNotice(t('versionRestoreFailed'))
+    }
+  }
+
+  /** Read one stored version for the read-only view. It never touches the body. */
+  async function readVersion(workId: string, n: number): Promise<VersionView | undefined> {
+    try {
+      return await api.getVersion(workId, n)
+    } catch {
+      setNotice(t('versionListFailed'))
+      return undefined
+    }
+  }
+
+  /** The cached tool report, read the first time the Sources page is reached. */
+  const toolCacheRead = useRef(false)
+  useEffect(() => {
+    if (page !== 'sources' || toolCacheRead.current || api.cachedToolStatus === undefined) return
+    toolCacheRead.current = true
+    let cancel = false
+    void api.cachedToolStatus().then(cached => {
+      if (!cancel && cached !== undefined) setToolCache(cached)
+    }).catch(() => undefined)
+    return () => { cancel = true }
+  }, [page, api])
+
+  /** Copy a delivered work into a fresh 创作中 work and open it. */
+  async function copyWork(workId: string): Promise<void> {
+    setNotice(undefined)
+    try {
+      const copy = await api.copyWork(workId)
+      setWorks(current => [copy, ...current])
+      setSelectedId(copy.id)
+      setCanvasOpen(true)
+    } catch {
+      setNotice(t('copyFailed'))
+    }
+  }
+
+  /** Give a work whose session vanished a new one, without pretending it is the old one. */
+  async function rebuildSession(workId: string): Promise<void> {
+    setNotice(undefined)
+    try {
+      const next = await api.ensureSession(workId)
+      replaceWork(next)
+    } catch {
+      setNotice(t('turnFailed'))
+    }
+  }
+
+  /** Fetch and attach one material. The card shows the failure; nothing is written on error. */
+  async function addMaterial(workId: string, request: MaterialRequest): Promise<void> {
+    setMaterialError(undefined)
+    setAddingMaterial(true)
+    try {
+      const outcome = await api.addMaterial(workId, request)
+      if (!outcome.ok) {
+        setMaterialError(materialFailureCopy(t, outcome.failure))
+        return
+      }
+      if (outcome.updated === true) setMaterialError(t('mirrorSourceUpdated'))
+      const refreshed = await api.listWorks()
+      const found = refreshed.works.find(work => work.id === workId)
+      if (found !== undefined) replaceWork(found)
+      // Refresh the excerpt set so the next turn carries the new material.
+      await loadMaterials(workId)
+    } catch {
+      setMaterialError(t('materialAddFailed'))
+    } finally {
+      setAddingMaterial(false)
+    }
+  }
+
+  /** Drop one material reference. The body stays in its snapshot until removed. */
+  async function removeMaterial(workId: string, materialId: string): Promise<void> {
+    setMaterialError(undefined)
+    try {
+      const work = await api.removeMaterial(workId, materialId)
+      replaceWork(work)
+      await loadMaterials(workId)
+    } catch {
+      setMaterialError(t('materialRemoveFailed'))
+    }
+  }
+
+  /**
+   * Read the snapshot bodies and trim them to the prompt budget. The browser
+   * never sees a snapshot until the user is about to send, so this runs when a
+   * material changes rather than on every render.
+   */
+  async function loadMaterials(workId: string): Promise<void> {
+    try {
+      const snapshots = await api.listMaterials(workId)
+      // The budget keeps the newest material first, so hand it the list reversed:
+      // `sources` is append-ordered and the last one added is the newest.
+      const newestFirst = [...snapshots].reverse()
+      setMaterials(budgetMaterials(
+        newestFirst.map(snapshot => ({
+          id: snapshot.id,
+          title: snapshot.title,
+          markdown: snapshot.markdown,
+          outline: snapshot.outline,
+          kind: snapshot.kind,
+        })),
+      ).excerpts)
+    } catch {
+      setMaterials([])
+    }
+  }
+
   async function acceptBlock(workId: string, patch: Patch): Promise<AcceptOutcome> {
     const outcome = await api.acceptPatch(workId, patch)
     if (outcome.status === 'accepted') {
@@ -563,6 +735,25 @@ export function Studio({ t, api, host, width, entries }: StudioProps): ReactNode
               rosterReady={channel === 'wx' && rosterReady}
               onAddAccount={() => { setAccountMenu(false); setAddingAccount(true) }}
               emptyAccount={channel === 'wx' && rosterReady ? (wxAccounts.length === 0 ? 'roster' : 'account') : undefined}
+              onSaveBrief={async (workId, brief) => {
+                replaceWork(await api.saveBrief(workId, brief))
+              }}
+              onAdoptVersion={adoptVersion}
+              onRestoreVersion={restoreVersion}
+              versions={versions}
+              versionsLoading={versionsLoading}
+              versionsError={versionsError}
+              onLoadVersions={workId => { void loadVersions(workId) }}
+              onAddMaterial={addMaterial}
+              onRemoveMaterial={removeMaterial}
+              onLoadMaterials={workId => { void loadMaterials(workId) }}
+              materials={materials}
+              materialError={materialError}
+              addingMaterial={addingMaterial}
+              onReadVersion={readVersion}
+              onCopyWork={copyWork}
+              onRebuildSession={rebuildSession}
+              toolCache={toolCache}
             />
           ) : (
             <section className="matrix-studio-soon" data-domain-state="soon">
@@ -978,6 +1169,23 @@ interface EnabledProps {
   rosterReady: boolean
   onAddAccount: () => void
   emptyAccount: 'roster' | 'account' | undefined
+  onSaveBrief: (workId: string, brief: BriefInput) => Promise<void>
+  onAdoptVersion: (workId: string, markdown: string) => Promise<void>
+  onRestoreVersion: (workId: string, n: number) => Promise<void>
+  versions: readonly VersionSummary[]
+  versionsLoading: boolean
+  versionsError: string | undefined
+  onLoadVersions: (workId: string) => void
+  onAddMaterial: (workId: string, request: MaterialRequest) => Promise<void>
+  onRemoveMaterial: (workId: string, materialId: string) => Promise<void>
+  onLoadMaterials: (workId: string) => void
+  materials: readonly MaterialExcerpt[]
+  materialError: string | undefined
+  addingMaterial: boolean
+  onReadVersion: (workId: string, n: number) => Promise<VersionView | undefined>
+  onCopyWork: (workId: string) => Promise<void>
+  onRebuildSession: (workId: string) => Promise<void>
+  toolCache: ToolStatusReport | undefined
 }
 
 /**
@@ -1022,6 +1230,23 @@ function EnabledDomain(props: EnabledProps): ReactNode {
       wxAccountId={props.wxAccountId}
       rosterReady={props.rosterReady}
       onAddAccount={props.onAddAccount}
+      onSaveBrief={props.onSaveBrief}
+      onAdoptVersion={props.onAdoptVersion}
+      onRestoreVersion={props.onRestoreVersion}
+      versions={props.versions}
+      versionsLoading={props.versionsLoading}
+      versionsError={props.versionsError}
+      onLoadVersions={props.onLoadVersions}
+      onAddMaterial={props.onAddMaterial}
+      onRemoveMaterial={props.onRemoveMaterial}
+      onLoadMaterials={props.onLoadMaterials}
+      materials={props.materials}
+      materialError={props.materialError}
+      addingMaterial={props.addingMaterial}
+      onReadVersion={props.onReadVersion}
+      onCopyWork={props.onCopyWork}
+      onRebuildSession={props.onRebuildSession}
+      toolCache={props.toolCache}
     />
   )
 }
@@ -1114,7 +1339,9 @@ function WorkBoard({
 
 function PageBody({
   t, api, channel, page, selected, controls, onAccept, onPage, onReplace, wxAccount, accounts, onRoster,
-  wxAccountId, rosterReady, onAddAccount,
+  wxAccountId, rosterReady, onAddAccount, onSaveBrief, onAdoptVersion, onRestoreVersion, versions, versionsLoading,
+  versionsError, onLoadVersions, onAddMaterial, onRemoveMaterial, onLoadMaterials, materials, materialError, addingMaterial,
+  onReadVersion, onCopyWork, onRebuildSession, toolCache,
 }: {
   t: Translate
   api: StudioApi
@@ -1131,6 +1358,24 @@ function PageBody({
   wxAccountId: string | undefined
   rosterReady: boolean
   onAddAccount: () => void
+  onSaveBrief: (workId: string, brief: BriefInput) => Promise<void>
+  onAdoptVersion: (workId: string, markdown: string) => Promise<void>
+  onRestoreVersion: (workId: string, n: number) => Promise<void>
+  versions: readonly VersionSummary[]
+  versionsLoading: boolean
+  versionsError: string | undefined
+  onLoadVersions: (workId: string) => void
+  onAddMaterial: (workId: string, request: MaterialRequest) => Promise<void>
+  onRemoveMaterial: (workId: string, materialId: string) => Promise<void>
+  onLoadMaterials: (workId: string) => void
+  materials: readonly MaterialExcerpt[]
+  materialError: string | undefined
+  addingMaterial: boolean
+  onReadVersion: (workId: string, n: number) => Promise<VersionView | undefined>
+  onCopyWork: (workId: string) => Promise<void>
+  onRebuildSession: (workId: string) => Promise<void>
+  /** The last tool report, read once so the Sources page can paint before rechecking. */
+  toolCache: ToolStatusReport | undefined
 }): ReactNode {
   const [account, setAccount] = useState<AdapterOutcome | undefined>(undefined)
   const [publishNotice, setPublishNotice] = useState<string | undefined>(undefined)
@@ -1167,6 +1412,9 @@ function PageBody({
       />
     )
   }
+  if (page === 'sources') {
+    return <SourcesPage t={t} api={api} {...(toolCache !== undefined ? { cached: toolCache } : {})} />
+  }
   if (page === 'board') {
     return <BoardPage t={t} api={api} accountId={wxAccount?.id} accountLabel={wxAccount?.label} />
   }
@@ -1198,18 +1446,46 @@ function PageBody({
         setPublishFailure(undefined)
         if (outcome.publish === 'submitted_unconfirmed') setPublishNotice(t('reviewStopped'))
       }}
-      onWriteDraft={async (cover, sourceUrl) => {
+      onWriteDraft={async (cover, sourceUrl, confirmedVersion, settings) => {
         if (selected === undefined || channel !== 'wx') return
         setPublishNotice(undefined)
         const outcome = await api.callAdapter('wx', 'deliver', JSON.stringify({
           workId: selected.id,
           cover,
+          author: settings.author,
+          openComment: settings.openComment,
+          fansOnlyComment: settings.fansOnlyComment,
+          ...(settings.digest !== undefined && settings.digest.trim().length > 0 ? { digest: settings.digest.trim() } : {}),
           ...(sourceUrl.trim().length > 0 ? { contentSourceUrl: sourceUrl.trim() } : {}),
+          ...(confirmedVersion !== undefined ? { confirmedVersion } : {}),
         }))
         if (outcome.work !== undefined) onReplace(outcome.work)
-        if (outcome.work?.status === '已交付') return
-        setPublishNotice(probeCopy(t, outcome))
+        if (outcome.work?.status === '已交付') {
+          onLoadVersions(selected.id)
+          return
+        }
+        setPublishNotice(outcome.reason === 'stale-version' ? t('draftStaleVersion') : probeCopy(t, outcome))
       }}
+      onSaveBrief={async (workId, brief) => {
+        const work = await api.saveBrief(workId, brief)
+        onReplace(work)
+      }}
+      onReplace={onReplace}
+      onAdoptVersion={onAdoptVersion}
+      onRestoreVersion={onRestoreVersion}
+      versions={versions}
+      versionsLoading={versionsLoading}
+      versionsError={versionsError}
+      onLoadVersions={onLoadVersions}
+      onAddMaterial={onAddMaterial}
+      onRemoveMaterial={onRemoveMaterial}
+      onLoadMaterials={onLoadMaterials}
+      materials={materials}
+      materialError={materialError}
+      addingMaterial={addingMaterial}
+      onReadVersion={onReadVersion}
+      onCopyWork={onCopyWork}
+      onRebuildSession={onRebuildSession}
     />
   )
 }
@@ -1852,6 +2128,27 @@ function probeTone(outcome: AdapterOutcome): 'ok' | 'warn' | 'idle' {
   return 'warn'
 }
 
+/** One sentence per failure, so the page never shows a raw error code. */
+function materialFailureCopy(t: Translate, failure: MaterialFailure | undefined): string {
+  switch (failure) {
+    case 'tool-missing': return t('materialFailToolMissing')
+    case 'logged-out': return t('materialFailLoggedOut')
+    case 'not-connected': return t('materialFailNotConnected')
+    case 'not-authorized': return t('materialFailNotAuthorized')
+    case 'denied': return t('materialFailDenied')
+    case 'unsupported-format': return t('materialFailUnsupportedFormat')
+    case 'unsupported-link': return t('materialFailUnsupportedLink')
+    case 'drive-required': return t('materialFailDriveRequired')
+    case 'too-large': return t('materialFailTooLarge')
+    case 'image-too-large': return t('materialFailImageTooLarge')
+    case 'image-unsupported': return t('materialFailImageUnsupported')
+    case 'office-unavailable': return t('materialFailOfficeUnavailable')
+    case 'unreadable': return t('materialFailUnreadable')
+    case 'network': return t('materialFailNetwork')
+    default: return t('materialFailFailed')
+  }
+}
+
 function probeCopy(t: Translate, outcome: AdapterOutcome): string {
   switch (outcome.reason) {
     case 'ok': return t('probeOk')
@@ -1901,7 +2198,7 @@ function StatusCard({
 }
 
 function CreatePage({
-  t, api, channel, selected, controls, login, publishNotice, publishFailure, onAccept, onOpenConfig, onDeliver, onWriteDraft, accountLabel,
+  t, api, channel, selected, controls, login, publishNotice, publishFailure, onAccept, onOpenConfig, onDeliver, onWriteDraft, accountLabel, onSaveBrief, onReplace, onAdoptVersion, onRestoreVersion, versions, versionsLoading, versionsError, onLoadVersions, onAddMaterial, onRemoveMaterial, onLoadMaterials, materials, materialError, addingMaterial, onReadVersion, onCopyWork, onRebuildSession,
 }: {
   t: Translate
   api: StudioApi
@@ -1914,8 +2211,26 @@ function CreatePage({
   onAccept: (workId: string, patch: Patch) => Promise<AcceptOutcome>
   onOpenConfig: () => void
   onDeliver: (phase: 'fill' | 'submit') => Promise<void>
-  onWriteDraft: (cover: CoverUpload, sourceUrl: string) => Promise<void>
+  onWriteDraft: (cover: CoverUpload, sourceUrl: string, confirmedVersion: number | undefined, settings: { author: string; openComment: boolean; fansOnlyComment: boolean; digest?: string }) => Promise<void>
   accountLabel?: string
+  onSaveBrief: (workId: string, brief: BriefInput) => Promise<void>
+  onReplace: (work: Work) => void
+  onAdoptVersion: (workId: string, markdown: string) => Promise<void>
+  onRestoreVersion: (workId: string, n: number) => Promise<void>
+  versions: readonly VersionSummary[]
+  versionsLoading: boolean
+  versionsError: string | undefined
+  onLoadVersions: (workId: string) => void
+  onAddMaterial: (workId: string, request: MaterialRequest) => Promise<void>
+  onRemoveMaterial: (workId: string, materialId: string) => Promise<void>
+  onLoadMaterials: (workId: string) => void
+  /** Material bodies trimmed to the prompt budget. */
+  materials: readonly MaterialExcerpt[]
+  materialError: string | undefined
+  addingMaterial: boolean
+  onReadVersion: (workId: string, n: number) => Promise<VersionView | undefined>
+  onCopyWork: (workId: string) => Promise<void>
+  onRebuildSession: (workId: string) => Promise<void>
 }): ReactNode {
   const editing = selected !== undefined && controls.editingId === selected.id
   const draft = controls.draftTitle.trim()
@@ -1936,13 +2251,100 @@ function CreatePage({
     )
   }
   const work = selected
+  const [briefError, setBriefError] = useState<string | undefined>(undefined)
+  const [savingBrief, setSavingBrief] = useState(false)
+  const [briefOpen, setBriefOpen] = useState(false)
+  const [readingVersion, setReadingVersion] = useState<number | undefined>(undefined)
+  const [comparingVersion, setComparingVersion] = useState<number | undefined>(undefined)
+  /** Blocks of the version being read, loaded once when it is chosen. */
+  const [versionBlocks, setVersionBlocks] = useState<readonly VersionView['blocks'][number][] | undefined>(undefined)
+  // A different work starts on its own current body, not the last work's
+  // read-only version or its diff.
+  const [versionWork, setVersionWork] = useState(work.id)
+  if (work.id !== versionWork) {
+    setVersionWork(work.id)
+    setReadingVersion(undefined)
+    setComparingVersion(undefined)
+    setVersionBlocks(undefined)
+  }
+  // The card collapses once there is a body; without one it stays open so the
+  // topic is the first thing on screen for a new work.
+  const bodyKinds = new Set(['paragraph', 'heading', 'quote', 'list', 'image'])
+  const hasBody = work.channel === 'wx'
+    ? work.blocks.some(block => bodyKinds.has(block.kind) && block.text.trim().length > 0)
+    : work.blocks.some(block => block.kind === 'paragraph' && block.text.trim().length > 0)
+  const briefCollapsed = hasBody && !briefOpen
+
+  const currentVersion = versions[0]?.n
+
+  // Load once per work. `onLoadVersions` is a fresh closure on every render, so
+  // depending on it would re-run forever; the ref keeps the latest one without
+  // re-triggering.
+  const loadVersionsRef = useRef(onLoadVersions)
+  loadVersionsRef.current = onLoadVersions
+  useEffect(() => {
+    loadVersionsRef.current(work.id)
+  }, [work.id])
+
+  // Materials are read once when the work opens; adding or removing one
+  // refreshes the set without re-reading on every render.
+  const sourceKey = (work.sources ?? []).map(item => item.id).join(',')
+  const loadMaterialsRef = useRef(onLoadMaterials)
+  loadMaterialsRef.current = onLoadMaterials
+  useEffect(() => {
+    loadMaterialsRef.current(work.id)
+  }, [work.id, sourceKey])
+
+  async function saveBrief(input: BriefInput): Promise<void> {
+    setSavingBrief(true)
+    setBriefError(undefined)
+    try {
+      await onSaveBrief(work.id, input)
+    } catch {
+      setBriefError(t('briefSaveFailed'))
+    } finally {
+      setSavingBrief(false)
+    }
+  }
+
+  /**
+   * Reading an old version loads its blocks once and shows them read-only. The
+   * comparison is computed here, not by the host, because both sides are bodies
+   * the page already has in hand.
+   */
+  async function chooseVersion(n: number): Promise<void> {
+    if (n === currentVersion) {
+      setReadingVersion(undefined)
+      setVersionBlocks(undefined)
+      setComparingVersion(undefined)
+      return
+    }
+    const stored = await onReadVersion(work.id, n)
+    if (stored === undefined) return
+    setReadingVersion(n)
+    setVersionBlocks(stored.blocks)
+  }
+
+  const comparing = comparingVersion !== undefined && versionBlocks !== undefined && comparingVersion === readingVersion
+  const diff = comparing
+    ? diffBlocks(versionBlocks, work.blocks)
+    : undefined
+  // What this turn actually sends, not the size of every snapshot on disk.
+  const sendingChars = estimatePromptChars(materials)
+  const sendingKey = materials.map(item => `${item.id}:${item.text.length}`).join('|')
   const wxDraft = channel === 'wx' && work.channel === 'wx' && login !== undefined && login.status !== 'unavailable'
     ? {
         available: login.loggedIn === true,
         ...(publishNotice !== undefined ? { notice: publishNotice } : {}),
         ...(login.draftSourceUrl !== undefined && login.draftSourceUrl.length > 0 ? { defaultSourceUrl: login.draftSourceUrl } : {}),
         onOpenConfig,
-        onWrite: (cover: CoverUpload, sourceUrl: string) => { void onWriteDraft(cover, sourceUrl) },
+        ...(currentVersion !== undefined ? { version: currentVersion } : {}),
+        ...(login.draftAuthor !== undefined ? { author: login.draftAuthor } : {}),
+        ...(login.openComment !== undefined ? { openComment: login.openComment } : {}),
+        ...(login.fansOnlyComment !== undefined ? { fansOnlyComment: login.fansOnlyComment } : {}),
+        onWrite: (cover: CoverUpload, sourceUrl: string, confirmedVersion: number | undefined, settings: { author: string; openComment: boolean; fansOnlyComment: boolean; digest: string }) => {
+          void onWriteDraft(cover, sourceUrl, confirmedVersion, settings)
+        },
       }
     : undefined
   const publish: PublishControls | undefined = work.channel === 'xhs' && login !== undefined && login.status !== 'unavailable'
@@ -1973,8 +2375,7 @@ function CreatePage({
       {editing ? (
         <form
           className="matrix-studio-rename"
-          data-editing={work.id}
-          onSubmit={event => {
+          data-editing={work.id}          onSubmit={event => {
             event.preventDefault()
             controls.onSaveTitle()
           }}
@@ -1999,6 +2400,24 @@ function CreatePage({
           </span>
         </form>
       ) : null}
+      {work.channel === 'wx' ? (
+        <BriefCard
+          t={t}
+          brief={work.brief}
+          collapsed={briefCollapsed}
+          saving={savingBrief}
+          error={briefError}
+          onSave={input => { void saveBrief(input) }}
+          onStart={() => { setBriefOpen(false) }}
+          onExpand={() => { setBriefOpen(true) }}
+          {...(work.sources !== undefined ? { sources: work.sources } : {})}
+          onAddMaterial={request => { void onAddMaterial(work.id, request) }}
+          onRemoveMaterial={materialId => { void onRemoveMaterial(work.id, materialId) }}
+          estimateChars={estimatePromptChars(materials) || (work.sources ?? []).reduce((sum, item) => sum + item.chars, 0)}
+          addingMaterial={addingMaterial}
+          {...(materialError !== undefined ? { materialError } : {})}
+        />
+      ) : null}
       <CreationCanvas
         t={t}
         work={work}
@@ -2008,7 +2427,32 @@ function CreatePage({
         onAccept={patch => onAccept(work.id, patch)}
         {...(publish !== undefined ? { publish } : {})}
         {...(wxDraft !== undefined ? { wxDraft } : {})}
+        {...(api.mirror !== undefined ? { mirror: api.mirror } : {})}
+        versions={versions}
+        versionsLoading={versionsLoading}
+        {...(versionsError !== undefined ? { versionsError } : {})}
+        {...(currentVersion !== undefined ? { currentVersion } : {})}
+        {...(readingVersion !== undefined ? { readingVersion } : {})}
+        {...(comparingVersion !== undefined ? { comparingVersion } : {})}
+        onReadVersion={n => { void chooseVersion(n) }}
+        onRestoreVersion={n => { void onRestoreVersion(work.id, n) }}
+        onCompareVersion={n => { setComparingVersion(n) }}
+        onAdopt={markdown => { void onAdoptVersion(work.id, markdown) }}
+        onRebuildSession={() => { void onRebuildSession(work.id) }}
+        {...(readingVersion !== undefined && versionBlocks !== undefined ? { reading: versionBlocks } : {})}
+        {...(diff !== undefined ? { diff } : {})}
+        materialChars={sendingChars}
+        materialKey={sendingKey}
+        buildPrompt={instruction => turnPrompt({ brief: work.brief, materials, instruction })}
       />
+      {work.status === '已交付' ? (
+        <div className="matrix-studio-copy">
+          <p className="matrix-studio-hint">{t('deliveredHint')}</p>
+          <button type="button" data-action="copy-as-new" onClick={() => { void onCopyWork(work.id) }}>
+            {t('copyAsNew')}
+          </button>
+        </div>
+      ) : null}
     </section>
   )
 }

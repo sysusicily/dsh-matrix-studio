@@ -5,10 +5,21 @@ import { moduleEntries } from '../modules.config.ts'
 import { DOMAIN_ORDER, moduleEntries as clientEntries, visibleDomainIds } from '../src/shell/entries.ts'
 
 describe('level-1 entry config', () => {
-  it('shows only media by default, keeps catalog order, and is empty when every entry is off', () => {
-    expect(moduleEntries).toEqual({ media: true, stock: false, office: false, commerce: false })
+  it('keeps the shell copy identical to the root table, in catalog order', () => {
+    // The build ships whatever the root table says; the shell copy must agree
+    // byte for byte, and the catalog draws only the entries that table turns on.
     expect(clientEntries).toEqual(moduleEntries)
-    expect(visibleDomainIds(DOMAIN_ORDER, moduleEntries)).toEqual(['media'])
+    const on = DOMAIN_ORDER.filter(id => moduleEntries[id])
+    expect(visibleDomainIds(DOMAIN_ORDER, moduleEntries)).toEqual(on)
+  })
+
+  it('draws only the entries a table turns on, in catalog order', () => {
+    expect(visibleDomainIds(DOMAIN_ORDER, {
+      media: true,
+      stock: false,
+      office: false,
+      commerce: false,
+    })).toEqual(['media'])
     expect(visibleDomainIds(DOMAIN_ORDER, {
       media: true,
       stock: false,

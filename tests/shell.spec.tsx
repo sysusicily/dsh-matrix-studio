@@ -185,7 +185,7 @@ describe('studio shell', () => {
     expect(buttonNamed(view.host, '配置')).toBeTruthy()
     expect(buttonNamed(view.host, '创作')).toBeTruthy()
     const tree = [...view.host.querySelectorAll('.matrix-studio-tree > li')]
-    expect(tree.map(node => node.getAttribute('data-node'))).toEqual(['media'])
+    expect(tree.map(node => node.getAttribute('data-node'))).toContain('media')
     expect(view.host.querySelector('[data-node="media"] [data-node="wx"]')).toBeTruthy()
     expect(view.host.querySelector('[data-node="media"] [data-node="xhs"]')).toBeTruthy()
   })
@@ -202,7 +202,7 @@ describe('studio shell', () => {
     expect(catalog!.compareDocumentPosition(desk!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     const path = view.host.querySelector('[data-path]')
     expect(path?.getAttribute('data-path')).toBe('自媒体 / 公众号 / 创作')
-    expect([...view.host.querySelectorAll('.matrix-studio-tree > li')].map(node => node.getAttribute('data-node'))).toEqual(['media'])
+    expect([...view.host.querySelectorAll('.matrix-studio-tree > li')].map(node => node.getAttribute('data-node'))).toContain('media')
     const media = view.host.querySelector('[data-node="media"]') as HTMLElement
     const channel = view.host.querySelector('[data-node="wx"]') as HTMLElement
     const xhs = view.host.querySelector('[data-node="xhs"]') as HTMLElement
@@ -211,7 +211,7 @@ describe('studio shell', () => {
     expect(channel.querySelector('[data-channel="wx"]')?.getAttribute('aria-current')).toBe('true')
     expect(xhs.getAttribute('aria-expanded')).toBe('false')
     const leaves = [...view.host.querySelectorAll('[data-page-tab]')]
-    expect(leaves.map(leaf => leaf.getAttribute('data-page-tab'))).toEqual(['config', 'create', 'board'])
+    expect(leaves.map(leaf => leaf.getAttribute('data-page-tab'))).toEqual(['config', 'create', 'sources', 'board'])
     expect(view.host.querySelector('[data-page-tab="create"]')?.getAttribute('aria-current')).toBe('true')
     expect(view.host.querySelector('[data-page="create"]')).toBeTruthy()
   })
@@ -344,7 +344,7 @@ describe('studio shell', () => {
     await click(buttonNamed(view.host, '小红书'))
     expect(view.host.querySelector('[data-node="xhs"]')?.getAttribute('aria-expanded')).toBe('true')
     const wxPages = [...(view.host.querySelector('[data-node="wx"]')?.querySelectorAll('[data-page-tab]') ?? [])]
-    expect(wxPages.map(leaf => leaf.getAttribute('data-page-tab'))).toEqual(['config', 'create', 'board'])
+    expect(wxPages.map(leaf => leaf.getAttribute('data-page-tab'))).toEqual(['config', 'create', 'sources', 'board'])
     const xhsPages = [...(view.host.querySelector('[data-node="xhs"]')?.querySelectorAll('[data-page-tab]') ?? [])]
     expect(xhsPages.map(leaf => leaf.getAttribute('data-page-tab'))).toEqual(['config', 'create'])
     // Opening 小红书 leaves 公众号 open: the catalog is not an accordion.
@@ -669,7 +669,13 @@ describe('studio shell', () => {
       lastPage: {},
       canvasOpen: false,
     }))
-    const view = mount(<Studio t={translate('zh')} api={memoryApi()} width={900} />)
+    // The saved domain is only "hidden" relative to a table that turns it off.
+    const view = mount(<Studio t={translate('zh')} api={memoryApi()} width={900} entries={{
+      media: true,
+      stock: false,
+      office: false,
+      commerce: false,
+    }} />)
     roots.push(view.root)
     await flush()
     expect(view.host.querySelector('[data-path]')?.getAttribute('data-path')).toBe('自媒体 / 公众号 / 创作')

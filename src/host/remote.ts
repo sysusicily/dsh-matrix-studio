@@ -7,17 +7,103 @@ import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import type { ChannelId } from '../shared/domain.js'
 import type { AdapterOutcome } from '../shared/adapter.js'
 import type { AcceptOutcome, Selection, TurnResult } from '../shared/patch.js'
-import { WorkStoreError, type Evidence, type Patch, type Work, type WorkList } from '../shared/work.js'
+import { WorkStoreError, createWorkId, newWork, withAccount, withBlocks, withBrief, withSession, withSources, withStatus, type BriefInput, type Evidence, type Patch, type Work, type WorkList } from '../shared/work.js'
+import { markdownToBlocks } from '../shared/markdown-blocks.js'
+import type { AdoptOutcome, VersionSummary, VersionView } from '../shared/version.js'
+import type { MaterialOutcome, MaterialRequest } from '../shared/material.js'
+import { MaterialService, defaultHas, defaultRun } from './materials/service.js'
+import { listMaterials, removeMaterials, storeMaterial } from './materials/store.js'
+import type { MaterialSnapshot } from '../shared/material.js'
+import { recognizeLink } from './materials/registry.js'
+import { detectTools } from './tool-status.js'
+import type { ToolStatusReport } from '../shared/tool-status.js'
+import { hasMcpServer, readToolState, readWpsMcpToken, writeToolState } from './tool-files.js'
+import { appendVersion, listVersions, readVersion, removeVersions } from './versions.js'
 import type { WxRoster } from './wx-accounts.js'
 import { migrateWxAccounts } from './wx-migrate.js'
 import { dispatchAdapter, invokeAdapter } from './adapters.js'
 import { wxAdapterFor } from './wx.js'
 import { publishXhs } from './xhs-publish.js'
-import { profileDirectory, worksDirectory } from './profile.js'
+import { materialsDirectory, profileDirectory, versionsDirectory, worksDirectory } from './profile.js'
 import { ensureSecretStore } from './secrets.js'
 import { openSession, registerPatchTool } from './session.js'
-import { readWork, WorkStore } from './store.js'
+import { readWork, saveWork, WorkStore } from './store.js'
 import { turnFromPayload, unavailableTurn } from './turn.js'
+
+/** The Office kit as this plugin uses it: convert one document to text or CSV. */
+interface OfficeKitLike {
+  convertTo(input: { path: string; format: string; sheet?: string }): Promise<{ path: string }>
+}
+
+/**
+ * Adapt the host MCP manager to the one call the material service makes.
+ * The manager package is not a dependency here, so its shape is probed
+ * structurally; a manager that cannot call a tool yields undefined and the
+ * caller reports the provider as not connected.
+ */
+function mcpCaller(
+  manager: unknown,
+): ((server: string, tool: string, args: Record<string, unknown>) => Promise<unknown>) | undefined {
+  if (manager === null || typeof manager !== 'object') return undefined
+  const candidate = manager as { callTool?: unknown; call?: unknown }
+  const call = typeof candidate.callTool === 'function'
+    ? candidate.callTool.bind(manager)
+    : typeof candidate.call === 'function'
+      ? candidate.call.bind(manager)
+      : undefined
+  if (call === undefined) return undefined
+  return async (server, tool, args) => (call as (input: unknown) => Promise<unknown>)({
+    server,
+    serverName: server,
+    tool,
+    toolName: tool,
+    arguments: args,
+    args,
+  })
+}
+
+/**
+ * Fetch a page and keep its words. The host may not compose a web fetch; this
+ * fallback reads the response and drops markup, which is enough for a link the
+ * user pasted as reference material.
+ */
+async function fetchPage(url: string): Promise<{ markdown: string; title?: string } | { failure: 'network' }> {
+  let response: Response
+  try {
+    response = await fetch(url, { headers: { accept: 'text/html,text/plain;q=0.9' } })
+  } catch {
+    return { failure: 'network' }
+  }
+  if (response.status >= 400) return { failure: 'network' }
+  let html: string
+  try {
+    html = await response.text()
+  } catch {
+    return { failure: 'network' }
+  }
+  const title = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(html)?.[1]?.trim()
+  return {
+    markdown: htmlToText(html),
+    ...(title !== undefined && title.length > 0 ? { title } : {}),
+  }
+}
+
+/** Tag removal for a page kept as reference text. Not a full HTML parser. */
+function htmlToText(html: string): string {
+  return html
+    .replaceAll(/<(script|style)[\s\S]*?<\/\1>/gi, '')
+    .replaceAll(/<\/(p|div|li|h[1-6]|tr|section|article)>/gi, '\n\n')
+    .replaceAll(/<br\s*\/?>/gi, '\n')
+    .replaceAll(/<[^>]+>/g, '')
+    .replaceAll('&nbsp;', ' ')
+    .replaceAll('&amp;', '&')
+    .replaceAll('&lt;', '<')
+    .replaceAll('&gt;', '>')
+    .replaceAll('&quot;', '"')
+    .replaceAll(/[ \t]+\n/g, '\n')
+    .replaceAll(/\n{3,}/g, '\n\n')
+    .trim()
+}
 
 function configuredProfile(config: unknown): string | undefined {
   if (config === null || typeof config !== 'object') return undefined
@@ -41,6 +127,8 @@ function asChannel(value: string): ChannelId {
 export class StudioRemote extends TypertRemoteService {
   readonly store: WorkStore
   readonly profileDir: string | undefined
+  /** Where whole-article version snapshots live. Empty when there is no profile. */
+  readonly versionsRoot: string
   /** True when 提出块编辑 was installed on a host tool registry. */
   readonly patchToolRegistered: boolean
 
@@ -48,6 +136,7 @@ export class StudioRemote extends TypertRemoteService {
     super(ctx, 'studio')
     this.profileDir = configuredProfile(config) ?? profileDirectory(ctx)
     this.store = new WorkStore(this.profileDir === undefined ? undefined : worksDirectory(this.profileDir))
+    this.versionsRoot = this.profileDir === undefined ? '' : versionsDirectory(this.profileDir)
     this.patchToolRegistered = registerPatchTool(ctx)
     if (this.profileDir !== undefined) {
       void ensureSecretStore(this.profileDir).catch(() => undefined)
@@ -112,6 +201,196 @@ export class StudioRemote extends TypertRemoteService {
     return this.store.addEvidence(workId, evidence)
   }
 
+  /**
+   * Store the topic card's content. Only the topic is required; omitted fields
+   * are dropped. Blocks, status, and account ownership stay as stored.
+   */
+  @Remote
+  async saveBrief(workId: string, brief: BriefInput): Promise<Work> {
+    return this.store.saveBrief(workId, brief)
+  }
+
+  /**
+   * Adopt one assistant answer as the work's body.
+   *
+   * The Markdown is split into blocks and stored, and the same blocks are
+   * appended as a version so the previous body can be restored. The status
+   * moves from 创作中 to 待确认; a delivered work is not rewritten.
+   */
+  @Remote
+  async adoptVersion(workId: string, markdown: string, label = ''): Promise<AdoptOutcome> {
+    const dir = this.store.worksDir
+    if (dir === undefined) throw new WorkStoreError('no-profile')
+    const current = await readWork(dir, workId)
+    if (current.status === '已交付') throw new WorkStoreError('work already delivered')
+    const text = label.trim().length > 0 ? label : markdown
+    if (text.trim().length === 0) throw new WorkStoreError('empty version')
+
+    // The existing title block is already the one the user accepted, so the
+    // split keeps it instead of promoting the answer's first line.
+    const keptTitle = current.blocks.filter(block => block.kind === 'title')
+    const split = markdownToBlocks(markdown, { idPrefix: `v${Date.now().toString(36)}-`, keepTitle: keptTitle.length > 0 })
+    if (split.length === 0) throw new WorkStoreError('empty version')
+
+    const next = current.status === '创作中' ? withStatus(current, '待确认') : current
+    const body = withBlocks(next, [...keptTitle.map(block => ({ ...block })), ...split])
+    const saved = await saveWork(dir, body)
+    const receiptVersion = saved.receipt?.version
+    const version = await appendVersion(this.versionsRoot, {
+      workId: saved.id,
+      title: saved.blocks.find(block => block.kind === 'title')?.text ?? saved.title,
+      blocks: split,
+      origin: 'turn',
+      // A version a delivered work points at must survive this prune, so it is
+      // handed to appendVersion rather than pinned afterwards (by then it is gone).
+      ...(receiptVersion === undefined ? {} : { keep: receiptVersion }),
+    })
+    return {
+      work: saved,
+      version: { n: version.n, createdAt: version.createdAt, origin: version.origin, title: version.title, chars: version.blocks.reduce((sum, block) => sum + [...block.text].length, 0) },
+    }
+  }
+
+  /** Every stored version of one work, newest first. */
+  @Remote
+  async listVersions(workId: string): Promise<VersionSummary[]> {
+    return listVersions(this.versionsRoot, workId)
+  }
+
+  /**
+   * Fetch one material, store its snapshot, and attach the reference.
+   * A failure writes nothing, so the work never points at a missing snapshot.
+   */
+  @Remote
+  async addMaterial(workId: string, request: MaterialRequest): Promise<MaterialOutcome> {
+    return this.materials().add(workId, request)
+  }
+
+  /** Drop one source reference and its snapshot. Blocks stay as stored. */
+  @Remote
+  async removeMaterial(workId: string, materialId: string): Promise<Work> {
+    return this.materials().remove(workId, materialId)
+  }
+
+  /**
+   * The snapshot bodies of one work, in the order the work lists them.
+   * Read at send time so the page never holds material text longer than needed.
+   */
+  @Remote
+  async listMaterials(workId: string): Promise<MaterialSnapshot[]> {
+    if (this.profileDir === undefined) throw new WorkStoreError('no-profile')
+    const work = await readWork(this.worksDir(), workId)
+    const stored = await listMaterials(materialsDirectory(this.profileDir), workId)
+    const byId = new Map(stored.map(item => [item.id, item]))
+    return (work.sources ?? [])
+      .map(ref => byId.get(ref.id))
+      .filter((item): item is MaterialSnapshot => item !== undefined)
+  }
+
+  private worksDir(): string {
+    const dir = this.store.worksDir
+    if (dir === undefined) throw new WorkStoreError('no-profile')
+    return dir
+  }
+
+  /** Name the provider a link would use, without fetching it. */
+  @Remote
+  resolveLink(url: string): { provider?: string; unsupported?: true } {
+    const recognized = recognizeLink(url)
+    if (recognized === undefined) return { unsupported: true }
+    if (recognized.provider === 'web' || recognized.provider === 'wechat') return { unsupported: true }
+    return { provider: recognized.provider }
+  }
+
+  /**
+   * Detect the material tools and cache the answer. A cached report is drawn
+   * first on the next visit, then refreshed in the background.
+   */
+  @Remote
+  async toolStatus(): Promise<ToolStatusReport> {
+    // Each service is looked up at call time: a profile may load the Office kit
+    // or the MCP manager after this plugin, and a missing one is not an error.
+    const officeKit = this.ctx.get('officeKit', false)
+    const mcpManager = this.ctx.get('mcpManager', false)
+    const wpsToken = this.profileDir === undefined ? undefined : await readWpsMcpToken(this.profileDir)
+    const report = await detectTools({
+      hasOffice: async () => officeKit !== undefined,
+      has: command => defaultHas(command),
+      wpsMcpConfigured: async () => wpsToken !== undefined,
+      tencentConnected: async () => hasMcpServer(mcpManager, 'tencent-docs'),
+      // The CLI keeps its own session; probe it rather than assuming a present
+      // binary is signed in. A slow or failing probe reports the tool as needing
+      // authorization, which is the honest state until a fetch proves otherwise.
+      feishuSignedIn: async () => {
+        const probe = await defaultRun('lark-cli', ['auth', 'status'], 4_000)
+        if (probe.code !== 0) return false
+        const text = `${probe.stdout}\n${probe.stderr}`
+        return !/not logged in|unauthor|expired|no token/i.test(text)
+      },
+      now: () => new Date().toISOString(),
+    })
+    if (this.profileDir !== undefined) {
+      // Await so a reader right after this call sees the same report. A failed
+      // write only loses the cache, never the answer.
+      await writeToolState(this.profileDir, report).catch(() => undefined)
+    }
+    return report
+  }
+
+  /** The material service for this profile. Built once per remote. */
+  private materialService: MaterialService | undefined
+  private materials(): MaterialService {
+    if (this.materialService !== undefined) return this.materialService
+    if (this.profileDir === undefined) throw new WorkStoreError('no-profile')
+    const profileDir = this.profileDir
+    const officeKit = this.ctx.get('officeKit', false) as OfficeKitLike | undefined
+    const mcp = mcpCaller(this.ctx.get('mcpManager', false))
+    this.materialService = new MaterialService({
+      worksDir: this.store.worksDir,
+      materialsRoot: materialsDirectory(profileDir),
+      ...(officeKit === undefined ? {} : { officeKit }),
+      ...(mcp === undefined ? {} : { mcpCall: mcp }),
+      // The host may not compose a web fetch; this fallback reads the response
+      // and drops markup, enough for a link pasted as reference material.
+      fetchWeb: (url: string) => fetchPage(url),
+      run: defaultRun,
+      has: defaultHas,
+    })
+    // The WPS MCP pair is read once per remote; a token changed later needs a
+    // new host or a reopened profile, and the Sources page reports it as such.
+    void readWpsMcpToken(profileDir).then(pair => {
+      if (pair !== undefined) this.materialService?.useWpsMcp(pair)
+    }).catch(() => undefined)
+    return this.materialService
+  }
+
+  /**
+   * Restore one stored version. This appends a new version rather than
+   * rewriting history, so the version a user came from stays selectable.
+   */
+  @Remote
+  async restoreVersion(workId: string, n: number): Promise<AdoptOutcome> {
+    const dir = this.store.worksDir
+    if (dir === undefined) throw new WorkStoreError('no-profile')
+    const stored = await readVersion(this.versionsRoot, workId, n)
+    if (stored === undefined) throw new WorkStoreError('missing version')
+    const current = await readWork(dir, workId)
+    if (current.status === '已交付') throw new WorkStoreError('work already delivered')
+    const saved = await saveWork(dir, withBlocks(current, stored.blocks))
+    const receiptVersion = saved.receipt?.version
+    const version = await appendVersion(this.versionsRoot, {
+      workId: saved.id,
+      title: stored.title,
+      blocks: stored.blocks,
+      origin: 'restore',
+      ...(receiptVersion === undefined ? {} : { keep: receiptVersion }),
+    })
+    return {
+      work: saved,
+      version: { n: version.n, createdAt: version.createdAt, origin: version.origin, title: version.title, chars: version.blocks.reduce((sum, block) => sum + [...block.text].length, 0) },
+    }
+  }
+
   @Remote
   async renameWork(workId: string, title: string): Promise<Work> {
     return this.store.rename(workId, title)
@@ -120,7 +399,83 @@ export class StudioRemote extends TypertRemoteService {
   @Remote
   async deleteWork(workId: string): Promise<string> {
     await this.store.remove(workId)
+    // Snapshots and versions are keyed by work id and are useless without it.
+    // A failure here is logged and does not undo the delete.
+    if (this.profileDir !== undefined) {
+      const profileDir = this.profileDir
+      await Promise.all([
+        removeMaterials(materialsDirectory(profileDir), workId).catch(() => undefined),
+        removeVersions(versionsDirectory(profileDir), workId).catch(() => undefined),
+      ])
+    }
     return workId
+  }
+
+  /**
+   * Copy a work into a new one so a delivered article can be revised without
+   * touching its receipt. Blocks and material references come along; the
+   * status returns to 创作中 and no session or receipt is carried over.
+   */
+  @Remote
+  async copyWork(workId: string): Promise<Work> {
+    const dir = this.store.worksDir
+    if (dir === undefined) throw new WorkStoreError('no-profile')
+    const current = await readWork(dir, workId)
+    const copy = newWork(current.channel, createWorkId(), current.title)
+    const withBody = withBlocks(copy, current.blocks)
+    const withSourcesCopy = current.sources === undefined ? withBody : withSources(withBody, current.sources)
+    const withBriefCopy = current.brief === undefined ? withSourcesCopy : withBrief(withSourcesCopy, current.brief)
+    const withAccountCopy = current.accountId === undefined ? withBriefCopy : withAccount(withBriefCopy, current.accountId)
+    // Materials live under the source work's directory; give the copy its own
+    // snapshots so deleting either work leaves the other intact.
+    if (current.sources !== undefined && this.profileDir !== undefined) {
+      await this.duplicateSnapshots(current.id, copy.id)
+    }
+    return saveWork(dir, withSession(withAccountCopy, openSession(this.ctx)))
+  }
+
+  /** Copy every snapshot body of one work into another work's directory. */
+  private async duplicateSnapshots(fromId: string, toId: string): Promise<void> {
+    if (this.profileDir === undefined) return
+    const root = materialsDirectory(this.profileDir)
+    const stored = await listMaterials(root, fromId).catch(() => [])
+    for (const snapshot of stored) {
+      await storeMaterial(root, {
+        id: snapshot.id,
+        workId: toId,
+        kind: snapshot.kind,
+        provider: snapshot.provider,
+        title: snapshot.title,
+        origin: snapshot.origin,
+        markdown: snapshot.markdown,
+        ...(snapshot.truncated ? { truncated: true } : {}),
+        now: snapshot.capturedAt,
+      }).catch(() => undefined)
+    }
+  }
+
+  /**
+   * One stored version, read-only. The canvas shows it without touching the
+   * body; restoring it is a separate call.
+   */
+  @Remote
+  async getVersion(workId: string, n: number): Promise<VersionView> {
+    const stored = await readVersion(this.versionsRoot, workId, n)
+    if (stored === undefined) throw new WorkStoreError('missing version')
+    return {
+      n: stored.n,
+      createdAt: stored.createdAt,
+      origin: stored.origin,
+      title: stored.title,
+      blocks: stored.blocks,
+    }
+  }
+
+  /** The cached tool report, so the Sources page paints before it rechecks. */
+  @Remote
+  async cachedToolStatus(): Promise<ToolStatusReport | undefined> {
+    if (this.profileDir === undefined) return undefined
+    return readToolState(this.profileDir).catch(() => undefined)
   }
 
   @Remote

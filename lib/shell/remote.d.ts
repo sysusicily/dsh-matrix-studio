@@ -6,13 +6,33 @@
 import type { RemoteResult, TypertRemoteContribution, TypertRemoteNamespace } from '@deepseek-ai/dsh-typert-protocol';
 import type { AdapterOutcome } from '../shared/adapter.js';
 import type { AcceptOutcome, Selection, TurnResult } from '../shared/patch.js';
-import type { Evidence, Patch, Work, WorkList } from '../shared/work.js';
+import type { AdoptOutcome, VersionSummary, VersionView } from '../shared/version.js';
+import type { MaterialOutcome, MaterialRequest, MaterialSnapshot } from '../shared/material.js';
+import type { ToolStatusReport } from '../shared/tool-status.js';
+/** What `resolveLink` answers: the provider, or that the link is not a document. */
+export interface LinkResolution {
+    provider?: string;
+    unsupported?: true;
+}
+import type { Evidence, BriefInput, Patch, Work, WorkList } from '../shared/work.js';
 declare module '@deepseek-ai/dsh-typert-protocol' {
     interface TypertRemoteMap {
         'studio/listWorks'(signal?: AbortSignal): Promise<RemoteResult<WorkList>>;
         'studio/createWork'(channel: string, accountId: string, signal?: AbortSignal): Promise<RemoteResult<Work>>;
         'studio/ensureSession'(workId: string, signal?: AbortSignal): Promise<RemoteResult<Work>>;
         'studio/addEvidence'(workId: string, evidence: Evidence, signal?: AbortSignal): Promise<RemoteResult<Work>>;
+        'studio/saveBrief'(workId: string, brief: BriefInput, signal?: AbortSignal): Promise<RemoteResult<Work>>;
+        'studio/adoptVersion'(workId: string, markdown: string, label: string, signal?: AbortSignal): Promise<RemoteResult<AdoptOutcome>>;
+        'studio/listVersions'(workId: string, signal?: AbortSignal): Promise<RemoteResult<VersionSummary[]>>;
+        'studio/getVersion'(workId: string, n: number, signal?: AbortSignal): Promise<RemoteResult<VersionView>>;
+        'studio/copyWork'(workId: string, signal?: AbortSignal): Promise<RemoteResult<Work>>;
+        'studio/cachedToolStatus'(signal?: AbortSignal): Promise<RemoteResult<ToolStatusReport | undefined>>;
+        'studio/addMaterial'(workId: string, request: MaterialRequest, signal?: AbortSignal): Promise<RemoteResult<MaterialOutcome>>;
+        'studio/removeMaterial'(workId: string, materialId: string, signal?: AbortSignal): Promise<RemoteResult<Work>>;
+        'studio/listMaterials'(workId: string, signal?: AbortSignal): Promise<RemoteResult<MaterialSnapshot[]>>;
+        'studio/resolveLink'(url: string, signal?: AbortSignal): Promise<RemoteResult<LinkResolution>>;
+        'studio/toolStatus'(signal?: AbortSignal): Promise<RemoteResult<ToolStatusReport>>;
+        'studio/restoreVersion'(workId: string, n: number, signal?: AbortSignal): Promise<RemoteResult<AdoptOutcome>>;
         'studio/renameWork'(workId: string, title: string, signal?: AbortSignal): Promise<RemoteResult<Work>>;
         'studio/deleteWork'(workId: string, signal?: AbortSignal): Promise<RemoteResult<string>>;
         'studio/acceptPatch'(workId: string, patch: Patch, signal?: AbortSignal): Promise<RemoteResult<AcceptOutcome>>;

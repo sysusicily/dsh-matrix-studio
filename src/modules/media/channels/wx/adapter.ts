@@ -14,8 +14,19 @@ import {
   type WebHit,
 } from './articles.js'
 import { credentialsFromInput, maskTail, type WxCredentials } from './credentials.js'
-import { addDraft, articleFields, coverFromPayload, resolveSourceUrl, uploadCover, withSourceUrl } from './draft.js'
-import { createFetchHttp, type WxHttp } from './http.js'
+import {
+  addDraft,
+  articleFields,
+  coverFromPayload,
+  resolveSourceUrl,
+  unresolvedImages,
+  uploadCover,
+  withSourceUrl,
+  type InlineImage,
+} from './draft.js'
+import { createFetchHttp, parseJson, type WxHttp } from './http.js'
+import { serializeArticle } from '../../../../shared/article.js'
+import { charCountOf } from '../../../../shared/work.js'
 import { fetchToken, probeDraftAccess, type ProbeCode } from './probe.js'
 import { EMPTY_DRAFT_SETTINGS, mergeDraftSettings, normalizeSourceUrl, type WxDraftSettings } from './settings.js'
 
@@ -77,12 +88,24 @@ export interface WxDeps {
   now?: () => string
   /** How long a token probe may run before the saved account is reported as offline. */
   probeTimeoutMs?: number
+  /** Number of the version currently on disk, for the confirmation gate. */
+  currentVersion?: (work: Work) => Promise<number>
+  /** Bytes of the inline images the body references. */
+  inlineImages?: (work: Work) => Promise<InlineImage[]>
 }
+
+/** The official draft box bounds the author field. */
+const AUTHOR_MAX = 16
 
 /** A silent WeChat call must not hide an account that is already on disk. */
 const PROBE_LIMIT_MS = 8_000
 
-function denied(code: ProbeCode | 'unconfigured' | 'cover' | 'pending' | 'empty' | 'source-url' | 'duplicate' | 'has-works', credentials?: WxCredentials, detail?: string): AdapterOutcome {
+function denied(
+  code: ProbeCode | 'unconfigured' | 'cover' | 'pending' | 'empty' | 'source-url' | 'duplicate' | 'has-works'
+    | 'image' | 'title-long' | 'digest-long' | 'author-long',
+  credentials?: WxCredentials,
+  detail?: string,
+): AdapterOutcome {
   return {
     status: code === 'unconfigured' ? 'unconfigured' : 'denied',
     loggedIn: false,
@@ -309,9 +332,19 @@ function wantsRefresh(input: string): boolean {
 }
 
 async function deliverDraft(deps: WxDeps, http: WxHttp, payload: string): Promise<AdapterOutcome> {
-  let request: { workId?: unknown; pending?: unknown; cover?: unknown; contentSourceUrl?: unknown }
+  let request: {
+    workId?: unknown
+    pending?: unknown
+    cover?: unknown
+    contentSourceUrl?: unknown
+    confirmedVersion?: unknown
+    author?: unknown
+    digest?: unknown
+    openComment?: unknown
+    fansOnlyComment?: unknown
+  }
   try {
-    request = JSON.parse(payload) as { workId?: unknown; pending?: unknown; cover?: unknown; contentSourceUrl?: unknown }
+    request = JSON.parse(payload) as typeof request
   } catch {
     return { status: 'failed', failure: 'failed' }
   }
@@ -326,36 +359,142 @@ async function deliverDraft(deps: WxDeps, http: WxHttp, payload: string): Promis
     return { status: 'failed', failure: 'failed' }
   }
   if (work.channel !== 'wx') return { status: 'unavailable', reason: 'adapter-unavailable' }
-  if (work.status !== '创作中') return { status: 'stopped', failure: 'failed', work }
-  const fields = articleFields(work)
+  // 已交付 has its draft already; 待复核 means a previous write is unconfirmed.
+  // Both 创作中 (a work with a body but no adoption) and 待确认 are writable, so
+  // a work created before the pipeline still delivers exactly as it did before.
+  if (work.status === '已交付') return { status: 'stopped', failure: 'failed', work }
+  if (work.status === '待复核') return denied('pending', undefined, work.status)
+
+  // The version the user confirmed must still be the body on disk. This is the
+  // only cheap defence against "looked at v3, sent v4".
+  const version = typeof request.confirmedVersion === 'number' ? request.confirmedVersion : undefined
+  const current = deps.currentVersion === undefined ? undefined : await deps.currentVersion(work).catch(() => undefined)
+  if (version !== undefined && current !== undefined && version !== current) {
+    return { status: 'denied', reason: 'stale-version', work, detail: `v${version} → v${current}` }
+  }
+
+  const fields = articleFields(work, digestOverride(request.digest))
   if (fields === undefined) return denied('empty', undefined)
+  if (fields.warnings.includes('title-too-long')) return denied('title-long')
+  if (fields.warnings.includes('digest-truncated')) return denied('digest-long')
+
   const resolved = await credentialsForDelivery(deps, work)
   if (resolved.missingAccount) return { status: 'failed', failure: 'failed', work }
   const settings = resolved.settings
+  // The gate may override the account's draft defaults for this one write.
+  const author = textOr(request.author, settings.author)
+  const openComment = boolOr(request.openComment, settings.openComment)
+  const fansOnlyComment = openComment && boolOr(request.fansOnlyComment, settings.fansOnlyComment)
   const override = typeof request.contentSourceUrl === 'string' ? request.contentSourceUrl : ''
   const sourceUrl = resolveSourceUrl(work, override, settings)
   const typed = normalizeSourceUrl(override)
   const drafting = typed.length > 0 ? withSourceUrl(work, typed) : work
   const credentials = resolved.credentials
   if (credentials === undefined) return denied('unconfigured')
+  // Only the author actually being sent is checked; the stored default may
+  // differ from what the gate sends.
+  if (charCountOf(author) > AUTHOR_MAX) return denied('author-long')
   const token = await fetchToken(http, credentials)
   if (!token.ok) return { ...denied(token.code, credentials, token.detail), work }
   const uploaded = await uploadCover(http, token.accessToken, cover)
   if (!uploaded.ok) return { ...denied(uploaded.code, credentials, uploaded.detail), work }
-  const draft = await addDraft(http, token.accessToken, fields, uploaded.mediaId, {
-    author: settings.author,
+
+  // Inline images first: a draft with a missing image must never be sent.
+  const inline = await uploadInlineImages(http, token.accessToken, work, deps.inlineImages)
+  if (!inline.ok) {
+    return { ...denied('image', credentials, inline.detail), work }
+  }
+  const withImages = inline.urls.size === 0
+    ? fields
+    : (() => {
+      const article = serializeArticle({
+        blocks: work.blocks,
+        imageUrl: block => inline.urls.get(block.id),
+        ...(digestOverride(request.digest) === undefined ? {} : { digest: digestOverride(request.digest) }),
+      })
+      return {
+        title: article.title.length > 0 ? article.title : work.title,
+        digest: article.digest,
+        content: article.html,
+        warnings: [...article.warnings],
+      }
+    })()
+  // A block whose image could not be resolved arrives here as a caption only.
+  // Refuse rather than publish a draft with a hole in it, naming the block.
+  if (withImages.warnings.includes('image-missing-url')) {
+    const missing = unresolvedImages(work.blocks, inline.urls).map(block => block.id).join(', ')
+    return { ...denied('image', credentials, missing.length > 0 ? `image has no uploaded url: ${missing}` : 'an image has no uploaded url'), work }
+  }
+
+  const draft = await addDraft(http, token.accessToken, withImages, uploaded.mediaId, {
+    author,
     contentSourceUrl: sourceUrl,
-    openComment: settings.openComment,
-    fansOnlyComment: settings.fansOnlyComment,
+    openComment,
+    fansOnlyComment,
+    ...(digestOverride(request.digest) === undefined ? {} : { digest: digestOverride(request.digest) }),
   })
   if (!draft.ok) return { ...denied(draft.code, credentials, draft.detail), work }
+  // Pin the version the draft was written from: pruning must keep it.
+  const written = version ?? current
   let saved: Work
   try {
-    saved = await deps.works.save(withDelivery(drafting, draft.draftId))
+    saved = await deps.works.save(withDelivery(drafting, draft.draftId, written))
   } catch {
     return { status: 'failed', failure: 'failed', work }
   }
   return { status: 'ready', loggedIn: true, reason: 'ok', work: saved, ...masks(credentials) }
+}
+
+/**
+ * Upload every inline image the body references. WeChat needs a URL, not bytes,
+ * so each block is replaced before the draft is assembled.
+ */
+async function uploadInlineImages(
+  http: WxHttp,
+  accessToken: string,
+  work: Work,
+  images: ((work: Work) => Promise<InlineImage[]>) | undefined,
+): Promise<{ ok: true; urls: Map<string, string> } | { ok: false; detail?: string }> {
+  const blocks = work.blocks.filter(block => block.kind === 'image')
+  if (blocks.length === 0) return { ok: true, urls: new Map() }
+  if (images === undefined) return { ok: true, urls: new Map() }
+  let supplied: InlineImage[]
+  try {
+    supplied = await images(work)
+  } catch {
+    return { ok: false, detail: 'inline images unavailable' }
+  }
+  const urls = new Map<string, string>()
+  for (const block of blocks) {
+    const found = supplied.find(item => item.blockId === block.id)
+    if (found === undefined) return { ok: false, detail: `missing image for block ${block.id}` }
+    const uploaded = await uploadCover(http, accessToken, {
+      filename: found.filename,
+      mime: found.mime,
+      bytes: found.bytes,
+    })
+    if (!uploaded.ok) return { ok: false, ...(uploaded.detail === undefined ? {} : { detail: uploaded.detail }) }
+    const url = await materialUrl(http, accessToken, uploaded.mediaId)
+    if (url === undefined) return { ok: false, detail: 'image url was not returned' }
+    urls.set(block.id, url)
+  }
+  return { ok: true, urls }
+}
+
+/** WeChat returns a media id; the article body needs the hosted URL. */
+async function materialUrl(http: WxHttp, accessToken: string, mediaId: string): Promise<string | undefined> {
+  let body: unknown
+  try {
+    const response = await http.get(
+      `https://api.weixin.qq.com/cgi-bin/material/get_material?access_token=${encodeURIComponent(accessToken)}`,
+    )
+    body = parseJson(response.text)
+  } catch {
+    return undefined
+  }
+  const record = body !== null && typeof body === 'object' ? body as Record<string, unknown> : undefined
+  const url = record?.url
+  return typeof url === 'string' && url.length > 0 ? url : undefined
 }
 
 async function credentialsForDelivery(
@@ -578,6 +717,25 @@ function readRecord(input: string): Record<string, unknown> {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+/** A string from the payload, or the stored default when it is absent or blank. */
+function textOr(value: unknown, fallback: string): string {
+  if (typeof value !== 'string') return fallback
+  const trimmed = value.trim()
+  return trimmed.length > 0 ? trimmed : fallback
+}
+
+/** A boolean from the payload, or the stored default when it is absent. */
+function boolOr(value: unknown, fallback: boolean): boolean {
+  return typeof value === 'boolean' ? value : fallback
+}
+
+/** A summary typed at the gate, trimmed; undefined when absent or blank. */
+function digestOverride(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined
+  const trimmed = value.trim()
+  return trimmed.length > 0 ? trimmed : undefined
 }
 
 export const wxAdapter = createWxAdapter()

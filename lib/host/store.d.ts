@@ -1,6 +1,6 @@
 import type { ChannelId } from '../shared/domain.js';
 import { type AcceptOutcome } from '../shared/patch.js';
-import { type Evidence, type Patch, type Work, type WorkStatus, type WorkList } from '../shared/work.js';
+import { type BriefInput, type Evidence, type Patch, type Work, type WorkStatus, type WorkList } from '../shared/work.js';
 export type { WorkList };
 export interface SaveOptions {
     /** Set only by accept. Other writes must keep each stored block revision. */
@@ -15,9 +15,12 @@ export declare class WorkStore {
     list(): Promise<WorkList>;
     create(channel: ChannelId, accountId?: string): Promise<Work>;
     /**
-     * Keep a source on the work. Block text and revision numbers stay as they were.
+     * Append evidence and keep every block revision. The file is written only
+     * after the stored work is read, so a stale id does not invent a work.
      */
     addEvidence(workId: string, evidence: Evidence): Promise<Work>;
+    /** Replace the brief. Blocks, status, title, and ownership stay as stored. */
+    saveBrief(workId: string, brief: BriefInput): Promise<Work>;
     /**
      * Write one accepted patch. A mismatched revision is refused and the file stays as stored.
      */

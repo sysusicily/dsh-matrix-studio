@@ -12,12 +12,14 @@ import {
   assertWorkId,
   newWork,
   parseWork,
+  withBrief,
   withEvidence,
   withSession,
   withStatus,
   withAccount,
   withTitle,
   WorkStoreError,
+  type BriefInput,
   type Evidence,
   type Patch,
   type Work,
@@ -127,12 +129,20 @@ export class WorkStore {
   }
 
   /**
-   * Keep a source on the work. Block text and revision numbers stay as they were.
+   * Append evidence and keep every block revision. The file is written only
+   * after the stored work is read, so a stale id does not invent a work.
    */
   async addEvidence(workId: string, evidence: Evidence): Promise<Work> {
     if (this.worksDir === undefined) throw new WorkStoreError('no-profile')
     const current = await readWork(this.worksDir, workId)
     return saveWork(this.worksDir, withEvidence(current, evidence))
+  }
+
+  /** Replace the brief. Blocks, status, title, and ownership stay as stored. */
+  async saveBrief(workId: string, brief: BriefInput): Promise<Work> {
+    if (this.worksDir === undefined) throw new WorkStoreError('no-profile')
+    const current = await readWork(this.worksDir, assertWorkId(workId))
+    return saveWork(this.worksDir, withBrief(current, brief))
   }
 
   /**

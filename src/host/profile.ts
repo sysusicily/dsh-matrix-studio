@@ -22,6 +22,26 @@ export function worksDirectory(profileDir: string): string {
   return join(profileDir, 'matrix-studio', 'works')
 }
 
+/** Material snapshots, one directory per work. Bodies live here, not in the work file. */
+export function materialsDirectory(profileDir: string): string {
+  return join(profileDir, 'matrix-studio', 'materials')
+}
+
+/** Whole-article version snapshots, one directory per work. */
+export function versionsDirectory(profileDir: string): string {
+  return join(profileDir, 'matrix-studio', 'versions')
+}
+
+/** Last seen digest per document origin, for the "source changed" hint. */
+export function sourceCacheFile(profileDir: string): string {
+  return join(profileDir, 'matrix-studio', 'source-cache.json')
+}
+
+/** Last tool detection result. Status and time only; never a token or path. */
+export function toolStateFile(profileDir: string): string {
+  return join(profileDir, 'matrix-studio', 'tool-state.json')
+}
+
 export function secretFile(profileDir: string): string {
   return join(profileDir, 'matrix-studio', 'secrets.json')
 }

@@ -6,6 +6,7 @@ import type { ChannelAdapter } from '../../../../shared/adapter.js';
 import { type Work } from '../../../../shared/work.js';
 import { type WebHit } from './articles.js';
 import { type WxCredentials } from './credentials.js';
+import { type InlineImage } from './draft.js';
 import { type WxHttp } from './http.js';
 import { type WxDraftSettings } from './settings.js';
 export interface WxVault {
@@ -73,6 +74,10 @@ export interface WxDeps {
     now?: () => string;
     /** How long a token probe may run before the saved account is reported as offline. */
     probeTimeoutMs?: number;
+    /** Number of the version currently on disk, for the confirmation gate. */
+    currentVersion?: (work: Work) => Promise<number>;
+    /** Bytes of the inline images the body references. */
+    inlineImages?: (work: Work) => Promise<InlineImage[]>;
 }
 export declare function createWxAdapter(deps?: WxDeps): ChannelAdapter;
 export declare const wxAdapter: ChannelAdapter;

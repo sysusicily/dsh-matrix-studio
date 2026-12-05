@@ -13,6 +13,12 @@ import {
 import { arrangeBlocks } from '../shared/render.js'
 import type { Patch, Work } from '../shared/work.js'
 import { Glyph } from './glyphs.js'
+import { LiveTalk } from './live-talk.js'
+import type { MirrorPort } from './mirror-port.js'
+import { briefPrompt } from './brief.js'
+import { VersionDiff, VersionStrip } from './versions.js'
+import { PhonePreview } from './preview.js'
+import type { VersionSummary } from '../shared/version.js'
 import type { StudioKey } from './locales.js'
 
 type Translate = (key: StudioKey, params?: Record<string, unknown>) => string
@@ -43,10 +49,21 @@ export interface WxDraftControls {
   notice?: string
   /** Channel default, shown as the placeholder when this article has no link of its own. */
   defaultSourceUrl?: string
+  /** Summary shown before the body; editable here and sent with the write. */
+  digest?: string | undefined
+  /** The body version the user is about to confirm. Sent with the write. */
+  version?: number | undefined
+  /** Set when another version appeared after the user last confirmed. */
+  staleVersion?: boolean
+  /** Draft defaults for this account, so the gate can show and adjust them. */
+  author?: string | undefined
+  openComment?: boolean | undefined
+  fansOnlyComment?: boolean | undefined
+  /** Overrides typed at the gate; absent leaves the channel default in force. */
+  onSettings?: ((settings: { author: string; openComment: boolean; fansOnlyComment: boolean }) => void) | undefined
   onOpenConfig: () => void
-  onWrite: (cover: CoverUpload, sourceUrl: string) => void
+  onWrite: (cover: CoverUpload, sourceUrl: string, confirmedVersion: number | undefined, settings: { author: string; openComment: boolean; fansOnlyComment: boolean; digest: string }) => void
 }
-
 export function CreationCanvas({
   t,
   work,
@@ -56,6 +73,23 @@ export function CreationCanvas({
   onAccept,
   publish,
   wxDraft,
+  mirror,
+  buildPrompt,
+  versions,
+  versionsLoading,
+  versionsError,
+  currentVersion,
+  readingVersion,
+  comparingVersion,
+  onReadVersion,
+  onRestoreVersion,
+  onCompareVersion,
+  onAdopt,
+  onRebuildSession,
+  reading,
+  diff,
+  materialChars,
+  materialKey,
 }: {
   t: Translate
   work: Work
@@ -65,6 +99,34 @@ export function CreationCanvas({
   onAccept: (patch: Patch) => Promise<AcceptOutcome>
   publish?: PublishControls
   wxDraft?: WxDraftControls
+  /** Present only when the host has a session service. Absent keeps the offline form. */
+  mirror?: MirrorPort | undefined
+  /** Prompt text for one turn, brief first. Absent falls back to the raw instruction. */
+  buildPrompt?: ((instruction: string) => string) | undefined
+  /** Stored versions, newest first. Empty hides the strip. */
+  versions?: readonly VersionSummary[]
+  versionsLoading?: boolean
+  versionsError?: string | undefined
+  /** Body version currently shown. */
+  currentVersion?: number | undefined
+  /** Version being read when it is not the current one. */
+  readingVersion?: number | undefined
+  comparingVersion?: number | undefined
+  onReadVersion?: ((n: number) => void) | undefined
+  onRestoreVersion?: ((n: number) => void) | undefined
+  onCompareVersion?: ((n: number | undefined) => void) | undefined
+  /** Adopt one assistant answer. Absent hides the control. */
+  onAdopt?: ((markdown: string) => void) | undefined
+  /** Rebuild a session the work points at but the host no longer has. */
+  onRebuildSession?: (() => void) | undefined
+  /** Blocks of the version being read, or undefined while the current body is shown. */
+  reading?: readonly { id: string; kind: string; revision: number; text: string }[] | undefined
+  /** Rows of the two-version comparison, or undefined when not comparing. */
+  diff?: readonly { kind: 'same' | 'added' | 'removed'; text: string }[] | undefined
+  /** Characters the material adds to this turn; the canvas asks once before the first send. */
+  materialChars?: number | undefined
+  /** Identifies the current material set, so a change asks again. */
+  materialKey?: string | undefined
 }): ReactNode {
   const [boundId, setBoundId] = useState(work.id)
   const [selectedId, setSelectedId] = useState<string | undefined>(undefined)
@@ -147,7 +209,35 @@ export function CreationCanvas({
           <h2>{title}</h2>
           {actions}
         </div>
-        <Note t={t} work={work} arranged={arranged} selectedId={quote?.blockId} pending={pending} onChoose={choose} onAccept={accept} onReject={reject} />
+        {versions !== undefined && onReadVersion !== undefined && onRestoreVersion !== undefined && onCompareVersion !== undefined ? (
+          <VersionStrip
+            t={t}
+            versions={versions}
+            current={currentVersion}
+            loading={versionsLoading === true}
+            error={versionsError}
+            reading={readingVersion}
+            comparing={comparingVersion}
+            onRead={onReadVersion}
+            onRestore={onRestoreVersion}
+            onCompare={onCompareVersion}
+          />
+        ) : null}
+        <Note
+          t={t}
+          work={work}
+          arranged={arranged}
+          selectedId={reading === undefined ? quote?.blockId : undefined}
+          pending={reading === undefined ? pending : []}
+          onChoose={reading === undefined ? choose : () => undefined}
+          onAccept={accept}
+          onReject={reject}
+          {...(reading !== undefined ? { readonlyBlocks: reading } : {})}
+        />
+        {diff !== undefined ? <VersionDiff t={t} rows={[...diff]} /> : null}
+        {work.channel === 'wx' ? (
+          <PhonePreview t={t} title={title} blocks={reading ?? work.blocks} />
+        ) : null}
         <div className="matrix-studio-evidence-block">
           <h3>{t('evidence')}</h3>
           {work.evidence.length > 0 ? (
@@ -165,7 +255,24 @@ export function CreationCanvas({
           <WxDraftBar t={t} work={work} locked={pending.length > 0} draft={wxDraft} />
         ) : null}
       </article>
-      <form className="matrix-studio-talk" aria-label={t('talk')} onSubmit={event => { void send(event) }}>
+      {mirror !== undefined && work.sessionId !== undefined && work.sessionId.length > 0 ? (
+        <LiveTalk
+          t={t}
+          work={work}
+          port={mirror}
+          buildPrompt={buildPrompt ?? (instruction => briefPrompt(work.brief, { instruction }))}
+          selectionQuote={quote?.quote}
+          {...(quote !== undefined ? { selection: quote } : {})}
+          onClearSelection={clearSelection}
+          {...(onAdopt !== undefined ? { onAdopt } : {})}
+          {...(onRebuildSession !== undefined ? { onRebuild: onRebuildSession } : {})}
+          {...(versions !== undefined ? { nextVersion: (versions[0]?.n ?? 0) + 1 } : {})}
+          {...(currentVersion !== undefined ? { currentVersion } : {})}
+          {...(materialChars !== undefined ? { materialChars } : {})}
+          {...(materialKey !== undefined ? { materialKey } : {})}
+        />
+      ) : (
+      <form className="matrix-studio-talk" aria-label={t('talk')} onSubmit={event => { void send(event) }} data-talk="offline">
         <p className="matrix-studio-hint" data-bound-session={work.sessionId ?? ''}>
           {work.sessionId === undefined ? t('sessionMissing') : t('boundSession', { id: work.sessionId })}
         </p>
@@ -205,6 +312,7 @@ export function CreationCanvas({
         </div>
         {notice !== undefined ? <p role="alert" className="matrix-studio-alert"><span>{notice}</span></p> : null}
       </form>
+      )}
     </div>
   )
 }
@@ -222,9 +330,19 @@ function WxDraftBar({
   const blockSource = work.blocks.find(block => block.kind === 'source')?.text ?? ''
   const [sourceWork, setSourceWork] = useState(work.id)
   const [sourceUrl, setSourceUrl] = useState(blockSource)
+  // Gate-level overrides. They start from the account's draft defaults and are
+  // sent with the write; leaving them alone keeps the channel default in force.
+  const [author, setAuthor] = useState(draft.author ?? '')
+  const [openComment, setOpenComment] = useState(draft.openComment === true)
+  const [fansOnly, setFansOnly] = useState(draft.fansOnlyComment === true)
+  const [digest, setDigest] = useState(draft.digest ?? '')
   if (work.id !== sourceWork) {
     setSourceWork(work.id)
     setSourceUrl(work.blocks.find(block => block.kind === 'source')?.text ?? '')
+    setAuthor(draft.author ?? '')
+    setOpenComment(draft.openComment === true)
+    setFansOnly(draft.fansOnlyComment === true)
+    setDigest(draft.digest ?? '')
   }
   if (!draft.available) {
     return (
@@ -278,6 +396,70 @@ function WxDraftBar({
         />
       </label>
       {cover !== undefined ? <p className="matrix-studio-hint" data-cover="chosen">{t('coverChosen')}</p> : null}
+      <label className="matrix-studio-cover-picker">
+        <span>{t('digestLabel')}</span>
+        <input
+          aria-label={t('digestLabel')}
+          data-action="draft-digest"
+          maxLength={120}
+          value={digest}
+          placeholder={t('digestPlaceholder')}
+          onChange={event => { setDigest(event.target.value) }}
+        />
+      </label>
+      <label className="matrix-studio-cover-picker">
+        <span>{t('authorLabel')}</span>
+        <input
+          aria-label={t('authorLabel')}
+          data-action="draft-author"
+          maxLength={16}
+          value={author}
+          onChange={event => {
+            const next = event.target.value
+            setAuthor(next)
+            draft.onSettings?.({ author: next, openComment, fansOnlyComment: fansOnly })
+          }}
+        />
+      </label>
+      <label className="matrix-studio-check">
+        <span>{t('openComment')}</span>
+        <input
+          aria-label={t('openComment')}
+          data-action="draft-open-comment"
+          type="checkbox"
+          checked={openComment}
+          onChange={event => {
+            const next = event.target.checked
+            setOpenComment(next)
+            draft.onSettings?.({ author, openComment: next, fansOnlyComment: fansOnly })
+          }}
+        />
+      </label>
+      <label className="matrix-studio-check" data-locked={openComment ? 'false' : 'true'}>
+        <span>{t('fansOnlyComment')}</span>
+        <input
+          aria-label={t('fansOnlyComment')}
+          data-action="draft-fans-only"
+          type="checkbox"
+          checked={openComment && fansOnly}
+          disabled={!openComment}
+          onChange={event => {
+            const next = event.target.checked
+            setFansOnly(next)
+            draft.onSettings?.({ author, openComment, fansOnlyComment: next })
+          }}
+        />
+      </label>
+      {draft.version !== undefined ? (
+        <p className="matrix-studio-hint" data-draft-version={draft.version}>
+          {t('draftVersion', { n: draft.version })}
+        </p>
+      ) : null}
+      {draft.staleVersion === true ? (
+        <p role="alert" className="matrix-studio-alert" data-draft="stale-version">
+          <span>{t('draftStaleVersion')}</span>
+        </p>
+      ) : null}
       <button
         type="button"
         className="matrix-studio-primary"
@@ -290,7 +472,7 @@ function WxDraftBar({
             return
           }
           setAskCover(false)
-          draft.onWrite(cover, sourceUrl)
+          draft.onWrite(cover, sourceUrl, draft.version, { author, openComment, fansOnlyComment: fansOnly, digest })
         }}
       >
         {t('writeDraft')}
@@ -373,7 +555,7 @@ function PublishBar({
 }
 
 function Note({
-  t, work, arranged, selectedId, pending, onChoose, onAccept, onReject,
+  t, work, arranged, selectedId, pending, onChoose, onAccept, onReject, readonlyBlocks,
 }: {
   t: Translate
   work: Work
@@ -383,7 +565,32 @@ function Note({
   onChoose: (blockId: string) => void
   onAccept: (patch: Patch) => Promise<void>
   onReject: (patch: Patch) => void
+  /** When present, this version is shown read-only instead of the current body. */
+  readonlyBlocks?: readonly { id: string; kind: string; revision: number; text: string }[]
 }): ReactNode {
+  if (readonlyBlocks !== undefined) {
+    const older = arrangeBlocks(work.channel, readonlyBlocks.map(block => ({ ...block })))
+    const shown = [
+      older.title,
+      older.digest,
+      older.source,
+      ...older.body,
+      older.tags,
+    ].filter((block): block is NonNullable<typeof block> => block !== undefined)
+    return (
+      <div className="matrix-studio-note" data-layout={work.channel} data-note="readonly">
+        <p className="matrix-studio-hint" data-readonly-note="">{t('versionReadonly')}</p>
+        {shown.length === 0 ? <p className="matrix-studio-hint">{t('noBlocks')}</p> : null}
+        {shown.map(block => (
+          <div key={block.id} className="matrix-studio-block-wrap" data-kind={block.kind} data-readonly="true">
+            <div className="matrix-studio-block" data-block-id={block.id} data-kind={block.kind} data-revision={block.revision}>
+              {block.text}
+            </div>
+          </div>
+        ))}
+      </div>
+    )
+  }
   const blocks = [
     arranged.cover,
     arranged.title,

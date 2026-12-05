@@ -239,8 +239,12 @@ function isChannelId(value: unknown): value is ChannelId {
   return value === 'xhs' || value === 'wx'
 }
 
+/**
+ * Every page a channel can show. The channel-specific list is `pagesFor`;
+ * this only rejects values that name no page at all.
+ */
 function isPageId(value: unknown): value is PageId {
-  return value === 'config' || value === 'create' || value === 'board'
+  return value === 'config' || value === 'create' || value === 'sources' || value === 'board'
 }
 
 function isWorkStatus(value: unknown): value is WorkStatus {

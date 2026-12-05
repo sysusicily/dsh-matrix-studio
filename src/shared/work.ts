@@ -12,17 +12,52 @@ export type WorkStatus = '创作中' | '待确认' | '已交付' | '待复核'
 export const WORK_STATUSES: readonly WorkStatus[] = ['创作中', '待确认', '已交付', '待复核']
 
 export const XHS_KINDS = ['cover', 'title', 'paragraph', 'tags'] as const
-export const WX_KINDS = ['cover', 'title', 'digest', 'paragraph', 'source'] as const
+/**
+ * WeChat kinds. `heading`, `quote`, `list`, and `image` were added with the
+ * creation pipeline; older works carry only the first five and still parse.
+ */
+export const WX_KINDS = [
+  'cover', 'title', 'digest', 'paragraph', 'source',
+  'heading', 'quote', 'list', 'image',
+] as const
 
 const ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,80}$/
 
 export const WORK_TITLE_MAX = 80
+
+/** Field limits for a work's brief. Only the topic is required. */
+export const BRIEF_LIMITS = {
+  topic: 200,
+  requirements: 2000,
+  audience: 80,
+  tone: 80,
+  length: 40,
+} as const
+
+/**
+ * What the user wants written. Stored on the work so a later session can pick
+ * up the same intent. Empty optional fields are omitted, not stored as blanks.
+ */
+export interface Brief {
+  topic: string
+  requirements?: string
+  audience?: string
+  tone?: string
+  length?: string
+  updatedAt: string
+}
 
 export interface Block {
   id: string
   kind: string
   revision: number
   text: string
+  /**
+   * Where an image block points: a host path or an https URL. Caption stays in
+   * `text`; this is what the draft write uploads and the preview resolves. Absent
+   * on every non-image block and on image blocks the user typed without one.
+   */
+  ref?: string
 }
 
 export interface Evidence {
@@ -41,6 +76,12 @@ export interface Patch {
 /** Official draft id returned after a successful write. The secret store does not hold this. */
 export interface DeliveryReceipt {
   draftId: string
+  /**
+   * Body version the draft was written from. Versions are pruned oldest-first,
+   * and the one a delivered work points at must survive. Absent on works
+   * delivered before versions existed.
+   */
+  version?: number
 }
 
 export interface Work {
@@ -60,6 +101,41 @@ export interface Work {
   receipt?: DeliveryReceipt
   /** Official account this work belongs to. Xiaohongshu works omit it. */
   accountId?: string
+  /** What the user wants written. Absent on works that never filled the topic card. */
+  brief?: Brief
+  /** Materials this work draws on. Bodies live in snapshots, not here. */
+  sources?: SourceRef[]
+}
+
+/**
+ * One material a work draws on. The body is a separate snapshot file keyed by
+ * `id`; the digest proves which snapshot a prompt used.
+ */
+export interface SourceRef {
+  id: string
+  kind: SourceKind
+  title: string
+  /** Where it came from: a host path, a document URL, or `pasted`. */
+  origin: string
+  /** sha256 of the normalized Markdown. */
+  digest: string
+  chars: number
+  truncated: boolean
+  capturedAt: string
+  /** Which channel produced it, for troubleshooting. Never a credential. */
+  provider: SourceProvider
+}
+
+export type SourceKind = 'local-text' | 'local-doc' | 'image' | 'cloud-doc' | 'pasted'
+
+export type SourceProvider = 'builtin' | 'office-kit' | 'feishu' | 'tencent-docs' | 'wps-cli' | 'wps-mcp' | 'web-fetch'
+
+/** A work may draw on at most this many materials. */
+export const SOURCE_LIMIT = 12
+
+/** Count characters the way a reader counts them, not UTF-16 units. */
+export function charCountOf(value: string): number {
+  return [...value].length
 }
 
 export class WorkStoreError extends Error {
@@ -92,8 +168,9 @@ export function assertSessionId(id: unknown): string {
   return readId(id, 'session id')
 }
 
-export function createBlock(id: string, kind: string, text: string): Block {
-  return { id, kind, revision: 1, text }
+export function createBlock(id: string, kind: string, text: string, ref?: string): Block {
+  const trimmed = typeof ref === 'string' ? ref.trim() : ''
+  return { id, kind, revision: 1, text, ...(trimmed.length > 0 ? { ref: trimmed } : {}) }
 }
 
 /** A new work records the channel and starts in 创作中. Revisions are untouched because there are no blocks yet. */
@@ -132,10 +209,13 @@ export function withStatus(work: Work, status: WorkStatus): Work {
 }
 
 /** Record a draft id and mark the work delivered. Block text and revision stay as they were. */
-export function withDelivery(work: Work, draftId: string): Work {
+export function withDelivery(work: Work, draftId: string, version?: number): Work {
   return {
     ...withStatus(work, '已交付'),
-    receipt: { draftId: readDraftId(draftId) },
+    receipt: {
+      draftId: readDraftId(draftId),
+      ...(version !== undefined && Number.isInteger(version) && version >= 1 ? { version } : {}),
+    },
   }
 }
 
@@ -176,6 +256,106 @@ export function withSession(work: Work, sessionId: string): Work {
   }
 }
 
+/**
+ * Replace the brief. Only the topic is required; blank optional fields are
+ * dropped rather than stored as empty strings.
+ */
+export function withBrief(work: Work, input: BriefInput, now = new Date().toISOString()): Work {
+  return {
+    ...work,
+    brief: normalizeBrief(input, now),
+    blocks: work.blocks.map(block => ({ ...block })),
+    evidence: work.evidence.map(item => ({ ...item })),
+  }
+}
+
+/** Fields a caller supplies; `updatedAt` is stamped by the store, not the page. */
+export type BriefInput = Omit<Brief, 'updatedAt'> & { updatedAt?: string }
+
+/**
+ * Validate and normalize a brief. Throws `WorkStoreError` rather than silently
+ * trimming an over-long field, so a rejected save leaves the file as it was.
+ */
+export function normalizeBrief(input: BriefInput, now = new Date().toISOString()): Brief {
+  const topic = typeof input.topic === 'string' ? input.topic.trim() : ''
+  if (topic.length === 0 || [...topic].length > BRIEF_LIMITS.topic) throw new WorkStoreError('invalid brief topic')
+  const requirements = optionalText(input.requirements, BRIEF_LIMITS.requirements, 'requirements')
+  const audience = optionalText(input.audience, BRIEF_LIMITS.audience, 'audience')
+  const tone = optionalText(input.tone, BRIEF_LIMITS.tone, 'tone')
+  const length = optionalText(input.length, BRIEF_LIMITS.length, 'length')
+  return {
+    topic,
+    ...(requirements.length > 0 ? { requirements } : {}),
+    ...(audience.length > 0 ? { audience } : {}),
+    ...(tone.length > 0 ? { tone } : {}),
+    ...(length.length > 0 ? { length } : {}),
+    updatedAt: typeof input.updatedAt === 'string' && input.updatedAt.length > 0 ? input.updatedAt : now,
+  }
+}
+
+function optionalText(value: unknown, max: number, label: string): string {
+  if (value === undefined || value === null) return ''
+  if (typeof value !== 'string') throw new WorkStoreError(`invalid brief ${label}`)
+  const trimmed = value.trim()
+  if ([...trimmed].length > max) throw new WorkStoreError(`invalid brief ${label}`)
+  return trimmed
+}
+
+function parseBrief(value: unknown): Brief {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) throw new WorkStoreError('invalid brief')
+  const raw = value as Record<string, unknown>
+  if (typeof raw.updatedAt !== 'string' || raw.updatedAt.length === 0) throw new WorkStoreError('invalid brief')
+  return normalizeBrief({
+    topic: typeof raw.topic === 'string' ? raw.topic : '',
+    ...(typeof raw.requirements === 'string' ? { requirements: raw.requirements } : {}),
+    ...(typeof raw.audience === 'string' ? { audience: raw.audience } : {}),
+    ...(typeof raw.tone === 'string' ? { tone: raw.tone } : {}),
+    ...(typeof raw.length === 'string' ? { length: raw.length } : {}),
+    updatedAt: raw.updatedAt,
+  })
+}
+
+/** Record the materials this work draws on. Block text and revision stay as they were. */
+export function withSources(work: Work, sources: readonly SourceRef[]): Work {
+  if (sources.length > SOURCE_LIMIT) throw new WorkStoreError('too many sources')
+  return {
+    ...work,
+    sources: sources.map(item => ({ ...item })),
+    blocks: work.blocks.map(block => ({ ...block })),
+    evidence: work.evidence.map(item => ({ ...item })),
+  }
+}
+
+/** Copy a block's own fields, including an image reference when it has one. */
+export function copyBlock(block: Block): Block {
+  return {
+    id: block.id,
+    kind: block.kind,
+    revision: block.revision,
+    text: block.text,
+    ...(block.ref === undefined ? {} : { ref: block.ref }),
+  }
+}
+
+/** Record a draft id and a version. Used by tests that seed a delivered work. */
+export function withReceiptVersion(work: Work, draftId: string, version: number): Work {
+  return withDelivery(work, draftId, version)
+}
+
+/** Replace the whole body with a new block list.
+ *
+ * Only adoption and restore use this: it is the one path that may drop blocks
+ * wholesale. Every other write keeps the stored blocks and their revisions, so
+ * a patch cannot be applied by accident.
+ */
+export function withBlocks(work: Work, blocks: readonly Block[]): Work {
+  return {
+    ...work,
+    blocks: blocks.map(copyBlock),
+    evidence: work.evidence.map(item => ({ ...item })),
+  }
+}
+
 export function parseWork(input: unknown): Work {
   if (input === null || typeof input !== 'object' || Array.isArray(input)) {
     throw new WorkStoreError('work must be an object')
@@ -199,7 +379,47 @@ export function parseWork(input: unknown): Work {
     ...(raw.sessionId === undefined ? {} : { sessionId: assertSessionId(raw.sessionId) }),
     ...(raw.receipt === undefined ? {} : { receipt: parseReceipt(raw.receipt) }),
     ...(accountId !== undefined ? { accountId } : {}),
+    ...(raw.brief === undefined ? {} : { brief: parseBrief(raw.brief) }),
+    ...(raw.sources === undefined ? {} : { sources: parseSources(raw.sources) }),
   }
+}
+
+function parseSources(value: unknown): SourceRef[] {
+  if (!Array.isArray(value)) throw new WorkStoreError('sources must be a list')
+  if (value.length > SOURCE_LIMIT) throw new WorkStoreError('too many sources')
+  const kinds = new Set<SourceKind>(['local-text', 'local-doc', 'image', 'cloud-doc', 'pasted'])
+  const providers = new Set<SourceProvider>([
+    'builtin', 'office-kit', 'feishu', 'tencent-docs', 'wps-cli', 'wps-mcp', 'web-fetch',
+  ])
+  const seen = new Set<string>()
+  return value.map(item => {
+    if (item === null || typeof item !== 'object' || Array.isArray(item)) throw new WorkStoreError('invalid source')
+    const raw = item as Record<string, unknown>
+    const id = readId(raw.id, 'source id')
+    if (seen.has(id)) throw new WorkStoreError('duplicate source id')
+    seen.add(id)
+    if (typeof raw.kind !== 'string' || !kinds.has(raw.kind as SourceKind)) throw new WorkStoreError('invalid source kind')
+    if (typeof raw.provider !== 'string' || !providers.has(raw.provider as SourceProvider)) {
+      throw new WorkStoreError('invalid source provider')
+    }
+    if (typeof raw.title !== 'string' || raw.title.length === 0) throw new WorkStoreError('invalid source title')
+    if (typeof raw.origin !== 'string' || raw.origin.length === 0) throw new WorkStoreError('invalid source origin')
+    if (typeof raw.digest !== 'string' || !/^sha256:[0-9a-f]{64}$/.test(raw.digest)) throw new WorkStoreError('invalid source digest')
+    if (typeof raw.chars !== 'number' || !Number.isInteger(raw.chars) || raw.chars < 0) throw new WorkStoreError('invalid source size')
+    if (typeof raw.truncated !== 'boolean') throw new WorkStoreError('invalid source flag')
+    if (typeof raw.capturedAt !== 'string' || raw.capturedAt.length === 0) throw new WorkStoreError('invalid source time')
+    return {
+      id,
+      kind: raw.kind as SourceKind,
+      title: raw.title,
+      origin: raw.origin,
+      digest: raw.digest,
+      chars: raw.chars,
+      truncated: raw.truncated,
+      capturedAt: raw.capturedAt,
+      provider: raw.provider as SourceProvider,
+    }
+  })
 }
 
 function readDraftId(value: string): string {
@@ -214,9 +434,16 @@ function parseReceipt(value: unknown): DeliveryReceipt {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) {
     throw new WorkStoreError('invalid receipt')
   }
-  const draftId = (value as { draftId?: unknown }).draftId
-  if (typeof draftId !== 'string') throw new WorkStoreError('invalid receipt')
-  return { draftId: readDraftId(draftId) }
+  const raw = value as { draftId?: unknown; version?: unknown }
+  if (typeof raw.draftId !== 'string') throw new WorkStoreError('invalid receipt')
+  const version = raw.version
+  if (version !== undefined && (typeof version !== 'number' || !Number.isInteger(version) || version < 1)) {
+    throw new WorkStoreError('invalid receipt')
+  }
+  return {
+    draftId: readDraftId(raw.draftId),
+    ...(version === undefined ? {} : { version }),
+  }
 }
 
 function readId(value: unknown, label: string): string {
@@ -249,7 +476,15 @@ function parseBlocks(value: unknown, channel: ChannelId): Block[] {
       throw new WorkStoreError('invalid revision')
     }
     if (typeof raw.text !== 'string') throw new WorkStoreError('invalid block text')
-    return { id, kind: raw.kind, revision: raw.revision, text: raw.text }
+    if (raw.ref !== undefined && typeof raw.ref !== 'string') throw new WorkStoreError('invalid block ref')
+    const ref = typeof raw.ref === 'string' ? raw.ref.trim() : ''
+    return {
+      id,
+      kind: raw.kind,
+      revision: raw.revision,
+      text: raw.text,
+      ...(ref.length > 0 ? { ref } : {}),
+    }
   })
 }
 

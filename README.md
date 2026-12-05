@@ -4,7 +4,9 @@
 
 多媒体运营是第一个启用的领域，不是这个工程的全部。电商、办公和股票只显示稍后开放，不能新建作品。以后的领域接在同一套导航、作品库和渠道适配器上。
 
-左侧栏一行「矩阵工坊」打开中栏。没有打开会话也可以进入。多媒体运营里可以切换小红书和公众号；每个渠道有配置、创作两页。配置不属于某一篇作品的状态。
+左侧栏一行「矩阵工坊」打开中栏。没有打开会话也可以进入。自媒体里可以切换公众号和小红书。公众号有配置、创作、来源、数据看板四页；小红书是配置、创作两页。配置与来源不属于某一篇作品的状态。
+
+公众号的创作是一条流水线：选题 → 和这篇作品自己的会话来回改 → 采用某一版 → 手机预览 / 写入草稿箱。素材可以来自本地办公文档、图片、粘贴的正文和云文档链接；来源页显示这些工具在这台机器上能不能用。
 
 ## 环境
 
@@ -110,10 +112,10 @@ dsh-market 不收插件条目。目录来自 [awesome-dsh-plugin/awesome-dsh-plu
 
 ```text
 src/
-├── shared/          领域、作品、块、证据、补丁、适配器结果
-├── host/            插件入口、作品库、密钥文件、适配器调度、Remote
-├── channels/        小红书与公众号适配器（当前都返回不可用）
-└── client/          中栏壳：领域、渠道、三页
+├── shared/          领域、作品、块、素材、版本、序列化器、补丁、适配器结果
+├── host/            插件入口、作品库、密钥文件、素材摄取、版本、工具检测、Remote
+├── modules/         领域登记；公众号与小红书在 media/channels/ 下
+└── shell/           中栏壳：目录、作品表、画布、选题卡、版本条、来源页
 scripts/
 ├── check-lib.mjs        核对 lib/ 是否已提交
 └── submit-market.sh     向 awesome-dsh-plugin 提交收录 PR
@@ -124,6 +126,46 @@ scripts/
 编译、打包、安装、卸载、Desktop 联调和常见问题：[docs/publish-install.md](docs/publish-install.md)。
 
 界面总图：[docs/technical-design.html](docs/technical-design.html)。
+
+创作流水线（选题 → 对话成稿 → 写入草稿箱 / 手机预览）的设计稿：
+
+- 产品、界面与交互：[docs/wx-pipeline-product.html](docs/wx-pipeline-product.html)
+- 技术方案：[docs/wx-pipeline-technical.html](docs/wx-pipeline-technical.html)
+
+公众号多账号：产品见 [docs/wx-accounts-product.html](docs/wx-accounts-product.html)，技术见 [docs/wx-accounts-technical.html](docs/wx-accounts-technical.html)。
+
+## 创作流水线新增的数据
+
+`$DSH_HOME/profiles/<profile>/matrix-studio/` 下多了四处。它们都不含密钥，删掉也不会损坏作品文件：
+
+| 路径 | 内容 |
+| --- | --- |
+| `materials/<workId>/` | 素材快照，一份素材一个 JSON。正文在这里，作品文件里只有引用。 |
+| `versions/<workId>/` | 整篇版本快照，`0001.json` 起。采用与回退都只追加。 |
+| `source-cache.json` | 预留给「上次取回的摘要」，当前「来源已更新」按作品上的 `sources` 比对得出，该文件尚未写入。 |
+| `tool-state.json` | 上次的来源页检测结果，只含状态与时间。 |
+
+### 回退到旧版本之前
+
+`Work.version` 仍是 `1`，但公众号的块类型新增了 `heading`、`quote`、`list`、`image`。**旧版本的解析器会拒绝含这些块的作品**，把它们记为作品错误（其它作品不受影响）。
+
+要回退，先把用到新块的作品摊平成段落：
+
+1. 在旧版本里打开该作品会看到「无法读取作品」。
+2. 用当前版本把正文导出为 Markdown（版本条上的版本可对比，据此手工整理）。
+3. 或者干脆新建一篇、只保留段落块，复制正文进去。
+
+回退后 `materials/`、`versions/`、`source-cache.json`、`tool-state.json` 会被旧版本忽略，作品文件本身照常可读。
+
+### 画布上的三处行为
+
+- **手机预览**：画布内的 375 宽设备框，与写入草稿箱共用同一份 HTML。字号与底色只影响这一处预览，不写作品、不进版本、刷新后回到默认。
+- **版本条**：点旧版本会以只读方式显示那一版正文（正文不被改动），可「恢复为当前」；恢复会生成新编号，历史不删。两个版本可对比，只标记有差异的段落。被已交付作品引用的那一版不会被淘汰。
+- **复制为新作品**：已交付的作品不再重复写入同一篇草稿。要改就复制一份，块、选题说明与素材都继承，新作品回到 `创作中`，原作品与回执保持不动。
+
+删除作品会一并清理它的 `materials/<workId>/` 与 `versions/<workId>/`；清理失败只记日志，不回滚作品删除。
+
+`wx-accounts` 的多账号行为与回退说明不变，见上面的多账号文档。
 
 ## 协议
 
