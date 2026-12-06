@@ -69,7 +69,10 @@ async function typeInto(element: HTMLInputElement | HTMLTextAreaElement | null, 
 }
 
 function buttonNamed(host: ParentNode, name: string): HTMLButtonElement | undefined {
-  return [...host.querySelectorAll('button')].find(button => button.textContent?.trim() === name)
+  // Some buttons carry a decorative arrow after their label, so compare the
+  // words rather than the exact text node.
+  return [...host.querySelectorAll('button')]
+    .find(button => button.textContent?.replace(/→/g, '').trim() === name)
 }
 
 describe('brief card', () => {

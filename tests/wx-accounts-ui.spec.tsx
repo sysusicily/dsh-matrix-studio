@@ -30,15 +30,18 @@ function work(id: string, title: string, accountId: string): Work {
 function memoryApi(
   initial: Work[],
   outcome: AdapterOutcome | ((method: string, input: string) => AdapterOutcome | Promise<AdapterOutcome>),
-): StudioApi & { calls: string[] } {
+): StudioApi & { calls: string[]; creates: Array<{ channel: string; accountId: string | undefined }> } {
   const works = initial.map(item => structuredClone(item))
   const calls: string[] = []
+  const creates: Array<{ channel: string; accountId: string | undefined }> = []
   return {
     calls,
+    creates,
     async listWorks() {
       return { works: works.map(item => structuredClone(item)), errors: [] }
     },
     async createWork(channel, accountId) {
+      creates.push({ channel, accountId })
       const created = newWork(channel, `made-${works.length + 1}`, '')
       if (accountId !== undefined && accountId.length > 0) created.accountId = accountId
       created.sessionId = `session-${created.id}`
@@ -104,7 +107,7 @@ describe('official account switcher', () => {
       (view.host.querySelector('[data-work-id="work-a"]') as HTMLButtonElement).click()
     })
     expect(view.host.querySelector('[data-action="back-to-works"]')).toBeTruthy()
-    expect(view.host.querySelector('.matrix-studio-chip')?.textContent).toContain('甲号')
+    expect(view.host.querySelector('.matrix-studio-create-account')?.textContent).toContain('甲号')
     await act(async () => { buttonNamed(view.host, '甲号')?.click() })
     await act(async () => {
       (view.host.querySelector('[data-account-id="acct-b"]') as HTMLButtonElement).click()
@@ -247,5 +250,36 @@ describe('official account switcher', () => {
     await flush()
     expect(view.host.querySelector('[data-account-label]')?.textContent).toContain('乙号')
     expect(api.calls.some(call => call.startsWith('wx:board:') && call.includes('acct-b'))).toBe(true)
+  })
+
+  it('waits for the roster before creating, so 新作品 never lands without an account', async () => {
+    const accounts = [account('acct-a', '甲号', 0)]
+    let release: ((value: AdapterOutcome) => void) | undefined
+    const roster = new Promise<AdapterOutcome>(resolve => { release = resolve })
+    const api = memoryApi([], () => roster)
+    const view = mount(<Studio t={translate} api={api} width={900} />)
+    roots.push(view.root)
+    await flush()
+    const button = buttonNamed(view.host, '新作品')
+    expect(button).toBeTruthy()
+    await act(async () => { button?.click() })
+    // The roster is still loading: no work is written and the button says so.
+    expect(api.creates).toEqual([])
+    expect(buttonNamed(view.host, '正在新建…')).toBeTruthy()
+    release?.({ status: 'ready', loggedIn: true, reason: 'ok', accounts, accountId: 'acct-a' })
+    await flush()
+    expect(api.creates).toEqual([{ channel: 'wx', accountId: 'acct-a' }])
+    expect(view.host.querySelector('[data-action="back-to-works"]')).toBeTruthy()
+  })
+
+  it('opens the add-account dialog instead of writing a work when the roster is empty', async () => {
+    const api = memoryApi([], { status: 'unconfigured', loggedIn: false, reason: 'unconfigured', accounts: [] })
+    const view = mount(<Studio t={translate} api={api} width={900} />)
+    roots.push(view.root)
+    await flush()
+    await act(async () => { buttonNamed(view.host, '添加账号')?.click() })
+    await flush()
+    expect(api.creates).toEqual([])
+    expect(view.host.textContent).toContain('AppID')
   })
 })

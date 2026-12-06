@@ -86,7 +86,8 @@ export interface BriefCardProps {
   saving: boolean
   error?: string | undefined
   onSave: (brief: BriefInput) => void
-  onStart: () => void
+  /** Save the typed topic card and hand it to the assistant for the first turn. */
+  onStart: (brief: BriefInput) => void
   onExpand: () => void
   /** Material references already attached to this work. */
   sources?: readonly SourceRef[] | undefined
@@ -164,67 +165,92 @@ export function BriefCard({
   if (collapsed) {
     return (
       <div className="matrix-studio-brief" data-brief="collapsed">
+        <span className="matrix-studio-brief-mark" aria-hidden="true"><Glyph name="create" size={14} /></span>
         <div className="matrix-studio-brief-summary">
-          <Glyph name="create" size={13} />
+          <span className="matrix-studio-brief-summary-label">{t('briefTopic')}</span>
           <span data-brief-topic="">{brief?.topic ?? t('briefTitle')}</span>
         </div>
-        <button type="button" data-action="edit-brief" onClick={onExpand}>{t('briefEdit')}</button>
+        <span className="matrix-studio-brief-tags">
+          {brief?.tone !== undefined ? <span className="matrix-studio-brief-tag" data-tone="">{brief.tone}</span> : null}
+          {brief?.length !== undefined ? <span className="matrix-studio-brief-tag">{brief.length}</span> : null}
+        </span>
+        <button type="button" data-action="edit-brief" onClick={onExpand}>
+          <Glyph name="config" size={12} />
+          {t('briefEdit')}
+        </button>
       </div>
     )
   }
 
-  function submit(event: FormEvent): void {
-    event.preventDefault()
+  /** The topic is the only field that blocks; everything else is optional. */
+  function inputOf(): BriefInput | undefined {
     if (!canStart) {
       setLocal(tooLong ? t('briefTopicTooLong', { max: BRIEF_LIMITS.topic }) : t('briefTopicRequired'))
-      return
+      return undefined
     }
     setLocal(undefined)
     // Only a field the user touched is written. A default shown on the card is
     // prompt-only and never lands on the work.
-    const input: BriefInput = {
+    return {
       topic,
       ...(chosen.requirements && fields.requirements.trim().length > 0 ? { requirements: fields.requirements.trim() } : {}),
       ...(chosen.audience && fields.audience.trim().length > 0 ? { audience: fields.audience.trim() } : {}),
       ...(chosen.tone && fields.tone.trim().length > 0 ? { tone: fields.tone.trim() } : {}),
       ...(chosen.length && fields.length.trim().length > 0 ? { length: fields.length.trim() } : {}),
     }
-    onSave(input)
+  }
+
+  function submit(event: FormEvent): void {
+    event.preventDefault()
+    const input = inputOf()
+    if (input !== undefined) onSave(input)
+  }
+
+  function start(): void {
+    const input = inputOf()
+    if (input !== undefined) onStart(input)
   }
 
   return (
     <form className="matrix-studio-brief" data-brief="open" onSubmit={submit}>
-      <h3>{t('briefTitle')}</h3>
-      <p className="matrix-studio-hint">{t('briefLead')}</p>
-      <label className="matrix-studio-field">
+      <header className="matrix-studio-brief-head">
+        <span className="matrix-studio-brief-mark" aria-hidden="true"><Glyph name="create" size={17} /></span>
+        <div className="matrix-studio-brief-intro">
+          <h3>{t('briefTitle')}</h3>
+          <p className="matrix-studio-hint">{t('briefLead')}</p>
+        </div>
+        <span className="matrix-studio-brief-required">{t('briefRequired')}</span>
+      </header>
+      <label className="matrix-studio-field matrix-studio-field-topic">
         <span>{t('briefTopic')}</span>
         <input
           aria-label={t('briefTopic')}
           data-field="topic"
           value={fields.topic}
           maxLength={BRIEF_LIMITS.topic}
+          placeholder={t('briefTopicHint')}
           autoFocus
           onChange={event => { setDraft(state => ({ ...state, fields: { ...state.fields, topic: event.target.value } })) }}
         />
       </label>
-      <label className="matrix-studio-field">
-        <span>{t('briefRequirements')}</span>
-        <textarea
-          aria-label={t('briefRequirements')}
-          data-field="requirements"
-          rows={3}
-          maxLength={BRIEF_LIMITS.requirements}
-          value={fields.requirements}
-          onChange={event => {
-            const value = event.target.value
-            setDraft(state => ({
-              fields: { ...state.fields, requirements: value },
-              chosen: { ...state.chosen, requirements: value.trim().length > 0 },
-            }))
-          }}
-        />
-      </label>
-      <div className="matrix-studio-brief-row">
+      <div className="matrix-studio-brief-grid">
+        <label className="matrix-studio-field">
+          <span>{t('briefRequirements')}</span>
+          <textarea
+            aria-label={t('briefRequirements')}
+            data-field="requirements"
+            rows={2}
+            maxLength={BRIEF_LIMITS.requirements}
+            value={fields.requirements}
+            onChange={event => {
+              const value = event.target.value
+              setDraft(state => ({
+                fields: { ...state.fields, requirements: value },
+                chosen: { ...state.chosen, requirements: value.trim().length > 0 },
+              }))
+            }}
+          />
+        </label>
         <label className="matrix-studio-field">
           <span>{t('briefAudience')}</span>
           <input
@@ -241,6 +267,8 @@ export function BriefCard({
             }}
           />
         </label>
+      </div>
+      <div className="matrix-studio-brief-picks">
         <label className="matrix-studio-field">
           <span>{t('briefTone')}</span>
           <select
@@ -271,18 +299,20 @@ export function BriefCard({
           </select>
         </label>
       </div>
-      <p className="matrix-studio-hint">{t('briefDefaults')}</p>
-      {brief !== undefined ? <p className="matrix-studio-hint">{t('briefOnlyNextTurn')}</p> : null}
+      {brief !== undefined ? <p className="matrix-studio-hint matrix-studio-brief-note">{t('briefOnlyNextTurn')}</p> : null}
       {onAddMaterial !== undefined ? (
-        <section className="matrix-studio-brief-materials" data-materials="open">
-          <header>
-            <strong>{t('materialsTitle')}</strong>
+        <details className="matrix-studio-brief-materials" data-materials="open" open>
+          <summary>
+            <span className="matrix-studio-brief-materials-title">{t('materialsTitle')}</span>
             <span className="matrix-studio-hint" data-material-count="">
               {t('materialsCount', { n: sources?.length ?? 0 })}
             </span>
-          </header>
-          <p className="matrix-studio-hint">{t('materialsLead')}</p>
-          <div className="matrix-studio-actions">
+            <span className="matrix-studio-brief-materials-add">{t('materialsAdd')}</span>
+          </summary>
+          {sources === undefined || sources.length === 0 ? (
+            <p className="matrix-studio-hint">{t('materialsEmpty')}</p>
+          ) : null}
+          <div className="matrix-studio-actions matrix-studio-material-row">
             <input
               aria-label={t('materialLink')}
               data-field="material-link"
@@ -310,7 +340,7 @@ export function BriefCard({
               <textarea
                 aria-label={t('materialPaste')}
                 data-field="material-paste"
-                rows={4}
+                rows={3}
                 value={pasted}
                 onChange={event => { setPasted(event.target.value) }}
               />
@@ -357,15 +387,27 @@ export function BriefCard({
             </p>
           ) : null}
           {materialError !== undefined ? <p role="alert" className="matrix-studio-alert"><span>{materialError}</span></p> : null}
-        </section>
+        </details>
       ) : null}
-      <div className="matrix-studio-brief-actions">
-        <button type="submit" className="matrix-studio-primary" data-action="save-brief" disabled={!canStart}>
-          {t('briefSave')}
-        </button>
-        <button type="button" data-action="start-writing" disabled={!canStart} onClick={onStart}>
-          {brief === undefined ? t('briefStart') : t('briefContinue')}
-        </button>
+      <div className="matrix-studio-brief-foot">
+        <p className="matrix-studio-hint matrix-studio-brief-defaults">{t('briefDefaults')}</p>
+        <div className="matrix-studio-brief-actions">
+          <button type="submit" data-action="save-brief" disabled={!canStart}>
+            {t('briefSave')}
+          </button>
+          <button
+            type="button"
+            className="matrix-studio-primary"
+            data-action="start-writing"
+            disabled={!canStart}
+            title={t('briefStartHint')}
+            onClick={start}
+          >
+            {brief === undefined ? t('briefStart') : t('briefContinue')}
+            <span aria-hidden="true">→</span>
+          </button>
+        </div>
+        <p className="matrix-studio-hint matrix-studio-brief-foot-hint">{t('briefStartHint')}</p>
       </div>
       {local !== undefined ? <p role="alert" className="matrix-studio-alert"><span>{local}</span></p> : null}
       {error !== undefined ? <p role="alert" className="matrix-studio-alert"><span>{error}</span></p> : null}

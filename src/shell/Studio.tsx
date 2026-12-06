@@ -177,6 +177,14 @@ export function Studio({ t, api, host, width, entries }: StudioProps): ReactNode
   /** The last tool report, read once so the Sources page paints before it rechecks. */
   const [toolCache, setToolCache] = useState<ToolStatusReport | undefined>(undefined)
   const busy = useRef(false)
+  /** The primary create action is waiting on the roster or the host. */
+  const [creating, setCreating] = useState(false)
+  /**
+   * One roster read per account id, shared by the header effect and the create
+   * action. Reading it costs a WeChat probe, so a click must not start a second
+   * one while the first is still pending.
+   */
+  const rosterQuery = useRef<{ key: string; pending: Promise<AdapterOutcome> } | undefined>(undefined)
   const domainsInOrder = visibleDomainIds(DOMAIN_ORDER, shown)
     .map(domainInOrder)
     .filter((item): item is Domain => item !== undefined)
@@ -240,11 +248,27 @@ export function Studio({ t, api, host, width, entries }: StudioProps): ReactNode
     })
   }, [space, openDomains, openChannels, lastPage, canvasOpen, selectedId, statusFilter, wxAccountId])
 
+  /**
+   * Read the official-account roster for one account id. The header effect and
+   * the create action share the pending read, so clicking 新作品 while the
+   * roster is still loading does not start a second probe or invent an account.
+   */
+  function rosterFor(accountId: string | undefined): Promise<AdapterOutcome> {
+    const key = accountId ?? ''
+    const cached = rosterQuery.current
+    if (cached !== undefined && cached.key === key) return cached.pending
+    const pending = api.callAdapter('wx', 'loginStatus', key.length > 0 ? JSON.stringify({ accountId }) : '')
+    rosterQuery.current = { key, pending }
+    pending.catch(() => {
+      if (rosterQuery.current?.pending === pending) rosterQuery.current = undefined
+    })
+    return pending
+  }
+
   useEffect(() => {
     if (channel !== 'wx') return undefined
     let cancel = false
-    const payload = wxAccountId !== undefined ? JSON.stringify({ accountId: wxAccountId }) : ''
-    void api.callAdapter('wx', 'loginStatus', payload).then(result => {
+    void rosterFor(wxAccountId).then(result => {
       if (cancel || result.accounts === undefined) return
       setWxAccounts(result.accounts)
       const known = result.accountId !== undefined && result.accounts.some(item => item.id === result.accountId)
@@ -317,14 +341,36 @@ export function Studio({ t, api, host, width, entries }: StudioProps): ReactNode
   }
 
   async function create(): Promise<void> {
-    if (!activeDomain.enabled || channel === undefined) return
-    if (channel === 'wx' && rosterReady && wxAccounts.length === 0) {
-      setAddingAccount(true)
-      return
-    }
+    if (!activeDomain.enabled || channel === undefined || busy.current) return
+    busy.current = true
+    setCreating(true)
     setNotice(undefined)
     try {
-      const work = await api.createWork(channel, channel === 'wx' ? wxAccountId : undefined)
+      let accountId = wxAccountId
+      if (channel === 'wx') {
+        let accounts = wxAccounts
+        const known = accountId !== undefined && accounts?.some(item => item.id === accountId) === true
+        if (!rosterReady || !known) {
+          // The header may still be probing, or the stored id may be gone. Read
+          // the roster before writing, so a new work is never saved without the
+          // account the roster requires.
+          const result = await rosterFor(accountId)
+          if (result.accounts !== undefined) {
+            accounts = result.accounts
+            applyRoster(result)
+            accountId = result.accountId !== undefined && accounts.some(item => item.id === result.accountId)
+              ? result.accountId
+              : accounts.some(item => item.id === wxAccountId)
+                ? wxAccountId
+                : accounts[0]?.id
+          }
+        }
+        if (accounts !== undefined && accounts.length === 0) {
+          setAddingAccount(true)
+          return
+        }
+      }
+      const work = await api.createWork(channel, channel === 'wx' ? accountId : undefined)
       setWorks(current => [...current, work])
       setSelectedId(work.id)
       setEditingId(undefined)
@@ -332,6 +378,9 @@ export function Studio({ t, api, host, width, entries }: StudioProps): ReactNode
       setCanvasOpen(true)
     } catch {
       setNotice(t('createFailed'))
+    } finally {
+      busy.current = false
+      setCreating(false)
     }
   }
 
@@ -689,6 +738,7 @@ export function Studio({ t, api, host, width, entries }: StudioProps): ReactNode
             onBack={closeCanvas}
             onCreate={() => { void create() }}
             createLabel={channel === 'wx' && rosterReady && wxAccounts.length === 0 ? t('addAccount') : undefined}
+            createBusy={creating}
             accounts={channel === 'wx' ? wxAccounts : undefined}
             accountId={wxAccountId}
             menuOpen={accountMenu}
@@ -941,7 +991,7 @@ function Caret({
 }
 
 function WorkspaceHeader({
-  t, path, page, canvas, enabled, onBack, onCreate, createLabel, accounts, accountId, menuOpen, onToggleMenu, onAccount, onAddAccount, offerAdd,
+  t, path, page, canvas, enabled, onBack, onCreate, createLabel, createBusy, accounts, accountId, menuOpen, onToggleMenu, onAccount, onAddAccount, offerAdd,
 }: {
   t: Translate
   path: string[]
@@ -951,6 +1001,7 @@ function WorkspaceHeader({
   onBack: () => void
   onCreate: () => void
   createLabel?: string
+  createBusy?: boolean
   accounts?: readonly WxAccountSummary[]
   accountId?: string
   menuOpen: boolean
@@ -1011,9 +1062,16 @@ function WorkspaceHeader({
         </button>
       ) : null}
       {enabled && page === 'create' && !canvas ? (
-        <button type="button" className="matrix-studio-primary matrix-studio-head-new" data-action="new-work" onClick={onCreate}>
+        <button
+          type="button"
+          className="matrix-studio-primary matrix-studio-head-new"
+          data-action="new-work"
+          disabled={createBusy === true}
+          aria-busy={createBusy === true}
+          onClick={onCreate}
+        >
           <Glyph name="plus" />
-          {createLabel ?? t('newWork')}
+          {createBusy === true ? t('workCreating') : createLabel ?? t('newWork')}
         </button>
       ) : null}
     </header>
@@ -2284,6 +2342,8 @@ function CreatePage({
   const [briefError, setBriefError] = useState<string | undefined>(undefined)
   const [savingBrief, setSavingBrief] = useState(false)
   const [briefOpen, setBriefOpen] = useState(false)
+  /** Bumped when the topic card hands its brief to the assistant. */
+  const [startSignal, setStartSignal] = useState(0)
   const [readingVersion, setReadingVersion] = useState<number | undefined>(undefined)
   const [comparingVersion, setComparingVersion] = useState<number | undefined>(undefined)
   /** Blocks of the version being read, loaded once when it is chosen. */
@@ -2309,6 +2369,7 @@ function CreatePage({
     setReadingVersion(undefined)
     setComparingVersion(undefined)
     setVersionBlocks(undefined)
+    setStartSignal(0)
   }
   // The card collapses once there is a body; without one it stays open so the
   // topic is the first thing on screen for a new work.
@@ -2348,6 +2409,25 @@ function CreatePage({
     } finally {
       setSavingBrief(false)
     }
+  }
+
+  /**
+   * “Start writing”: store the topic card, then hand the brief to the assistant
+   * as the first turn. A failed save keeps the card open so nothing is lost.
+   */
+  async function startWriting(input: BriefInput): Promise<void> {
+    setSavingBrief(true)
+    setBriefError(undefined)
+    try {
+      await onSaveBrief(work.id, input)
+    } catch {
+      setBriefError(t('briefSaveFailed'))
+      return
+    } finally {
+      setSavingBrief(false)
+    }
+    setBriefOpen(false)
+    setStartSignal(n => n + 1)
   }
 
   /**
@@ -2410,17 +2490,45 @@ function CreatePage({
         onOpenConfig,
       }
     : undefined
+  const step = work.status === '已交付'
+    ? 4
+    : work.status === '待确认' || work.status === '待复核'
+      ? 2
+      : hasBody ? 1 : 0
+  const stepLabels = [t('stepBrief'), t('stepDraft'), t('stepPolish'), t('stepDeliver')]
   return (
-    <section className="matrix-studio-page" data-page="create">
-      <div className="matrix-studio-meta">
-        <span className="matrix-studio-chip" data-channel={work.channel}>
-          <Glyph name={CHANNEL_GLYPH[work.channel]} size={13} />
-          {accountLabel ?? t(CHANNEL_LABEL[work.channel])}
-        </span>
-        <span className="matrix-studio-status" data-status={work.status}>
-          {t(STATUS_LABEL[work.status])}
-        </span>
-      </div>
+    <section className="matrix-studio-page matrix-studio-create" data-page="create" data-channel={work.channel}>
+      <header className="matrix-studio-create-head">
+        <div className="matrix-studio-create-id">
+          <span className="matrix-studio-channel-badge" data-channel={work.channel} aria-hidden="true">
+            <Glyph name={CHANNEL_GLYPH[work.channel]} size={16} />
+          </span>
+          <div className="matrix-studio-create-who">
+            <span className="matrix-studio-create-kicker">
+              {t(CHANNEL_LABEL[work.channel])}
+              {accountLabel !== undefined ? <span className="matrix-studio-create-account"> · {accountLabel}</span> : null}
+            </span>
+            <span className="matrix-studio-status" data-status={work.status}>
+              {t(STATUS_LABEL[work.status])}
+            </span>
+          </div>
+        </div>
+        <ol className="matrix-studio-steps" aria-label={t('stepsLabel')}>
+          {stepLabels.map((label, index) => (
+            <li
+              key={label}
+              className="matrix-studio-step"
+              data-step={index}
+              data-state={index < step ? 'done' : index === step ? 'now' : 'next'}
+            >
+              <span className="matrix-studio-step-dot" aria-hidden="true">
+                {index < step ? <Glyph name="check" size={10} /> : index + 1}
+              </span>
+              <span className="matrix-studio-step-label">{label}</span>
+            </li>
+          ))}
+        </ol>
+      </header>
       {editing ? (
         <form
           className="matrix-studio-rename"
@@ -2449,29 +2557,31 @@ function CreatePage({
           </span>
         </form>
       ) : null}
-      {work.channel === 'wx' ? (
-        <BriefCard
-          t={t}
-          brief={work.brief}
-          collapsed={briefCollapsed}
-          saving={savingBrief}
-          error={briefError}
-          onSave={input => { void saveBrief(input) }}
-          onStart={() => { setBriefOpen(false) }}
-          onExpand={() => { setBriefOpen(true) }}
-          {...(work.sources !== undefined ? { sources: work.sources } : {})}
-          onAddMaterial={request => { void onAddMaterial(work.id, request) }}
-          onRemoveMaterial={materialId => { void onRemoveMaterial(work.id, materialId) }}
-          estimateChars={estimatePromptChars(materials) || (work.sources ?? []).reduce((sum, item) => sum + item.chars, 0)}
-          addingMaterial={addingMaterial}
-          {...(materialError !== undefined ? { materialError } : {})}
-        />
-      ) : null}
       <CreationCanvas
         t={t}
         work={work}
         title={title}
         actions={<WorkActions t={t} work={work} controls={controls} />}
+        brief={work.channel === 'wx' ? (
+          <BriefCard
+            t={t}
+            brief={work.brief}
+            collapsed={briefCollapsed}
+            saving={savingBrief}
+            error={briefError}
+            onSave={input => { void saveBrief(input) }}
+            onStart={input => { void startWriting(input) }}
+            onExpand={() => { setBriefOpen(true) }}
+            {...(work.sources !== undefined ? { sources: work.sources } : {})}
+            onAddMaterial={request => { void onAddMaterial(work.id, request) }}
+            onRemoveMaterial={materialId => { void onRemoveMaterial(work.id, materialId) }}
+            estimateChars={estimatePromptChars(materials) || (work.sources ?? []).reduce((sum, item) => sum + item.chars, 0)}
+            addingMaterial={addingMaterial}
+            {...(materialError !== undefined ? { materialError } : {})}
+          />
+        ) : undefined}
+        startSignal={startSignal}
+        startInstruction={t('startInstruction')}
         completeTurn={api.completeTurn}
         onAccept={patch => onAccept(work.id, patch)}
         {...(publish !== undefined ? { publish } : {})}

@@ -173,9 +173,11 @@ export class StudioRemote extends TypertRemoteService {
   }
 
   @Remote
-  async createWork(channel: string, accountId = ''): Promise<Work> {
+  async createWork(channel: string, accountId: string): Promise<Work> {
     const sessionId = openSession(this.ctx)
-    const id = accountId.trim()
+    // The typert gateway parses the source signature, so this parameter cannot
+    // carry a default. The client sends '' when no account is chosen.
+    const id = typeof accountId === 'string' ? accountId.trim() : ''
     const account = id.length > 0 ? id : undefined
     if (channel === 'wx' && this.profileDir !== undefined) {
       const roster = await this.prepareAccounts()
@@ -229,12 +231,15 @@ export class StudioRemote extends TypertRemoteService {
    * moves from 创作中 to 待确认; a delivered work is not rewritten.
    */
   @Remote
-  async adoptVersion(workId: string, markdown: string, label = ''): Promise<AdoptOutcome> {
+  async adoptVersion(workId: string, markdown: string, label: string): Promise<AdoptOutcome> {
     const dir = this.store.worksDir
     if (dir === undefined) throw new WorkStoreError('no-profile')
     const current = await readWork(dir, workId)
     if (current.status === '已交付') throw new WorkStoreError('work already delivered')
-    const text = label.trim().length > 0 ? label : markdown
+    // Same gateway rule as createWork: the signature cannot carry a default,
+    // so an empty label arrives as ''.
+    const chosen = typeof label === 'string' ? label.trim() : ''
+    const text = chosen.length > 0 ? label : markdown
     if (text.trim().length === 0) throw new WorkStoreError('empty version')
 
     // The existing title block is already the one the user accepted, so the

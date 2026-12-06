@@ -115,6 +115,11 @@ function buttonNamed(host: ParentNode, name: string): HTMLButtonElement | undefi
   return [...host.querySelectorAll('button')].find(button => button.textContent?.trim() === name)
 }
 
+/** The work title as drawn on the create page: the draft's own title block. */
+function draftTitle(host: ParentNode): string | null {
+  return host.querySelector('[data-page="create"] .matrix-studio-block[data-kind="title"]')?.textContent ?? null
+}
+
 /** The disclosure triangle of a level-1 or level-2 node, found by its label text. */
 function toggleNamed(host: ParentNode, name: string): HTMLButtonElement | undefined {
   return [...host.querySelectorAll<HTMLButtonElement>('[data-toggle]')]
@@ -227,7 +232,7 @@ describe('studio shell', () => {
     await click(buttonNamed(view.host, '小红书'))
     const row = view.host.querySelector('[data-work-id="work1"]') as HTMLButtonElement
     await click(row)
-    expect(view.host.querySelector('[data-page="create"] h2')?.textContent).toBe('先量水槽')
+    expect(draftTitle(view.host)).toBe('先量水槽')
     await click(channelPage(view.host, 'xhs', '配置'))
     expect(view.host.querySelector('[data-page="config"]')?.textContent).toContain('不会写进作品状态')
     await flush()
@@ -246,13 +251,13 @@ describe('studio shell', () => {
     await flush()
     await click(buttonNamed(view.host, '小红书'))
     await click(view.host.querySelector('[data-work-id="work1"]') as HTMLButtonElement)
-    expect(view.host.querySelector('[data-page="create"] h2')?.textContent).toBe('先量水槽')
+    expect(draftTitle(view.host)).toBe('先量水槽')
     expect(view.host.querySelector('[data-work-id="work1"]')).toBeNull()
     await click(buttonNamed(view.host, '← 作品'))
     const row = view.host.querySelector('[data-work-id="work1"]')
     expect(row).toBeTruthy()
     expect(row?.getAttribute('aria-current')).toBe('true')
-    expect(view.host.querySelector('[data-page="create"] h2')).toBeNull()
+    expect(view.host.querySelector('[data-page="create"] .matrix-studio-sheet')).toBeNull()
   })
 
   it('filters the board by status and clears the filter on a second click', async () => {
@@ -496,16 +501,19 @@ describe('studio shell', () => {
 
   it('keeps a work selected when its own channel is opened again', async () => {
     const work = newWork('wx', 'wx1', '给家里挑洗碗机')
-    work.blocks = [createBlock('block1', 'paragraph', '原文')]
+    work.blocks = [
+      createBlock('block1', 'title', '给家里挑洗碗机'),
+      createBlock('block2', 'paragraph', '原文'),
+    ]
     const api = memoryApi([work])
     const view = mount(<Studio t={translate('zh')} api={api} width={900} />)
     roots.push(view.root)
     await flush()
     await click(buttonNamed(view.host, '公众号'))
     await click(view.host.querySelector('[data-work-id="wx1"]') as HTMLButtonElement)
-    expect(view.host.querySelector('[data-page="create"] h2')?.textContent).toBe('给家里挑洗碗机')
+    expect(view.host.querySelector('[data-page="create"] .matrix-studio-sheet')?.textContent).toContain('给家里挑洗碗机')
     await click(buttonNamed(view.host, '公众号'))
-    expect(view.host.querySelector('[data-page="create"] h2')?.textContent).toBe('给家里挑洗碗机')
+    expect(view.host.querySelector('[data-page="create"] .matrix-studio-sheet')?.textContent).toContain('给家里挑洗碗机')
     await click(view.host.querySelector('[data-action="back-to-works"]') as HTMLButtonElement)
     expect(view.host.querySelector('[data-work-id="wx1"]')?.getAttribute('aria-current')).toBe('true')
   })
@@ -575,9 +583,10 @@ describe('studio shell', () => {
     expect(input?.getAttribute('aria-label')).toBe('作品名称')
     expect(input?.value).toBe('先量水槽')
     await typeInto(input, '  改过的标题  ')
-    expect(view.host.querySelector('[data-page="create"] h2')?.textContent).toBe('改过的标题')
+    expect((view.host.querySelector('input') as HTMLInputElement).value).toBe('  改过的标题  ')
     await click(buttonNamed(view.host, '取消'))
-    expect(view.host.querySelector('[data-page="create"] h2')?.textContent).toBe('先量水槽')
+    expect(view.host.querySelector('input[aria-label="作品名称"]')).toBeNull()
+    expect(view.host.querySelector('[data-page="create"]')?.textContent).toContain('原文')
     expect(api.works[0].title).toBe('先量水槽')
     await click(view.host.querySelector('[data-action="back-to-works"]') as HTMLButtonElement)
     expect(view.host.querySelector('[data-work-id="work1"]')?.textContent).toContain('先量水槽')
@@ -614,7 +623,7 @@ describe('studio shell', () => {
     await click(first.host.querySelector('[data-status-card="创作中"]') as HTMLButtonElement)
     await click(toggleNamed(first.host, '办公'))
     await click(first.host.querySelector('[data-work-id="xhs1"]') as HTMLButtonElement)
-    expect(first.host.querySelector('[data-page="create"] h2')?.textContent).toBe('先量水槽')
+    expect(first.host.querySelector('[data-page="create"] .matrix-studio-block')?.textContent).toBe('原文')
     await act(async () => { first.root.unmount() })
     roots.pop()
 
@@ -627,7 +636,7 @@ describe('studio shell', () => {
     expect(again.host.querySelector('[data-node="xhs"]')?.getAttribute('aria-expanded')).toBe('true')
     expect(again.host.querySelector('[data-node="office"]')?.getAttribute('aria-expanded')).toBe('true')
     expect(again.host.querySelector('[data-node="commerce"]')?.getAttribute('aria-expanded')).toBe('false')
-    expect(again.host.querySelector('[data-page="create"] h2')?.textContent).toBe('先量水槽')
+    expect(again.host.querySelector('[data-page="create"] .matrix-studio-block')?.textContent).toBe('原文')
     await click(again.host.querySelector('[data-action="back-to-works"]') as HTMLButtonElement)
     expect([...again.host.querySelectorAll('[data-work-id]')].map(node => node.getAttribute('data-work-id'))).toEqual(['xhs1'])
     expect(again.host.querySelector('[data-status-card="创作中"]')?.getAttribute('aria-pressed')).toBe('true')

@@ -40,6 +40,10 @@ export interface LiveTalkProps {
      * so agreeing once is not taken as agreeing to later material.
      */
     materialKey?: string | undefined;
+    /** Bumped when the topic card asks for the first draft. */
+    startSignal?: number | undefined;
+    /** Instruction that accompanies the brief on that first turn. */
+    startInstruction?: string | undefined;
 }
 /**
  * Add the selected block to a turn. The model is told which block it is and its
@@ -47,6 +51,6 @@ export interface LiveTalkProps {
  */
 export declare function withSelection(prompt: string, selection: Selection | undefined): string;
 /** One conversation column over a host session. */
-export declare function LiveTalk({ t, work, port, buildPrompt, selectionQuote, selection, onClearSelection, nextVersion, currentVersion, onAdopt, onRebuild, materialChars, materialKey, }: LiveTalkProps): ReactNode;
+export declare function LiveTalk({ t, work, port, buildPrompt, selectionQuote, selection, onClearSelection, nextVersion, currentVersion, onAdopt, onRebuild, materialChars, materialKey, startSignal, startInstruction, }: LiveTalkProps): ReactNode;
 export {};
 //# sourceMappingURL=live-talk.d.ts.map

@@ -10,6 +10,7 @@ import type { MirrorPort } from './mirror-port.js'
 import { newRequestId } from './mirror-port.js'
 import { mirrorAvailability, mirrorFrom, type MirrorModel, type MirrorRow } from './session-mirror.js'
 import { AdoptButton } from './versions.js'
+import { Glyph } from './glyphs.js'
 import type { Selection } from '../shared/patch.js'
 import type { Work } from '../shared/work.js'
 import type { StudioKey } from './locales.js'
@@ -45,6 +46,10 @@ export interface LiveTalkProps {
    * so agreeing once is not taken as agreeing to later material.
    */
   materialKey?: string | undefined
+  /** Bumped when the topic card asks for the first draft. */
+  startSignal?: number | undefined
+  /** Instruction that accompanies the brief on that first turn. */
+  startInstruction?: string | undefined
 }
 
 function rowClass(row: MirrorRow): string {
@@ -73,6 +78,7 @@ export function withSelection(prompt: string, selection: Selection | undefined):
 export function LiveTalk({
   t, work, port, buildPrompt, selectionQuote, selection, onClearSelection,
   nextVersion, currentVersion, onAdopt, onRebuild, materialChars, materialKey,
+  startSignal, startInstruction,
 }: LiveTalkProps): ReactNode {
   const sessionId = work.sessionId ?? ''
   const [model, setModel] = useState<MirrorModel>(() => mirrorFrom(port.window(sessionId)?.entries ?? []))
@@ -113,10 +119,9 @@ export function LiveTalk({
     body.scrollTop = body.scrollHeight
   }, [model.rows.length])
 
-  async function send(event: FormEvent): Promise<void> {
-    event.preventDefault()
-    const text = draft.trim()
-    if (text.length === 0 || sending || missing) return
+  /** One turn through the host session. The composer and the first draft share it. */
+  async function sendText(text: string): Promise<void> {
+    if (text.trim().length === 0 || sending || missing) return
     // Material goes to the model only after one confirmation for this set.
     if (needsMaterialConfirm) {
       setNotice(t('materialConfirmNeeded'))
@@ -134,6 +139,20 @@ export function LiveTalk({
       setSending(false)
     }
   }
+
+  async function send(event: FormEvent): Promise<void> {
+    event.preventDefault()
+    await sendText(draft)
+  }
+
+  // The topic card's “start writing” produces the first turn. A counter keeps a
+  // re-render from sending the same brief twice.
+  const startSeen = useRef(0)
+  useEffect(() => {
+    if (startSignal === undefined || startSignal <= startSeen.current) return
+    startSeen.current = startSignal
+    void sendText(startInstruction ?? '')
+  }, [startSignal]) // eslint-disable-line react-hooks/exhaustive-deps
 
   async function stop(): Promise<void> {
     setNotice(undefined)
@@ -179,11 +198,22 @@ export function LiveTalk({
     )
   }
 
+  const quickPrompts = [t('quickFirst'), t('quickTighten'), t('quickVoice')]
   return (
     <form className="matrix-studio-talk" data-talk="live" aria-label={t('talk')} onSubmit={event => { void send(event) }}>
-      <p className="matrix-studio-hint" data-bound-session={sessionId}>
-        {t('boundSession', { id: sessionId })}
-      </p>
+      <header className="matrix-studio-talk-head">
+        <span className="matrix-studio-talk-mark" aria-hidden="true"><Glyph name="create" size={15} /></span>
+        <div className="matrix-studio-talk-intro">
+          <span className="matrix-studio-talk-title">{t('assistant')}</span>
+          <span className="matrix-studio-hint" data-bound-session={sessionId}>
+            {t('boundSession', { id: sessionId })}
+          </span>
+        </div>
+        <span className="matrix-studio-talk-state" data-streaming={streaming ? 'true' : 'false'}>
+          <span className="matrix-studio-pulse" aria-hidden="true" />
+          {streaming ? t('mirrorStreaming') : t('talkReady')}
+        </span>
+      </header>
       <div
         className="matrix-studio-transcript"
         aria-label={t('transcript')}
@@ -196,7 +226,22 @@ export function LiveTalk({
         }}
       >
         {model.rows.length === 0 ? (
-          <p className="matrix-studio-hint" data-empty-transcript="">{t('mirrorEmpty')}</p>
+          <div className="matrix-studio-talk-empty" data-empty-transcript="">
+            <p className="matrix-studio-talk-empty-title">{t('assistantLead')}</p>
+            <p className="matrix-studio-hint">{t('mirrorEmpty')}</p>
+            <div className="matrix-studio-quick">
+              {quickPrompts.map(prompt => (
+                <button
+                  key={prompt}
+                  type="button"
+                  className="matrix-studio-quick-prompt"
+                  onClick={() => { setDraft(prompt) }}
+                >
+                  {prompt}
+                </button>
+              ))}
+            </div>
+          </div>
         ) : model.rows.map(row => (
           <div
             key={row.key}
@@ -226,31 +271,34 @@ export function LiveTalk({
         {streaming ? <p className="matrix-studio-hint" data-streaming="">{t('mirrorStreaming')}</p> : null}
         {loadingOlder ? <p className="matrix-studio-hint" data-loading-older="">{t('loading')}</p> : null}
       </div>
-      {selectionQuote !== undefined ? (
-        <span className="matrix-studio-quote">
-          <span>{selectionQuote}</span>
-          <button type="button" onClick={onClearSelection}>{t('clearSelection')}</button>
-        </span>
-      ) : (
-        <span className="matrix-studio-hint" data-selection="none">{t('noBlockSelected')}</span>
-      )}
-      <label className="matrix-studio-ask">
-        <span>{t('askBlock')}</span>
-        <textarea
-          aria-label={t('askBlock')}
-          placeholder={t('askPlaceholder')}
-          rows={3}
-          value={draft}
-          onChange={event => { setDraft(event.target.value) }}
-        />
-      </label>
-      <div className="matrix-studio-actions">
-        <button type="submit" className="matrix-studio-primary" data-action="send-turn" disabled={sending || needsMaterialConfirm}>
-          {t('sendTurn')}
-        </button>
-        {streaming ? (
-          <button type="button" data-action="stop-turn" onClick={() => { void stop() }}>{t('stopTurn')}</button>
-        ) : null}
+      <div className="matrix-studio-composer">
+        {selectionQuote !== undefined ? (
+          <span className="matrix-studio-quote">
+            <span>{selectionQuote}</span>
+            <button type="button" onClick={onClearSelection}>{t('clearSelection')}</button>
+          </span>
+        ) : (
+          <span className="matrix-studio-hint" data-selection="none">{t('noBlockSelected')}</span>
+        )}
+        <label className="matrix-studio-ask">
+          <span>{t('askBlock')}</span>
+          <textarea
+            aria-label={t('askBlock')}
+            placeholder={t('askPlaceholder')}
+            rows={3}
+            value={draft}
+            onChange={event => { setDraft(event.target.value) }}
+          />
+        </label>
+        <div className="matrix-studio-actions matrix-studio-composer-actions">
+          <button type="submit" className="matrix-studio-primary" data-action="send-turn" disabled={sending || needsMaterialConfirm}>
+            {t('sendTurn')}
+            <span aria-hidden="true">→</span>
+          </button>
+          {streaming ? (
+            <button type="button" data-action="stop-turn" onClick={() => { void stop() }}>{t('stopTurn')}</button>
+          ) : null}
+        </div>
       </div>
       {needsMaterialConfirm ? (
         <div className="matrix-studio-material-confirm" data-material="confirm">

@@ -47,7 +47,8 @@ export interface BriefCardProps {
     saving: boolean;
     error?: string | undefined;
     onSave: (brief: BriefInput) => void;
-    onStart: () => void;
+    /** Save the typed topic card and hand it to the assistant for the first turn. */
+    onStart: (brief: BriefInput) => void;
     onExpand: () => void;
     /** Material references already attached to this work. */
     sources?: readonly SourceRef[] | undefined;

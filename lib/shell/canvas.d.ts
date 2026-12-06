@@ -62,7 +62,7 @@ export declare function DraftReceipt({ t, work, onRecheck, }: {
     work: Work;
     onRecheck?: () => void;
 }): ReactNode;
-export declare function CreationCanvas({ t, work, title, actions, completeTurn, onAccept, publish, wxDraft, mirror, buildPrompt, versions, versionsLoading, versionsError, currentVersion, readingVersion, comparingVersion, onReadVersion, onRestoreVersion, onCompareVersion, onAdopt, onRebuildSession, reading, diff, materialChars, materialKey, previewTheme, linksKept, }: {
+export declare function CreationCanvas({ t, work, title, actions, completeTurn, onAccept, publish, wxDraft, mirror, buildPrompt, versions, versionsLoading, versionsError, currentVersion, readingVersion, comparingVersion, onReadVersion, onRestoreVersion, onCompareVersion, onAdopt, onRebuildSession, reading, diff, materialChars, materialKey, previewTheme, linksKept, brief, startSignal, startInstruction, }: {
     t: Translate;
     work: Work;
     title: string;
@@ -111,6 +111,15 @@ export declare function CreationCanvas({ t, work, title, actions, completeTurn, 
     previewTheme?: ArticleTheme;
     /** False when this account's probe showed that links do not survive. */
     linksKept?: boolean;
+    /** The topic card shown above the sheet, in the same column. */
+    brief?: ReactNode;
+    /**
+     * Bumped by the topic card's “start writing”. The live column sends the brief
+     * on the first value it sees; the offline form prefills the composer.
+     */
+    startSignal?: number | undefined;
+    /** Instruction paired with the brief on that first turn. */
+    startInstruction?: string | undefined;
 }): ReactNode;
 export {};
 //# sourceMappingURL=canvas.d.ts.map

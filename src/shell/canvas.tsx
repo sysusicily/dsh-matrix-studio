@@ -2,7 +2,7 @@
  * Creation canvas. The note is a pure rendering of the work's blocks.
  * A patch stays beside its block until the user accepts or rejects it.
  */
-import { useState, type ChangeEvent, type FormEvent, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ChangeEvent, type FormEvent, type ReactNode } from 'react'
 import {
   selectionFor,
   visiblePatches,
@@ -144,6 +144,9 @@ export function CreationCanvas({
   materialKey,
   previewTheme,
   linksKept,
+  brief,
+  startSignal,
+  startInstruction,
 }: {
   t: Translate
   work: Work
@@ -185,6 +188,15 @@ export function CreationCanvas({
   previewTheme?: ArticleTheme
   /** False when this account's probe showed that links do not survive. */
   linksKept?: boolean
+  /** The topic card shown above the sheet, in the same column. */
+  brief?: ReactNode
+  /**
+   * Bumped by the topic card's “start writing”. The live column sends the brief
+   * on the first value it sees; the offline form prefills the composer.
+   */
+  startSignal?: number | undefined
+  /** Instruction paired with the brief on that first turn. */
+  startInstruction?: string | undefined
 }): ReactNode {
   const [boundId, setBoundId] = useState(work.id)
   const [selectedId, setSelectedId] = useState<string | undefined>(undefined)
@@ -201,6 +213,15 @@ export function CreationCanvas({
     setPending([])
     setNotice(undefined)
   }
+  // "Start writing" on the topic card: the live column sends on its own, and the
+  // offline form puts the same instruction in the composer so the click is never
+  // a no-op.
+  const seenStart = useRef(startSignal ?? 0)
+  useEffect(() => {
+    if (startSignal === undefined || startSignal <= seenStart.current) return
+    seenStart.current = startSignal
+    setDraft(startInstruction ?? '')
+  }, [startSignal, startInstruction])
   const arranged = arrangeBlocks(work.channel, work.blocks)
   const selectedBlock = selectedId === undefined
     ? undefined
@@ -260,65 +281,82 @@ export function CreationCanvas({
     setNotice(undefined)
   }
 
+  const chars = work.blocks.reduce((sum, block) => sum + [...block.text.trim()].length, 0)
   return (
     <div className="matrix-studio-canvas">
-      <article className="matrix-studio-sheet" aria-label={t('draft')}>
-        <div className="matrix-studio-sheet-head">
-          <h2>{title}</h2>
-          {actions}
-        </div>
-        {versions !== undefined && onReadVersion !== undefined && onRestoreVersion !== undefined && onCompareVersion !== undefined ? (
-          <VersionStrip
+      <div className="matrix-studio-canvas-main">
+        {brief}
+        <article className="matrix-studio-sheet" aria-label={t('draft')}>
+          <div className="matrix-studio-sheet-head">
+            <div className="matrix-studio-sheet-title">
+              <span className="matrix-studio-eyebrow">
+                <Glyph name="file" size={12} />
+                {t('draft')}
+              </span>
+              {chars > 0 ? <span className="matrix-studio-sheet-count">{t('workChars', { n: chars })}</span> : null}
+            </div>
+            {actions}
+          </div>
+          {versions !== undefined && onReadVersion !== undefined && onRestoreVersion !== undefined && onCompareVersion !== undefined ? (
+            <VersionStrip
+              t={t}
+              versions={versions}
+              current={currentVersion}
+              loading={versionsLoading === true}
+              error={versionsError}
+              reading={readingVersion}
+              comparing={comparingVersion}
+              onRead={onReadVersion}
+              onRestore={onRestoreVersion}
+              onCompare={onCompareVersion}
+            />
+          ) : null}
+          <Note
             t={t}
-            versions={versions}
-            current={currentVersion}
-            loading={versionsLoading === true}
-            error={versionsError}
-            reading={readingVersion}
-            comparing={comparingVersion}
-            onRead={onReadVersion}
-            onRestore={onRestoreVersion}
-            onCompare={onCompareVersion}
+            work={work}
+            arranged={arranged}
+            selectedId={reading === undefined ? quote?.blockId : undefined}
+            pending={reading === undefined ? pending : []}
+            onChoose={reading === undefined ? choose : () => undefined}
+            onAccept={accept}
+            onReject={reject}
+            {...(reading !== undefined ? { readonlyBlocks: reading } : {})}
           />
-        ) : null}
-        <Note
-          t={t}
-          work={work}
-          arranged={arranged}
-          selectedId={reading === undefined ? quote?.blockId : undefined}
-          pending={reading === undefined ? pending : []}
-          onChoose={reading === undefined ? choose : () => undefined}
-          onAccept={accept}
-          onReject={reject}
-          {...(reading !== undefined ? { readonlyBlocks: reading } : {})}
-        />
-        {diff !== undefined ? <VersionDiff t={t} rows={[...diff]} /> : null}
-        {work.channel === 'wx' ? (
-          <PhonePreview
-            t={t}
-            title={title}
-            blocks={reading ?? work.blocks}
-            {...(previewTheme === undefined ? {} : { theme: previewTheme })}
-            {...(linksKept === undefined ? {} : { linksKept })}
-          />
-        ) : null}
-        <div className="matrix-studio-evidence-block">
-          <h3>{t('evidence')}</h3>
+          {diff !== undefined ? <VersionDiff t={t} rows={[...diff]} /> : null}
+          {work.channel === 'wx' ? (
+            <details className="matrix-studio-preview-panel" data-preview-panel="">
+              <summary>
+                <span className="matrix-studio-preview-toggle"><Glyph name="file" size={13} />{t('previewToggle')}</span>
+                <span className="matrix-studio-hint">{t('previewToggleHint')}</span>
+                <span className="matrix-studio-preview-chevron" aria-hidden="true"><Glyph name="chevron" size={12} /></span>
+              </summary>
+              <PhonePreview
+                t={t}
+                title={title}
+                blocks={reading ?? work.blocks}
+                {...(previewTheme === undefined ? {} : { theme: previewTheme })}
+                {...(linksKept === undefined ? {} : { linksKept })}
+              />
+            </details>
+          ) : null}
           {work.evidence.length > 0 ? (
-            <ul className="matrix-studio-evidence" aria-label={t('evidence')}>
-              {work.evidence.map(item => (
-                <li key={item.id}><Glyph name="pin" size={13} /><span>{item.excerpt}</span></li>
-              ))}
-            </ul>
-          ) : <p className="matrix-studio-hint">{t('noEvidence')}</p>}
-        </div>
-        {publish !== undefined ? (
-          <PublishBar t={t} work={work} title={title} locked={pending.length > 0} publish={publish} />
-        ) : null}
-        {wxDraft !== undefined ? (
-          <WxDraftBar t={t} work={work} locked={pending.length > 0} draft={wxDraft} />
-        ) : null}
-      </article>
+            <div className="matrix-studio-evidence-block">
+              <h3>{t('evidence')}</h3>
+              <ul className="matrix-studio-evidence" aria-label={t('evidence')}>
+                {work.evidence.map(item => (
+                  <li key={item.id}><Glyph name="pin" size={13} /><span>{item.excerpt}</span></li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+          {publish !== undefined ? (
+            <PublishBar t={t} work={work} title={title} locked={pending.length > 0} publish={publish} />
+          ) : null}
+          {wxDraft !== undefined ? (
+            <WxDraftBar t={t} work={work} locked={pending.length > 0} draft={wxDraft} />
+          ) : null}
+        </article>
+      </div>
       {mirror !== undefined && work.sessionId !== undefined && work.sessionId.length > 0 ? (
         <LiveTalk
           t={t}
@@ -334,6 +372,8 @@ export function CreationCanvas({
           {...(currentVersion !== undefined ? { currentVersion } : {})}
           {...(materialChars !== undefined ? { materialChars } : {})}
           {...(materialKey !== undefined ? { materialKey } : {})}
+          {...(startSignal !== undefined ? { startSignal } : {})}
+          {...(startInstruction !== undefined ? { startInstruction } : {})}
         />
       ) : (
       <form className="matrix-studio-talk" aria-label={t('talk')} onSubmit={event => { void send(event) }} data-talk="offline">
@@ -438,7 +478,11 @@ function WxDraftBar({
     setAskCover(false)
   }
   return (
-    <div data-draft="ready">
+    <section className="matrix-studio-draft-gate" data-draft="ready">
+      <header>
+        <h3>{t('draftGateTitle')}</h3>
+        <p className="matrix-studio-hint">{t('draftGateHint')}</p>
+      </header>
       <label className="matrix-studio-cover-picker">
         <span>{t('sourceUrl')}</span>
         <input
@@ -547,7 +591,7 @@ function WxDraftBar({
       {locked ? <p className="matrix-studio-hint">{t('deliverNeedsClean')}</p> : null}
       {askCover ? <p className="matrix-studio-hint" data-draft="needs-cover">{t('needCover')}</p> : null}
       {draft.notice !== undefined ? <p role="alert" className="matrix-studio-alert"><span>{draft.notice}</span></p> : null}
-    </div>
+    </section>
   )
 }
 

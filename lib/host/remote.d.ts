@@ -25,7 +25,7 @@ export declare class StudioRemote extends TypertRemoteService {
     private readonly wpsAuth;
     constructor(ctx: Context, config?: unknown);
     listWorks(): Promise<WorkList>;
-    createWork(channel: string, accountId?: string): Promise<Work>;
+    createWork(channel: string, accountId: string): Promise<Work>;
     /** Migrate a version 1 official-account pair before the roster is read. */
     private prepareAccounts;
     /**
@@ -46,7 +46,7 @@ export declare class StudioRemote extends TypertRemoteService {
      * appended as a version so the previous body can be restored. The status
      * moves from 创作中 to 待确认; a delivered work is not rewritten.
      */
-    adoptVersion(workId: string, markdown: string, label?: string): Promise<AdoptOutcome>;
+    adoptVersion(workId: string, markdown: string, label: string): Promise<AdoptOutcome>;
     /** Every stored version of one work, newest first. */
     listVersions(workId: string): Promise<VersionSummary[]>;
     /**

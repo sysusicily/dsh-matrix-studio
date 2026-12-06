@@ -62,7 +62,10 @@ function pluginOpener(ctx: Context): (() => void) | undefined {
 
 async function unwrap<T>(pending: Promise<RemoteResult<T>>): Promise<T> {
   const result = await pending
-  if (result.ok !== true) throw new Error('matrix-studio remote failed')
+  // Keep the host's reason in the message: a generic "remote failed" hides
+  // gateway faults (for example a signature the gateway cannot bind) that the
+  // panel can only surface as a failed action.
+  if (result.ok !== true) throw new Error(`matrix-studio remote failed: ${result.error.message}`)
   return result.value
 }
 
