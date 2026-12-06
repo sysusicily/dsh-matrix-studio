@@ -461,16 +461,35 @@ export const createWorkspaceCss = `
 }
 
 /* --- Canvas columns ------------------------------------------------ */
+/* The conversation is the left column; the paper and its reader frame are the
+   right one. A narrow panel keeps the paper first (see the stack rules). */
 .dsh-matrix-studio .dsh-matrix-studio-canvas {
-  grid-template-columns: minmax(0, 1.32fr) minmax(17.5rem, 0.68fr);
+  grid-template-columns: minmax(18rem, 0.8fr) minmax(0, 1.2fr);
   gap: 0.9rem;
   align-items: start;
 }
-.dsh-matrix-studio .dsh-matrix-studio-canvas-main {
+.dsh-matrix-studio .dsh-matrix-studio-canvas > .dsh-matrix-studio-talk {
+  order: 1;
+}
+.dsh-matrix-studio .dsh-matrix-studio-canvas > .dsh-matrix-studio-canvas-main {
+  order: 2;
   display: flex;
   flex-direction: column;
   gap: 0.8rem;
   min-width: 0;
+}
+.dsh-matrix-studio[data-layout="stack"] .dsh-matrix-studio-canvas {
+  grid-template-columns: minmax(0, 1fr);
+}
+.dsh-matrix-studio[data-layout="stack"] .dsh-matrix-studio-canvas > .dsh-matrix-studio-canvas-main {
+  order: 1;
+}
+.dsh-matrix-studio[data-layout="stack"] .dsh-matrix-studio-canvas > .dsh-matrix-studio-talk {
+  order: 2;
+  position: static;
+  height: auto;
+  min-height: 0;
+  max-height: none;
 }
 .dsh-matrix-studio .dsh-matrix-studio-canvas .dsh-matrix-studio-sheet {
   gap: 0;
@@ -665,61 +684,64 @@ export const createWorkspaceCss = `
   margin: 0.7rem 1rem 0;
 }
 
-/* --- Phone preview, folded away ------------------------------------ */
-.dsh-matrix-studio .dsh-matrix-studio-preview-panel {
-  margin: 0.65rem 1rem 0.35rem;
-  border: 1px solid var(--ms-paper-line);
-  border-radius: 12px;
-  background: #fbf7ed;
-}
-.dsh-matrix-studio .dsh-matrix-studio-preview-panel .dsh-matrix-studio-hint {
-  color: var(--ms-ink-3);
-}
-.dsh-matrix-studio .dsh-matrix-studio-preview-panel > summary {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  padding: 0.55rem 0.75rem;
-  list-style: none;
-  cursor: pointer;
-  border-radius: 12px;
-  transition: background-color 140ms ease;
-}
-.dsh-matrix-studio .dsh-matrix-studio-preview-panel > summary::-webkit-details-marker {
-  display: none;
-}
-.dsh-matrix-studio .dsh-matrix-studio-preview-panel > summary:hover {
-  background: #f4ecdc;
-}
-.dsh-matrix-studio .dsh-matrix-studio-preview-toggle {
+/* --- Sheet view switch --------------------------------------------- */
+/* One paper, two faces: the editable draft and the 375-wide reader frame. The
+   switch lives in the sheet head, so the frame never floats beside the paper. */
+.dsh-matrix-studio .dsh-matrix-studio-sheet-view {
   display: inline-flex;
   align-items: center;
-  gap: 0.4rem;
-  font-size: 12px;
-  font-weight: 620;
+  gap: 0.1rem;
+  padding: 0.14rem;
+  border: 1px solid #e6dcc9;
+  border-radius: 999px;
+  background: #f6f0e2;
+}
+.dsh-matrix-studio .dsh-matrix-studio-sheet-view > button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  min-height: 1.5rem;
+  padding: 0.1rem 0.62rem;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: #8b8071;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+.dsh-matrix-studio .dsh-matrix-studio-sheet-view > button:hover {
   color: var(--ms-ink);
 }
-.dsh-matrix-studio .dsh-matrix-studio-preview-toggle .dsh-matrix-studio-glyph {
+.dsh-matrix-studio .dsh-matrix-studio-sheet-view > button[aria-selected="true"] {
+  color: var(--ms-iris-ink);
+  background: #fffdf8;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 10%);
+}
+.dsh-matrix-studio .dsh-matrix-studio-sheet-view > button[data-view="preview"] .dsh-matrix-studio-glyph {
   color: var(--ms-teal);
 }
-.dsh-matrix-studio .dsh-matrix-studio-preview-chevron {
-  display: inline-flex;
-  margin-left: auto;
-  color: var(--ms-ink-3);
-  transition: transform 140ms ease;
+.dsh-matrix-studio .dsh-matrix-studio-sheet-body {
+  min-width: 0;
 }
-.dsh-matrix-studio .dsh-matrix-studio-preview-panel[open] .dsh-matrix-studio-preview-chevron {
-  transform: rotate(180deg);
+.dsh-matrix-studio .dsh-matrix-studio-sheet-body[data-sheet-view="preview"] {
+  /* The frame is exactly 375 wide; a narrower column scrolls instead of clipping. */
+  overflow-x: auto;
+  padding: 0.1rem 0.2rem 0.3rem;
+  background:
+    radial-gradient(130% 90% at 50% 0%, #f4efe5, transparent 72%),
+    #f8f3ea;
 }
-.dsh-matrix-studio .dsh-matrix-studio-preview-panel .dsh-matrix-studio-device-wrap {
-  padding: 0.1rem 0.8rem 0.9rem;
-  border-top: 1px dashed #e2d7c2;
+.dsh-matrix-studio .dsh-matrix-studio-sheet-body[data-sheet-view="preview"] .dsh-matrix-studio-device-wrap {
+  padding: 0.55rem 0.8rem 1rem;
 }
-.dsh-matrix-studio .dsh-matrix-studio-device-controls {
-  padding-top: 0.65rem;
+.dsh-matrix-studio .dsh-matrix-studio-sheet-body[data-sheet-view="preview"] .dsh-matrix-studio-device-controls {
+  padding-top: 0.35rem;
   border-top: 0;
 }
-.dsh-matrix-studio .dsh-matrix-studio-device {
+.dsh-matrix-studio .dsh-matrix-studio-sheet-body[data-sheet-view="preview"] .dsh-matrix-studio-device {
   margin: 0.4rem auto 0;
 }
 
@@ -1028,6 +1050,13 @@ export const createWorkspaceCss = `
 @media (max-width: 960px) {
   .dsh-matrix-studio .dsh-matrix-studio-canvas {
     grid-template-columns: minmax(0, 1fr);
+  }
+  /* One column: the paper stays on top, so a long transcript never buries it. */
+  .dsh-matrix-studio .dsh-matrix-studio-canvas > .dsh-matrix-studio-canvas-main {
+    order: 1;
+  }
+  .dsh-matrix-studio .dsh-matrix-studio-canvas > .dsh-matrix-studio-talk {
+    order: 2;
   }
   .dsh-matrix-studio .dsh-matrix-studio-talk {
     position: static;

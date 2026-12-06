@@ -49,7 +49,11 @@ describe('plugin package', () => {
     expect(entry).toContain("name: 'main'")
     expect(entry).toContain('PANEL_ID')
     expect(entry).not.toContain('conversation.view')
-    expect(entry).not.toContain('sessionId')
+    // The panel still mounts with no chat session: a work's conversation is
+    // minted on demand, and a host without the Session service only leaves the
+    // work unbound instead of failing the create.
+    expect(entry).toContain('createSession')
+    expect(entry).toContain('MIRROR_SERVICES')
     const client = sources(join(process.cwd(), 'src/shell')).join('\n')
     expect(client).not.toMatch(/from ['"]\.\.\/host/)
     expect(client).not.toMatch(/node:(?:fs|http|https|net|child_process)/)

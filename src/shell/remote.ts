@@ -32,8 +32,8 @@ function strictCodec(typeSymbol: string, parse: (value: unknown) => unknown): Ty
 declare module '@deepseek-ai/dsh-typert-protocol' {
   interface TypertRemoteMap {
     'studio/listWorks'(signal?: AbortSignal): Promise<RemoteResult<WorkList>>
-    'studio/createWork'(channel: string, accountId: string, signal?: AbortSignal): Promise<RemoteResult<Work>>
-    'studio/ensureSession'(workId: string, signal?: AbortSignal): Promise<RemoteResult<Work>>
+    'studio/createWork'(channel: string, accountId: string, sessionId: string, signal?: AbortSignal): Promise<RemoteResult<Work>>
+    'studio/ensureSession'(workId: string, sessionId: string, signal?: AbortSignal): Promise<RemoteResult<Work>>
     'studio/addEvidence'(workId: string, evidence: Evidence, signal?: AbortSignal): Promise<RemoteResult<Work>>
     'studio/saveBrief'(workId: string, brief: BriefInput, signal?: AbortSignal): Promise<RemoteResult<Work>>
     'studio/adoptVersion'(
@@ -44,7 +44,7 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
     ): Promise<RemoteResult<AdoptOutcome>>
     'studio/listVersions'(workId: string, signal?: AbortSignal): Promise<RemoteResult<VersionSummary[]>>
     'studio/getVersion'(workId: string, n: number, signal?: AbortSignal): Promise<RemoteResult<VersionView>>
-    'studio/copyWork'(workId: string, signal?: AbortSignal): Promise<RemoteResult<Work>>
+    'studio/copyWork'(workId: string, sessionId: string, signal?: AbortSignal): Promise<RemoteResult<Work>>
     'studio/cachedToolStatus'(signal?: AbortSignal): Promise<RemoteResult<ToolStatusReport | undefined>>
     'studio/addMaterial'(
       workId: string,
@@ -228,6 +228,7 @@ export const studioRemote: TypertRemoteContribution = {
     parameters: [
       { name: 'channel', wire: 'channel', source: 'json', codec: stringCodec },
       { name: 'accountId', wire: 'accountId', source: 'json', codec: stringCodec },
+      { name: 'sessionId', wire: 'sessionId', source: 'json', codec: stringCodec },
     ],
     cancellation: { parameter: 'signal' },
     result: identity('dsh-matrix-studio#Work'),
@@ -239,6 +240,7 @@ export const studioRemote: TypertRemoteContribution = {
     invocation: { kind: 'direct' },
     parameters: [
       { name: 'workId', wire: 'workId', source: 'json', codec: stringCodec },
+      { name: 'sessionId', wire: 'sessionId', source: 'json', codec: stringCodec },
     ],
     cancellation: { parameter: 'signal' },
     result: identity('dsh-matrix-studio#Work'),
@@ -310,6 +312,7 @@ export const studioRemote: TypertRemoteContribution = {
     invocation: { kind: 'direct' },
     parameters: [
       { name: 'workId', wire: 'workId', source: 'json', codec: stringCodec },
+      { name: 'sessionId', wire: 'sessionId', source: 'json', codec: stringCodec },
     ],
     cancellation: { parameter: 'signal' },
     result: identity('dsh-matrix-studio#Work'),

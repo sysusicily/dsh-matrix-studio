@@ -13,7 +13,11 @@ export declare class WorkStore {
     readonly worksDir: string | undefined;
     constructor(worksDir: string | undefined);
     list(): Promise<WorkList>;
-    create(channel: ChannelId, accountId?: string): Promise<Work>;
+    /**
+     * Save one new work. The session is optional: a host that cannot mint one
+     * still keeps the work, and the conversation is bound later.
+     */
+    create(channel: ChannelId, accountId?: string, sessionId?: string): Promise<Work>;
     /**
      * Append evidence and keep every block revision. The file is written only
      * after the stored work is read, so a stale id does not invent a work.

@@ -7,7 +7,7 @@ import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import type { ChannelId } from '../shared/domain.js'
 import type { AdapterOutcome } from '../shared/adapter.js'
 import type { AcceptOutcome, Selection, TurnResult } from '../shared/patch.js'
-import { WorkStoreError, createWorkId, newWork, withAccount, withBlocks, withBrief, withSession, withSources, withStatus, type BriefInput, type Evidence, type Patch, type Work, type WorkList } from '../shared/work.js'
+import { WorkStoreError, assertSessionId, createWorkId, newWork, withAccount, withBlocks, withBrief, withSession, withSources, withStatus, type BriefInput, type Evidence, type Patch, type Work, type WorkList } from '../shared/work.js'
 import { markdownToBlocks } from '../shared/markdown-blocks.js'
 import type { AdoptOutcome, VersionSummary, VersionView } from '../shared/version.js'
 import type { MaterialOutcome, MaterialRequest } from '../shared/material.js'
@@ -35,7 +35,7 @@ import { runStyleProbe } from './style-probe.js'
 import type { StyleCertificate, StyleProbeResult } from '../shared/style-certificate.js'
 import { createFetchHttp } from '../modules/media/channels/wx/http.js'
 import { accountDirectoryFor } from './wx-directory.js'
-import { openSession, registerPatchTool } from './session.js'
+import { registerPatchTool, tryOpenSession } from './session.js'
 import { readWork, saveWork, WorkStore } from './store.js'
 import { turnFromPayload, unavailableTurn } from './turn.js'
 
@@ -133,6 +133,21 @@ function asChannel(value: string): ChannelId {
   throw new WorkStoreError('invalid channel')
 }
 
+/**
+ * A session id the work may store, or undefined for the empty string the
+ * gateway sends when the Client could not mint one. A malformed id is treated
+ * as absent rather than failing the whole write.
+ */
+function usableSessionId(value: string): string | undefined {
+  const trimmed = typeof value === 'string' ? value.trim() : ''
+  if (trimmed.length === 0) return undefined
+  try {
+    return assertSessionId(trimmed)
+  } catch {
+    return undefined
+  }
+}
+
 export class StudioRemote extends TypertRemoteService {
   readonly store: WorkStore
   readonly profileDir: string | undefined
@@ -173,10 +188,9 @@ export class StudioRemote extends TypertRemoteService {
   }
 
   @Remote
-  async createWork(channel: string, accountId: string): Promise<Work> {
-    const sessionId = openSession(this.ctx)
-    // The typert gateway parses the source signature, so this parameter cannot
-    // carry a default. The client sends '' when no account is chosen.
+  async createWork(channel: string, accountId: string, sessionId: string): Promise<Work> {
+    // The typert gateway parses the source signature, so these parameters cannot
+    // carry defaults. The client sends '' when no account or session is chosen.
     const id = typeof accountId === 'string' ? accountId.trim() : ''
     const account = id.length > 0 ? id : undefined
     if (channel === 'wx' && this.profileDir !== undefined) {
@@ -187,8 +201,19 @@ export class StudioRemote extends TypertRemoteService {
         throw new WorkStoreError('invalid account')
       }
     }
-    const work = await this.store.create(asChannel(channel), channel === 'wx' ? account : undefined)
-    return this.store.attachSession(work.id, sessionId)
+    const given = usableSessionId(sessionId)
+    const work = await this.store.create(
+      asChannel(channel),
+      channel === 'wx' ? account : undefined,
+      given,
+    )
+    if (given !== undefined) return work
+    // Hosts that still mint a blank session from the store get one; a session
+    // the Client already created arrives above. Neither failing leaves the
+    // saved work behind — the page binds a conversation when one is in hand.
+    const minted = tryOpenSession(this.ctx)
+    if (minted === undefined) return work
+    return this.store.attachSession(work.id, minted).catch(() => work)
   }
 
   /** Migrate a version 1 official-account pair before the roster is read. */
@@ -199,14 +224,18 @@ export class StudioRemote extends TypertRemoteService {
 
   /**
    * Bind a session onto a work that was saved before binding existed.
-   * A work that already has an id is returned unchanged, so a restart does not mint a replacement log.
+   * The Client names the conversation it minted; older hosts still mint one
+   * from the store. A work that already has an id is returned unchanged, so a
+   * restart does not mint a replacement log.
    */
   @Remote
-  async ensureSession(workId: string): Promise<Work> {
+  async ensureSession(workId: string, sessionId: string): Promise<Work> {
     if (this.store.worksDir === undefined) throw new WorkStoreError('no-profile')
     const current = await readWork(this.store.worksDir, workId)
     if (current.sessionId !== undefined) return current
-    return this.store.attachSession(workId, openSession(this.ctx))
+    const given = usableSessionId(sessionId) ?? tryOpenSession(this.ctx)
+    if (given === undefined) throw new WorkStoreError('no-session')
+    return this.store.attachSession(workId, given)
   }
 
   @Remote
@@ -523,7 +552,7 @@ export class StudioRemote extends TypertRemoteService {
    * status returns to 创作中 and no session or receipt is carried over.
    */
   @Remote
-  async copyWork(workId: string): Promise<Work> {
+  async copyWork(workId: string, sessionId: string): Promise<Work> {
     const dir = this.store.worksDir
     if (dir === undefined) throw new WorkStoreError('no-profile')
     const current = await readWork(dir, workId)
@@ -537,7 +566,10 @@ export class StudioRemote extends TypertRemoteService {
     if (current.sources !== undefined && this.profileDir !== undefined) {
       await this.duplicateSnapshots(current.id, copy.id)
     }
-    return saveWork(dir, withSession(withAccountCopy, openSession(this.ctx)))
+    // Same rule as createWork: a conversation the Client minted, an older
+    // host's mint, or none — the copy is saved either way.
+    const given = usableSessionId(sessionId) ?? tryOpenSession(this.ctx)
+    return saveWork(dir, given === undefined ? withAccountCopy : withSession(withAccountCopy, given))
   }
 
   /** Copy every snapshot body of one work into another work's directory. */

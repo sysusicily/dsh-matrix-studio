@@ -25,14 +25,16 @@ export declare class StudioRemote extends TypertRemoteService {
     private readonly wpsAuth;
     constructor(ctx: Context, config?: unknown);
     listWorks(): Promise<WorkList>;
-    createWork(channel: string, accountId: string): Promise<Work>;
+    createWork(channel: string, accountId: string, sessionId: string): Promise<Work>;
     /** Migrate a version 1 official-account pair before the roster is read. */
     private prepareAccounts;
     /**
      * Bind a session onto a work that was saved before binding existed.
-     * A work that already has an id is returned unchanged, so a restart does not mint a replacement log.
+     * The Client names the conversation it minted; older hosts still mint one
+     * from the store. A work that already has an id is returned unchanged, so a
+     * restart does not mint a replacement log.
      */
-    ensureSession(workId: string): Promise<Work>;
+    ensureSession(workId: string, sessionId: string): Promise<Work>;
     addEvidence(workId: string, evidence: Evidence): Promise<Work>;
     /**
      * Store the topic card's content. Only the topic is required; omitted fields
@@ -108,7 +110,7 @@ export declare class StudioRemote extends TypertRemoteService {
      * touching its receipt. Blocks and material references come along; the
      * status returns to 创作中 and no session or receipt is carried over.
      */
-    copyWork(workId: string): Promise<Work>;
+    copyWork(workId: string, sessionId: string): Promise<Work>;
     /** Copy every snapshot body of one work into another work's directory. */
     private duplicateSnapshots;
     /**

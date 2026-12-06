@@ -212,13 +212,13 @@ describe('creation canvas', () => {
       quote: '洗碗机难用，常常是尺寸和碗型没对上。',
       revision: 1,
     })
-    expect(view.host.querySelector('[data-role="user"]')?.getAttribute('data-block-id')).toBe('p1')
+    expect(view.host.querySelector('[data-role="user"]')?.getAttribute('data-line-block')).toBe('p1')
     await click(buttonNamed(view.host, '清除'))
     expect(view.host.querySelector('[data-selection="none"]')).toBeTruthy()
     await click(buttonNamed(view.host, '调整这段'))
     await flush()
     expect(seen[1]).toBeUndefined()
-    expect(view.host.querySelectorAll('[data-role="user"]')[1]?.getAttribute('data-block-id')).toBe('')
+    expect(view.host.querySelectorAll('[data-role="user"]')[1]?.getAttribute('data-line-block')).toBe('')
     expect(view.host.querySelector('[data-role="assistant"]')?.textContent).toBe('先看水槽。')
     expect(view.host.querySelector('[data-block-id="p1"]')?.getAttribute('data-revision')).toBe('1')
     expect(api.works[0].blocks.find(block => block.id === 'p1')?.text).toContain('尺寸和碗型')

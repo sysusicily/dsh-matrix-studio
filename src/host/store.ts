@@ -121,11 +121,16 @@ export class WorkStore {
     return listWorks(this.worksDir)
   }
 
-  async create(channel: ChannelId, accountId?: string): Promise<Work> {
+  /**
+   * Save one new work. The session is optional: a host that cannot mint one
+   * still keeps the work, and the conversation is bound later.
+   */
+  async create(channel: ChannelId, accountId?: string, sessionId?: string): Promise<Work> {
     if (!channelCreatable(channel)) throw new WorkStoreError('domain-disabled')
     if (this.worksDir === undefined) throw new WorkStoreError('no-profile')
     const work = newWork(channel)
-    return saveWork(this.worksDir, accountId !== undefined ? withAccount(work, accountId) : work)
+    const withOwner = accountId !== undefined ? withAccount(work, accountId) : work
+    return saveWork(this.worksDir, sessionId !== undefined ? withSession(withOwner, sessionId) : withOwner)
   }
 
   /**

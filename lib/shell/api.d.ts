@@ -16,9 +16,15 @@ export interface StudioApi {
      * object is built. Undefined means the canvas uses its offline path.
      */
     readonly mirror?: import('./mirror-port.js').MirrorPort | undefined;
-    createWork(channel: ChannelId, accountId?: string): Promise<Work>;
+    createWork(channel: ChannelId, accountId?: string, sessionId?: string): Promise<Work>;
+    /**
+     * Mint the work's conversation through the host Session service and return
+     * its id. Absent, or answering undefined, means the work stays unbound and
+     * the canvas uses its offline path.
+     */
+    createSession?(): Promise<string | undefined>;
     /** Bind a harness session when this work does not have one yet. The transcript stays on the host. */
-    ensureSession(workId: string): Promise<Work>;
+    ensureSession(workId: string, sessionId?: string): Promise<Work>;
     /** Attach one evidence record. Block text and revision stay as stored. */
     addEvidence(workId: string, evidence: Evidence): Promise<Work>;
     /** Store the topic card. Only the topic is required; omitted fields are dropped. */
@@ -35,7 +41,7 @@ export interface StudioApi {
     /** One stored version, read-only, for the canvas to show without touching the body. */
     getVersion(workId: string, n: number): Promise<VersionView>;
     /** Copy a delivered work into a fresh 创作中 work, keeping blocks, brief, and sources. */
-    copyWork(workId: string): Promise<Work>;
+    copyWork(workId: string, sessionId?: string): Promise<Work>;
     /** The last tool report, so the Sources page paints before it rechecks. */
     cachedToolStatus(): Promise<ToolStatusReport | undefined>;
     /**

@@ -112,19 +112,27 @@ export interface StudioProps {
 type StudioInjected = { t: Translate } & StudioApi
 
 /** Centre page. The slot passes locale `t` and the remote methods; a session id is not required. */
-export function StudioMain({
-  t, listWorks, createWork, ensureSession, addEvidence, saveBrief, adoptVersion, listVersions, getVersion, copyWork,
-  cachedToolStatus, restoreVersion,
-  addMaterial, removeMaterial, listMaterials, resolveLink, toolStatus, renameWork, deleteWork, acceptPatch, completeTurn, callAdapter,
-}: StudioInjected): ReactNode {
+export function StudioMain(injected: StudioInjected): ReactNode {
+  const {
+    t, listWorks, createWork, createSession, ensureSession, addEvidence, saveBrief, adoptVersion, listVersions, getVersion, copyWork,
+    cachedToolStatus, restoreVersion,
+    addMaterial, removeMaterial, listMaterials, resolveLink, toolStatus, renameWork, deleteWork, acceptPatch, completeTurn, callAdapter,
+  } = injected
+  const latest = useRef(injected)
+  latest.current = injected
   const api = useMemo<StudioApi>(
     () => ({
-      listWorks, createWork, ensureSession, addEvidence, saveBrief, adoptVersion, listVersions, getVersion, copyWork,
+      // The mirror and the plugin opener are read through the latest injected
+      // object: both are optional and settle after the panel mounts, so a
+      // snapshot taken here would freeze them at their first, empty answer.
+      get mirror() { return latest.current.mirror },
+      get openPlugins() { return latest.current.openPlugins },
+      listWorks, createWork, createSession, ensureSession, addEvidence, saveBrief, adoptVersion, listVersions, getVersion, copyWork,
       cachedToolStatus, restoreVersion,
       addMaterial, removeMaterial, listMaterials, resolveLink, toolStatus, renameWork, deleteWork, acceptPatch, completeTurn, callAdapter,
     }),
     [
-      listWorks, createWork, ensureSession, addEvidence, saveBrief, adoptVersion, listVersions, getVersion, copyWork,
+      listWorks, createWork, createSession, ensureSession, addEvidence, saveBrief, adoptVersion, listVersions, getVersion, copyWork,
       cachedToolStatus, restoreVersion,
       addMaterial, removeMaterial, listMaterials, resolveLink, toolStatus, renameWork, deleteWork, acceptPatch, completeTurn, callAdapter,
     ],
@@ -208,15 +216,24 @@ export function Studio({ t, api, host, width, entries }: StudioProps): ReactNode
   useEffect(() => {
     if (unboundId === undefined) return
     let cancel = false
-    void api.ensureSession(unboundId).then(next => {
-      if (cancel || next.sessionId === undefined) return
-      const bound = next.sessionId
-      setWorks(current => current.map(item => (
-        item.id === next.id && item.sessionId === undefined ? { ...item, sessionId: bound } : item
-      )))
-    }, () => {
-      if (!cancel) setNotice(t('sessionMissing'))
-    })
+    void (async () => {
+      // The Client Session service mints the conversation; a host without one
+      // answers nothing and the page shows the missing-session notice instead.
+      const created = api.createSession === undefined
+        ? undefined
+        : await api.createSession().catch(() => undefined)
+      if (cancel) return
+      try {
+        const next = await api.ensureSession(unboundId, created)
+        if (cancel || next.sessionId === undefined) return
+        const bound = next.sessionId
+        setWorks(current => current.map(item => (
+          item.id === next.id && item.sessionId === undefined ? { ...item, sessionId: bound } : item
+        )))
+      } catch {
+        if (!cancel) setNotice(t('sessionMissing'))
+      }
+    })()
     return () => { cancel = true }
   }, [api, unboundId, t])
 
@@ -370,7 +387,13 @@ export function Studio({ t, api, host, width, entries }: StudioProps): ReactNode
           return
         }
       }
-      const work = await api.createWork(channel, channel === 'wx' ? accountId : undefined)
+      // Mint the conversation before the work is written, so the creation page
+      // opens with a session to talk to. A host that cannot mint one still gets
+      // the work; the page then offers to bind a conversation on its own.
+      const sessionId = api.createSession === undefined
+        ? undefined
+        : await api.createSession().catch(() => undefined)
+      const work = await api.createWork(channel, channel === 'wx' ? accountId : undefined, sessionId)
       setWorks(current => [...current, work])
       setSelectedId(work.id)
       setEditingId(undefined)
@@ -601,7 +624,10 @@ export function Studio({ t, api, host, width, entries }: StudioProps): ReactNode
   async function copyWork(workId: string): Promise<void> {
     setNotice(undefined)
     try {
-      const copy = await api.copyWork(workId)
+      const sessionId = api.createSession === undefined
+        ? undefined
+        : await api.createSession().catch(() => undefined)
+      const copy = await api.copyWork(workId, sessionId)
       setWorks(current => [copy, ...current])
       setSelectedId(copy.id)
       setCanvasOpen(true)
@@ -614,7 +640,10 @@ export function Studio({ t, api, host, width, entries }: StudioProps): ReactNode
   async function rebuildSession(workId: string): Promise<void> {
     setNotice(undefined)
     try {
-      const next = await api.ensureSession(workId)
+      const sessionId = api.createSession === undefined
+        ? undefined
+        : await api.createSession().catch(() => undefined)
+      const next = await api.ensureSession(workId, sessionId)
       replaceWork(next)
     } catch {
       setNotice(t('turnFailed'))

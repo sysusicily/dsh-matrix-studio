@@ -534,6 +534,66 @@ describe('studio shell', () => {
     expect(fetchSpy).not.toHaveBeenCalled()
   })
 
+  it('opens the creation page with the session the panel minted for the work', async () => {
+    const base = memoryApi()
+    const seen: (string | undefined)[] = []
+    const api = {
+      ...base,
+      async createSession() { return 'session-client-7' },
+      async createWork(channel: ChannelId, _accountId?: string, sessionId?: string) {
+        seen.push(sessionId)
+        return base.createWork(channel)
+      },
+    }
+    const view = mount(<Studio t={translate('zh')} api={api} width={900} />)
+    roots.push(view.root)
+    await flush()
+    await click(buttonNamed(view.host, '新作品'))
+    // The work's conversation comes from the Client Session service; the host
+    // stores that id instead of minting one it can no longer mint.
+    expect(seen).toEqual(['session-client-7'])
+    expect(view.host.querySelector('[data-page="create"] [data-brief]')).toBeTruthy()
+    expect(view.host.textContent).not.toContain('这篇作品没有保存')
+  })
+
+  it('passes the mint and the late mirror through the slot face', async () => {
+    // The centre panel is mounted with the slot's `inject()` answer spread as
+    // props, so anything the face forgets to pass never reaches the panel. The
+    // session mint and the mirror both arrive from client services, not from
+    // the remote namespace, and both are easy to drop here.
+    const base = memoryApi()
+    const seen: (string | undefined)[] = []
+    const minted = vi.fn(async () => 'session-slot-1')
+    const face = {
+      t: translate('zh'),
+      ...base,
+      createSession: minted,
+      async createWork(channel: ChannelId, _accountId?: string, sessionId?: string) {
+        seen.push(sessionId)
+        return base.createWork(channel)
+      },
+    }
+    const view = mount(<StudioMain {...face} />)
+    roots.push(view.root)
+    await flush()
+    await click(buttonNamed(view.host, '新作品'))
+    expect(minted).toHaveBeenCalledTimes(1)
+    expect(seen).toEqual(['session-slot-1'])
+    expect(view.host.querySelector('[data-page="create"] [data-brief]')).toBeTruthy()
+  })
+
+  it('keeps the new work when the host cannot mint a session at all', async () => {
+    const base = memoryApi()
+    const api = { ...base, createSession: async () => undefined }
+    const view = mount(<Studio t={translate('zh')} api={api} width={900} />)
+    roots.push(view.root)
+    await flush()
+    await click(buttonNamed(view.host, '新作品'))
+    expect(base.works.map(work => work.id)).toEqual(['made-1'])
+    expect(view.host.querySelector('[data-page="create"] [data-brief]')).toBeTruthy()
+    expect(view.host.textContent).not.toContain('这篇作品没有保存')
+  })
+
   it('leaves the work table off the config page', async () => {
     const work = newWork('xhs', 'work1', '先量水槽')
     work.blocks = [createBlock('block1', 'paragraph', '原文')]

@@ -22,11 +22,24 @@ afterEach(async () => {
 })
 
 describe('one session per work', () => {
-  it('refuses to invent a session id when the host has no session service', async () => {
+  it('keeps a work the host cannot bind a session to, instead of refusing to save it', async () => {
     const profile = await tempProfile()
     const remote = apply(new Context(), { profileDir: profile })
-    await expect(remote.createWork('xhs')).rejects.toThrow(/no-session/)
-    expect(await remote.listWorks()).toEqual({ works: [], errors: [] })
+    // The store shortcut is gone from current hosts: creation must still land,
+    // and the Client binds the conversation later.
+    const created = await remote.createWork('xhs', '', '')
+    expect(created.sessionId).toBeUndefined()
+    const listed = await remote.listWorks()
+    expect(listed.works.map(work => work.id)).toEqual([created.id])
+    await expect(remote.ensureSession(created.id, '')).rejects.toThrow(/no-session/)
+  })
+
+  it('stores a session id the Client minted', async () => {
+    const profile = await tempProfile()
+    const remote = apply(new Context(), { profileDir: profile })
+    const created = await remote.createWork('xhs', '', 'session-client-1')
+    expect(created.sessionId).toBe('session-client-1')
+    expect(remote.ctx.get('sessions', false)).toBeUndefined()
   })
 
   it('stores only the session id and shows that same id after a new host starts', async () => {

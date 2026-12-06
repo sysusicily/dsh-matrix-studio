@@ -70,6 +70,20 @@ async function unwrap<T>(pending: Promise<RemoteResult<T>>): Promise<T> {
 }
 
 /**
+ * The slice of the Client Session service that mints a conversation.
+ * Described structurally because this plugin does not depend on the session
+ * controller package; a host without it leaves works unbound.
+ */
+interface ConversationsLike {
+  create(opts?: {
+    workspaceId?: string
+    cwd?: string
+    sessionId?: string
+    agentPreset?: string
+  }): Promise<string>
+}
+
+/**
  * Register the sidebar row and the centre panel.
  * @param ctx - browser plugin context.
  */
@@ -84,17 +98,36 @@ export async function apply(ctx: Context): Promise<void> {
      * injection may settle after this object is built.
      */
     let mirror: MirrorPort | undefined
+    /**
+     * The Client Session service, which is how a work's conversation is minted:
+     * the store-side shortcut this plugin used before is gone. Absent on a host
+     * without sessions, where the work is saved unbound instead.
+     */
+    let conversations: ConversationsLike | undefined
     studioCtx.inject(MIRROR_SERVICES, (mirrorCtx) => {
-      mirror = createMirrorPort(mirrorCtx.get('sessions', false) as SessionsLike | undefined)
+      const sessions = mirrorCtx.get('sessions', false) as (SessionsLike & ConversationsLike) | undefined
+      mirror = createMirrorPort(sessions)
+      conversations = sessions
     })
     const api: StudioApi = {
       get mirror() { return mirror },
       get openPlugins() { return pluginOpener(studioCtx) },
       listWorks: () => unwrap(studioCtx.remote.studio.listWorks()),
-      createWork: (channel: ChannelId, accountId?: string) => (
-        unwrap<Work>(studioCtx.remote.studio.createWork(channel, accountId ?? ''))
+      createWork: (channel: ChannelId, accountId?: string, sessionId?: string) => (
+        unwrap<Work>(studioCtx.remote.studio.createWork(channel, accountId ?? '', sessionId ?? ''))
       ),
-      ensureSession: (workId: string) => unwrap<Work>(studioCtx.remote.studio.ensureSession(workId)),
+      createSession: async () => {
+        const sessions = conversations
+        if (sessions?.create === undefined) return undefined
+        try {
+          return await sessions.create()
+        } catch {
+          return undefined
+        }
+      },
+      ensureSession: (workId: string, sessionId?: string) => (
+        unwrap<Work>(studioCtx.remote.studio.ensureSession(workId, sessionId ?? ''))
+      ),
       addEvidence: (workId: string, evidence: Evidence) => (
         unwrap<Work>(studioCtx.remote.studio.addEvidence(workId, evidence))
       ),
@@ -108,7 +141,9 @@ export async function apply(ctx: Context): Promise<void> {
       getVersion: (workId: string, n: number) => (
         unwrap<VersionView>(studioCtx.remote.studio.getVersion(workId, n))
       ),
-      copyWork: (workId: string) => unwrap<Work>(studioCtx.remote.studio.copyWork(workId)),
+      copyWork: (workId: string, sessionId?: string) => (
+        unwrap<Work>(studioCtx.remote.studio.copyWork(workId, sessionId ?? ''))
+      ),
       cachedToolStatus: () => unwrap<ToolStatusReport | undefined>(studioCtx.remote.studio.cachedToolStatus()),
       restoreVersion: (workId: string, n: number) => (
         unwrap<AdoptOutcome>(studioCtx.remote.studio.restoreVersion(workId, n))

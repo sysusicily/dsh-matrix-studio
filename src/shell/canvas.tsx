@@ -205,6 +205,8 @@ export function CreationCanvas({
   const [pending, setPending] = useState<Patch[]>([])
   const [notice, setNotice] = useState<string | undefined>(undefined)
   const [sending, setSending] = useState(false)
+  /** Which face the paper shows: the editable draft, or the 375-wide reader frame. */
+  const [sheetView, setSheetView] = useState<'draft' | 'preview'>('draft')
   if (work.id !== boundId) {
     setBoundId(work.id)
     setSelectedId(undefined)
@@ -212,6 +214,7 @@ export function CreationCanvas({
     setLines([])
     setPending([])
     setNotice(undefined)
+    setSheetView('draft')
   }
   // "Start writing" on the topic card: the live column sends on its own, and the
   // offline form puts the same instruction in the composer so the click is never
@@ -282,17 +285,104 @@ export function CreationCanvas({
   }
 
   const chars = work.blocks.reduce((sum, block) => sum + [...block.text.trim()].length, 0)
+  // Only a WeChat article has a reader frame to preview; elsewhere the paper is
+  // the only face, so the switch is not offered.
+  const canPreview = work.channel === 'wx'
+  const view = canPreview && sheetView === 'preview' ? 'preview' : 'draft'
+  // The conversation is the left column and the paper is the right one. In a
+  // stacked (narrow) panel the paper stays first, so the draft is not pushed
+  // below a long transcript; the stylesheet flips the order there.
+  const talk = mirror !== undefined && work.sessionId !== undefined && work.sessionId.length > 0 ? (
+    <LiveTalk
+      t={t}
+      work={work}
+      port={mirror}
+      buildPrompt={buildPrompt ?? (instruction => briefPrompt(work.brief, { instruction }))}
+      selectionQuote={quote?.quote}
+      {...(quote !== undefined ? { selection: quote } : {})}
+      onClearSelection={clearSelection}
+      {...(onAdopt !== undefined ? { onAdopt } : {})}
+      {...(onRebuildSession !== undefined ? { onRebuild: onRebuildSession } : {})}
+      {...(versions !== undefined ? { nextVersion: (versions[0]?.n ?? 0) + 1 } : {})}
+      {...(currentVersion !== undefined ? { currentVersion } : {})}
+      {...(materialChars !== undefined ? { materialChars } : {})}
+      {...(materialKey !== undefined ? { materialKey } : {})}
+      {...(startSignal !== undefined ? { startSignal } : {})}
+      {...(startInstruction !== undefined ? { startInstruction } : {})}
+    />
+  ) : (
+    <form className="dsh-matrix-studio-talk" aria-label={t('talk')} onSubmit={event => { void send(event) }} data-talk="offline">
+      <p className="dsh-matrix-studio-hint" data-bound-session={work.sessionId ?? ''}>
+        {work.sessionId === undefined ? t('sessionMissing') : t('boundSession', { id: work.sessionId })}
+      </p>
+      <div className="dsh-matrix-studio-transcript" aria-label={t('transcript')}>
+        {lines.map((line, index) => (
+          <p
+            key={`${line.role}-${index}`}
+            data-role={line.role}
+            data-line-block={line.selection?.blockId ?? ''}
+            data-line-revision={line.selection !== undefined ? String(line.selection.revision) : ''}
+            data-line-quote={line.selection?.quote ?? ''}
+          >
+            {line.text}
+          </p>
+        ))}
+      </div>
+      {quote !== undefined ? (
+        <span className="dsh-matrix-studio-quote" data-selection={quote.blockId} data-revision={quote.revision} data-quote={quote.quote}>
+          <span>{quote.quote}</span>
+          <button type="button" onClick={clearSelection}>{t('clearSelection')}</button>
+        </span>
+      ) : (
+        <span className="dsh-matrix-studio-hint" data-selection="none">{t('noBlockSelected')}</span>
+      )}
+      <label className="dsh-matrix-studio-ask">
+        <span>{t('askBlock')}</span>
+        <textarea
+          aria-label={t('askBlock')}
+          placeholder={t('askPlaceholder')}
+          rows={3}
+          value={draft}
+          onChange={event => { setDraft(event.target.value) }}
+        />
+      </label>
+      <div className="dsh-matrix-studio-actions">
+        <button type="submit" className="dsh-matrix-studio-primary" disabled={sending}>{t('sendTurn')}</button>
+      </div>
+      {notice !== undefined ? <p role="alert" className="dsh-matrix-studio-alert"><span>{notice}</span></p> : null}
+    </form>
+  )
   return (
-    <div className="dsh-matrix-studio-canvas">
+    <div className="dsh-matrix-studio-canvas" data-canvas="open">
+      {talk}
       <div className="dsh-matrix-studio-canvas-main">
         {brief}
         <article className="dsh-matrix-studio-sheet" aria-label={t('draft')}>
           <div className="dsh-matrix-studio-sheet-head">
             <div className="dsh-matrix-studio-sheet-title">
-              <span className="dsh-matrix-studio-eyebrow">
-                <Glyph name="file" size={12} />
-                {t('draft')}
-              </span>
+              <div className="dsh-matrix-studio-sheet-view" role="tablist" aria-label={t('viewSwitch')}>
+                <button
+                  type="button"
+                  role="tab"
+                  data-view="draft"
+                  aria-selected={view === 'draft'}
+                  onClick={() => { setSheetView('draft') }}
+                >
+                  <Glyph name="file" size={12} />{t('draft')}
+                </button>
+                {canPreview ? (
+                  <button
+                    type="button"
+                    role="tab"
+                    data-view="preview"
+                    aria-selected={view === 'preview'}
+                    title={t('previewToggleHint')}
+                    onClick={() => { setSheetView('preview') }}
+                  >
+                    <Glyph name="phone" size={12} />{t('previewToggle')}
+                  </button>
+                ) : null}
+              </div>
               {chars > 0 ? <span className="dsh-matrix-studio-sheet-count">{t('workChars', { n: chars })}</span> : null}
             </div>
             {actions}
@@ -311,25 +401,8 @@ export function CreationCanvas({
               onCompare={onCompareVersion}
             />
           ) : null}
-          <Note
-            t={t}
-            work={work}
-            arranged={arranged}
-            selectedId={reading === undefined ? quote?.blockId : undefined}
-            pending={reading === undefined ? pending : []}
-            onChoose={reading === undefined ? choose : () => undefined}
-            onAccept={accept}
-            onReject={reject}
-            {...(reading !== undefined ? { readonlyBlocks: reading } : {})}
-          />
-          {diff !== undefined ? <VersionDiff t={t} rows={[...diff]} /> : null}
-          {work.channel === 'wx' ? (
-            <details className="dsh-matrix-studio-preview-panel" data-preview-panel="">
-              <summary>
-                <span className="dsh-matrix-studio-preview-toggle"><Glyph name="file" size={13} />{t('previewToggle')}</span>
-                <span className="dsh-matrix-studio-hint">{t('previewToggleHint')}</span>
-                <span className="dsh-matrix-studio-preview-chevron" aria-hidden="true"><Glyph name="chevron" size={12} /></span>
-              </summary>
+          <div className="dsh-matrix-studio-sheet-body" data-sheet-view={view} role="tabpanel">
+            {view === 'preview' ? (
               <PhonePreview
                 t={t}
                 title={title}
@@ -337,8 +410,23 @@ export function CreationCanvas({
                 {...(previewTheme === undefined ? {} : { theme: previewTheme })}
                 {...(linksKept === undefined ? {} : { linksKept })}
               />
-            </details>
-          ) : null}
+            ) : (
+              <>
+                <Note
+                  t={t}
+                  work={work}
+                  arranged={arranged}
+                  selectedId={reading === undefined ? quote?.blockId : undefined}
+                  pending={reading === undefined ? pending : []}
+                  onChoose={reading === undefined ? choose : () => undefined}
+                  onAccept={accept}
+                  onReject={reject}
+                  {...(reading !== undefined ? { readonlyBlocks: reading } : {})}
+                />
+                {diff !== undefined ? <VersionDiff t={t} rows={[...diff]} /> : null}
+              </>
+            )}
+          </div>
           {work.evidence.length > 0 ? (
             <div className="dsh-matrix-studio-evidence-block">
               <h3>{t('evidence')}</h3>
@@ -357,66 +445,6 @@ export function CreationCanvas({
           ) : null}
         </article>
       </div>
-      {mirror !== undefined && work.sessionId !== undefined && work.sessionId.length > 0 ? (
-        <LiveTalk
-          t={t}
-          work={work}
-          port={mirror}
-          buildPrompt={buildPrompt ?? (instruction => briefPrompt(work.brief, { instruction }))}
-          selectionQuote={quote?.quote}
-          {...(quote !== undefined ? { selection: quote } : {})}
-          onClearSelection={clearSelection}
-          {...(onAdopt !== undefined ? { onAdopt } : {})}
-          {...(onRebuildSession !== undefined ? { onRebuild: onRebuildSession } : {})}
-          {...(versions !== undefined ? { nextVersion: (versions[0]?.n ?? 0) + 1 } : {})}
-          {...(currentVersion !== undefined ? { currentVersion } : {})}
-          {...(materialChars !== undefined ? { materialChars } : {})}
-          {...(materialKey !== undefined ? { materialKey } : {})}
-          {...(startSignal !== undefined ? { startSignal } : {})}
-          {...(startInstruction !== undefined ? { startInstruction } : {})}
-        />
-      ) : (
-      <form className="dsh-matrix-studio-talk" aria-label={t('talk')} onSubmit={event => { void send(event) }} data-talk="offline">
-        <p className="dsh-matrix-studio-hint" data-bound-session={work.sessionId ?? ''}>
-          {work.sessionId === undefined ? t('sessionMissing') : t('boundSession', { id: work.sessionId })}
-        </p>
-        <div className="dsh-matrix-studio-transcript" aria-label={t('transcript')}>
-          {lines.map((line, index) => (
-            <p
-              key={`${line.role}-${index}`}
-              data-role={line.role}
-              data-block-id={line.selection?.blockId ?? ''}
-              data-revision={line.selection !== undefined ? String(line.selection.revision) : ''}
-              data-quote={line.selection?.quote ?? ''}
-            >
-              {line.text}
-            </p>
-          ))}
-        </div>
-        {quote !== undefined ? (
-          <span className="dsh-matrix-studio-quote" data-selection={quote.blockId} data-revision={quote.revision} data-quote={quote.quote}>
-            <span>{quote.quote}</span>
-            <button type="button" onClick={clearSelection}>{t('clearSelection')}</button>
-          </span>
-        ) : (
-          <span className="dsh-matrix-studio-hint" data-selection="none">{t('noBlockSelected')}</span>
-        )}
-        <label className="dsh-matrix-studio-ask">
-          <span>{t('askBlock')}</span>
-          <textarea
-            aria-label={t('askBlock')}
-            placeholder={t('askPlaceholder')}
-            rows={3}
-            value={draft}
-            onChange={event => { setDraft(event.target.value) }}
-          />
-        </label>
-        <div className="dsh-matrix-studio-actions">
-          <button type="submit" className="dsh-matrix-studio-primary" disabled={sending}>{t('sendTurn')}</button>
-        </div>
-        {notice !== undefined ? <p role="alert" className="dsh-matrix-studio-alert"><span>{notice}</span></p> : null}
-      </form>
-      )}
     </div>
   )
 }

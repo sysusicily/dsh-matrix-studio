@@ -20,14 +20,14 @@ import type { Evidence, BriefInput, Patch, Work, WorkList } from '../shared/work
 declare module '@deepseek-ai/dsh-typert-protocol' {
     interface TypertRemoteMap {
         'studio/listWorks'(signal?: AbortSignal): Promise<RemoteResult<WorkList>>;
-        'studio/createWork'(channel: string, accountId: string, signal?: AbortSignal): Promise<RemoteResult<Work>>;
-        'studio/ensureSession'(workId: string, signal?: AbortSignal): Promise<RemoteResult<Work>>;
+        'studio/createWork'(channel: string, accountId: string, sessionId: string, signal?: AbortSignal): Promise<RemoteResult<Work>>;
+        'studio/ensureSession'(workId: string, sessionId: string, signal?: AbortSignal): Promise<RemoteResult<Work>>;
         'studio/addEvidence'(workId: string, evidence: Evidence, signal?: AbortSignal): Promise<RemoteResult<Work>>;
         'studio/saveBrief'(workId: string, brief: BriefInput, signal?: AbortSignal): Promise<RemoteResult<Work>>;
         'studio/adoptVersion'(workId: string, markdown: string, label: string, signal?: AbortSignal): Promise<RemoteResult<AdoptOutcome>>;
         'studio/listVersions'(workId: string, signal?: AbortSignal): Promise<RemoteResult<VersionSummary[]>>;
         'studio/getVersion'(workId: string, n: number, signal?: AbortSignal): Promise<RemoteResult<VersionView>>;
-        'studio/copyWork'(workId: string, signal?: AbortSignal): Promise<RemoteResult<Work>>;
+        'studio/copyWork'(workId: string, sessionId: string, signal?: AbortSignal): Promise<RemoteResult<Work>>;
         'studio/cachedToolStatus'(signal?: AbortSignal): Promise<RemoteResult<ToolStatusReport | undefined>>;
         'studio/addMaterial'(workId: string, request: MaterialRequest, signal?: AbortSignal): Promise<RemoteResult<MaterialOutcome>>;
         'studio/removeMaterial'(workId: string, materialId: string, signal?: AbortSignal): Promise<RemoteResult<Work>>;

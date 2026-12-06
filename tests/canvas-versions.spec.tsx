@@ -42,6 +42,11 @@ function mount(node: React.ReactNode): { host: HTMLDivElement; root: Root } {
   return { host, root }
 }
 
+async function click(element: Element | null): Promise<void> {
+  expect(element).not.toBeNull()
+  await act(async () => { (element as HTMLElement).click() })
+}
+
 describe('canvas version reading and comparison', () => {
   const roots: Root[] = []
   beforeEach(() => { document.body.innerHTML = '' })
@@ -108,9 +113,30 @@ describe('canvas version reading and comparison', () => {
     expect(view.host.querySelector('[data-action="compare-version"]')).not.toBeNull()
   })
 
-  it('renders the phone preview beside the body', () => {
+  it('switches the paper between the draft and the phone preview', async () => {
     const view = render()
-    expect(view.host.querySelector('[data-device-width="375"]')).not.toBeNull()
+    // The paper opens on the draft; the reader frame is a click away, never a
+    // second panel beside it.
+    expect(view.host.querySelector('[data-preview-body]')).toBeNull()
+    expect(view.host.querySelector('[data-block-id]')).not.toBeNull()
+    const preview = view.host.querySelector('[data-view="preview"]')
+    expect(preview?.getAttribute('aria-selected')).toBe('false')
+    await click(preview)
+    expect(preview?.getAttribute('aria-selected')).toBe('true')
+    expect(view.host.querySelector('[data-sheet-view="preview"] [data-device-width="375"]')).not.toBeNull()
     expect(view.host.querySelector('[data-preview-body]')?.textContent).toContain('当前的正文。')
+    expect(view.host.querySelector('[data-block-id]')).toBeNull()
+    await click(view.host.querySelector('[data-view="draft"]'))
+    expect(view.host.querySelector('[data-preview-body]')).toBeNull()
+    expect(view.host.querySelector('[data-block-id]')).not.toBeNull()
+  })
+
+  it('reads the conversation before the paper, so it is the left column', () => {
+    const view = render()
+    const talk = view.host.querySelector('[data-talk="offline"]')
+    const sheet = view.host.querySelector('.dsh-matrix-studio-sheet')
+    expect(talk).not.toBeNull()
+    expect(sheet).not.toBeNull()
+    expect(talk!.compareDocumentPosition(sheet!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 })

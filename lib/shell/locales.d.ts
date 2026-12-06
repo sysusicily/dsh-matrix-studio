@@ -375,6 +375,7 @@ export declare const zh: {
     readonly quickVoice: "开头再口语一点";
     readonly previewToggle: "手机预览";
     readonly previewToggleHint: "375 宽，和草稿箱一致";
+    readonly viewSwitch: "稿件视图";
     readonly draftGateTitle: "交付到草稿箱";
     readonly draftGateHint: "核对封面和来源，再写进公众号后台。";
     readonly briefTopic: "主题";

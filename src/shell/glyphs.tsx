@@ -17,6 +17,7 @@ export type GlyphName =
   | 'check'
   | 'alert'
   | 'file'
+  | 'phone'
   | 'plug'
   | 'user'
   | 'chevron'
@@ -137,6 +138,13 @@ const PATH: Record<Exclude<GlyphName, 'media' | 'commerce' | 'office' | 'stock'>
       <path d="M15.5 7.5v4" />
       <path d="M7 11.5h10v1.8a5 5 0 0 1-10 0v-1.8z" />
       <path d="M12 18.3V21" />
+    </>
+  ),
+  phone: (
+    <>
+      <rect x="6.8" y="3.2" width="10.4" height="17.6" rx="2.2" />
+      <path d="M10.4 6.1h3.2" />
+      <path d="M11 17.6h2" />
     </>
   ),
   user: (

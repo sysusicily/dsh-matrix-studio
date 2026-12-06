@@ -42,6 +42,22 @@ export function openSession(ctx: Context): string {
 }
 
 /**
+ * The same mint, for a host that no longer offers it.
+ *
+ * Current hosts create a conversation through the Client Session service and
+ * hand the id to the work; the store-side `sessions.create()` shortcut is gone
+ * from the store service. This asks for that shortcut when it still exists and
+ * answers nothing otherwise, so a work is never refused for want of a session.
+ */
+export function tryOpenSession(ctx: Context): string | undefined {
+  try {
+    return openSession(ctx)
+  } catch {
+    return undefined
+  }
+}
+
+/**
  * Register 提出块编辑 when a tool registry is already on the context.
  * The handler parses the same object `interpretTurn` parses. Nothing is registered when no registry exists.
  */
