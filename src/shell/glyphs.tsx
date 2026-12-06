@@ -21,6 +21,8 @@ export type GlyphName =
   | 'plug'
   | 'user'
   | 'chevron'
+  | 'image'
+  | 'sparkles'
 
 /** Filled domain marks. Lower layers use the same hue at a lower opacity. */
 const FILLED: Partial<Record<GlyphName, ReactNode>> = {
@@ -155,6 +157,19 @@ const PATH: Record<Exclude<GlyphName, 'media' | 'commerce' | 'office' | 'stock'>
   ),
   chevron: (
     <path d="m6.5 9.5 5.5 5.5 5.5-5.5" />
+  ),
+  image: (
+    <>
+      <rect x="3.5" y="4.5" width="17" height="15" rx="2.5" />
+      <circle cx="9" cy="9.5" r="1.5" />
+      <path d="m5.5 17 4.2-4.2a1.2 1.2 0 0 1 1.7 0l2.1 2.1 2.2-2.2a1.2 1.2 0 0 1 1.7 0L20.5 16" />
+    </>
+  ),
+  sparkles: (
+    <>
+      <path d="M12 3.5 13.7 8.3 18.5 10l-4.8 1.7L12 16.5l-1.7-4.8L5.5 10l4.8-1.7L12 3.5Z" />
+      <path d="M18.5 15.5 19.3 17.7 21.5 18.5l-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8.8-2.2Z" />
+    </>
   ),
 }
 

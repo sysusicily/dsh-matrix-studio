@@ -393,6 +393,14 @@ export declare const zh: {
     readonly briefContinue: "继续改";
     readonly briefOnlyNextTurn: "改选题只影响下一轮，正文不会自动重写。";
     readonly briefDefaults: "留空时：信息清楚、语气平实；普通读者；克制可信；1000–1500 字。";
+    readonly briefMoreOptions: "写作要求与受众（选填）";
+    readonly sheetEmptyTitle: "成稿将在这里排版呈现";
+    readonly sheetEmptyHint: "在上方填好选题并点击「开始写」，或直接向左侧助手说明想法。";
+    readonly coverDropTitle: "点击上传封面图";
+    readonly coverDropHint: "支持 JPG / PNG，2MB 以内";
+    readonly coverReplace: "更换封面";
+    readonly draftGateFold: "定稿后可配置封面、摘要并写入草稿箱";
+    readonly composerKeyHint: "Enter 发送 · Shift+Enter 换行";
     readonly tonePlain: "克制可信";
     readonly toneWarm: "温和亲切";
     readonly toneSharp: "直接犀利";

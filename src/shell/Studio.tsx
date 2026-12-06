@@ -2530,15 +2530,18 @@ function CreatePage({
       <header className="dsh-matrix-studio-create-head">
         <div className="dsh-matrix-studio-create-id">
           <span className="dsh-matrix-studio-channel-badge" data-channel={work.channel} aria-hidden="true">
-            <Glyph name={CHANNEL_GLYPH[work.channel]} size={16} />
+            <Glyph name={CHANNEL_GLYPH[work.channel]} size={15} />
           </span>
           <div className="dsh-matrix-studio-create-who">
-            <span className="dsh-matrix-studio-create-kicker">
-              {t(CHANNEL_LABEL[work.channel])}
-              {accountLabel !== undefined ? <span className="dsh-matrix-studio-create-account"> · {accountLabel}</span> : null}
-            </span>
-            <span className="dsh-matrix-studio-status" data-status={work.status}>
-              {t(STATUS_LABEL[work.status])}
+            <span className="dsh-matrix-studio-create-title" data-work-title="">{title}</span>
+            <span className="dsh-matrix-studio-create-meta">
+              <span className="dsh-matrix-studio-create-kicker">
+                {t(CHANNEL_LABEL[work.channel])}
+                {accountLabel !== undefined ? <span className="dsh-matrix-studio-create-account"> · {accountLabel}</span> : null}
+              </span>
+              <span className="dsh-matrix-studio-status" data-status={work.status}>
+                {t(STATUS_LABEL[work.status])}
+              </span>
             </span>
           </div>
         </div>
@@ -2561,7 +2564,8 @@ function CreatePage({
       {editing ? (
         <form
           className="dsh-matrix-studio-rename"
-          data-editing={work.id}          onSubmit={event => {
+          data-editing={work.id}
+          onSubmit={event => {
             event.preventDefault()
             controls.onSaveTitle()
           }}

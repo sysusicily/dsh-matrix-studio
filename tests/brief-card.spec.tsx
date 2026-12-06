@@ -205,4 +205,23 @@ describe('brief card', () => {
     expect(view.host.querySelector<HTMLInputElement>('[data-field="topic"]')?.value).toBe('春季上新')
     expect(view.host.querySelector<HTMLSelectElement>('[data-field="tone"]')?.value).toBe('直接犀利')
   })
+
+  it('picks tone and length via pill buttons and shows topic character count', async () => {
+    const view = mount(undefined)
+    roots.push(view.root)
+    await typeInto(view.host.querySelector<HTMLInputElement>('[data-field="topic"]'), '春季上新')
+    expect(view.host.querySelector('.dsh-matrix-studio-char-count')?.textContent).toBe('4/200')
+    await act(async () => {
+      buttonNamed(view.host, '轻松有趣')?.click()
+      buttonNamed(view.host, '1500–2200 字')?.click()
+      await Promise.resolve()
+    })
+    expect(view.host.querySelector<HTMLSelectElement>('[data-field="tone"]')?.value).toBe('轻松有趣')
+    expect(view.host.querySelector<HTMLSelectElement>('[data-field="length"]')?.value).toBe('1500–2200 字')
+    await act(async () => {
+      buttonNamed(view.host, zh.briefSave)?.click()
+      await Promise.resolve()
+    })
+    expect(view.saves.saved[0]).toEqual({ topic: '春季上新', tone: '轻松有趣', length: '1500–2200 字' })
+  })
 })

@@ -93,6 +93,7 @@ export function LiveTalk({
    */
   const [agreedKey, setAgreedKey] = useState<string | undefined>(undefined)
   const bodyRef = useRef<HTMLDivElement>(null)
+  const textareaRef = useRef<HTMLTextAreaElement>(null)
 
   // A session id that the host cannot bind means the conversation is gone. The
   // page says so and offers a rebuild; it never mints a blank one silently.
@@ -235,7 +236,10 @@ export function LiveTalk({
                   key={prompt}
                   type="button"
                   className="dsh-matrix-studio-quick-prompt"
-                  onClick={() => { setDraft(prompt) }}
+                  onClick={() => {
+                    setDraft(prompt)
+                    textareaRef.current?.focus()
+                  }}
                 >
                   {prompt}
                 </button>
@@ -283,21 +287,29 @@ export function LiveTalk({
         <label className="dsh-matrix-studio-ask">
           <span>{t('askBlock')}</span>
           <textarea
+            ref={textareaRef}
             aria-label={t('askBlock')}
             placeholder={t('askPlaceholder')}
             rows={3}
             value={draft}
             onChange={event => { setDraft(event.target.value) }}
+            onKeyDown={event => {
+              if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+                event.preventDefault()
+                event.currentTarget.form?.requestSubmit()
+              }
+            }}
           />
         </label>
         <div className="dsh-matrix-studio-actions dsh-matrix-studio-composer-actions">
+          <span className="dsh-matrix-studio-hint dsh-matrix-studio-composer-hint">{t('composerKeyHint')}</span>
+          {streaming ? (
+            <button type="button" data-action="stop-turn" onClick={() => { void stop() }}>{t('stopTurn')}</button>
+          ) : null}
           <button type="submit" className="dsh-matrix-studio-primary" data-action="send-turn" disabled={sending || needsMaterialConfirm}>
             {t('sendTurn')}
             <span aria-hidden="true">→</span>
           </button>
-          {streaming ? (
-            <button type="button" data-action="stop-turn" onClick={() => { void stop() }}>{t('stopTurn')}</button>
-          ) : null}
         </div>
       </div>
       {needsMaterialConfirm ? (

@@ -309,4 +309,30 @@ describe('live talk', () => {
     })
     expect(older).toHaveBeenCalled()
   })
+
+  it('submits on Enter without Shift and skips Shift+Enter', async () => {
+    const h = harness()
+    const view = mount(
+      <LiveTalk t={translate} work={work()} port={h.port} buildPrompt={i => i} onClearSelection={() => undefined} />,
+    )
+    roots.push(view.root)
+    const textarea = view.host.querySelector('textarea')!
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value')?.set
+      setter?.call(textarea, '更精炼一点')
+      textarea.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await act(async () => {
+      textarea.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', shiftKey: true, bubbles: true, cancelable: true }))
+      await Promise.resolve()
+    })
+    expect(h.prompts).toHaveLength(0)
+    await act(async () => {
+      textarea.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', shiftKey: false, bubbles: true, cancelable: true }))
+      await Promise.resolve()
+    })
+    await flush()
+    expect(h.prompts).toHaveLength(1)
+    expect(h.prompts[0]?.text).toBe('更精炼一点')
+  })
 })

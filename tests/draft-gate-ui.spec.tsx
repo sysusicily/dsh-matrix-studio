@@ -138,4 +138,43 @@ describe('draft gate in the canvas', () => {
     roots.push(view.root)
     expect(view.host.querySelector('[data-draft-version]')).toBeNull()
   })
+
+  it('shows a visual cover preview thumbnail once a cover is chosen', async () => {
+    const view = mount({ version: 1 })
+    roots.push(view.root)
+    expect(view.host.querySelector('.dsh-matrix-studio-cover-thumb')).toBeNull()
+    await chooseCover(view.host)
+    const thumb = view.host.querySelector<HTMLImageElement>('.dsh-matrix-studio-cover-thumb')
+    expect(thumb).not.toBeNull()
+    expect(thumb?.src).toContain('data:image/png;base64,')
+    expect(view.host.querySelector('[data-cover="chosen"]')).not.toBeNull()
+  })
+
+  it('folds the draft gate when the work has no body blocks yet', () => {
+    const empty = newWork('wx', 'w2', '')
+    empty.sessionId = 's2'
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const root = createRoot(host)
+    roots.push(root)
+    act(() => {
+      root.render(
+        <CreationCanvas
+          t={translate}
+          work={empty}
+          title=""
+          actions={null}
+          completeTurn={async () => ({ prose: '', patches: [] })}
+          onAccept={async () => ({ status: 'stale' })}
+          wxDraft={{
+            available: true,
+            onOpenConfig: () => undefined,
+            onWrite: () => undefined,
+          }}
+        />,
+      )
+    })
+    expect(host.querySelector('[data-draft-fold="collapsed"]')).not.toBeNull()
+    expect(host.querySelector('[data-empty="blocks"]')).not.toBeNull()
+  })
 })

@@ -159,13 +159,16 @@ export function BriefCard({
   const fields = draft.fields
   const chosen = draft.chosen
   const topic = fields.topic.trim()
+  const topicCount = charCountOf(fields.topic)
   const tooLong = charCountOf(topic) > BRIEF_LIMITS.topic
   const canStart = topic.length > 0 && !tooLong && !saving
+  const sourceCount = sources?.length ?? 0
+  const materialsExpanded = sourceCount > 0 || addingMaterial === true || materialError !== undefined || pastedOpen
 
   if (collapsed) {
     return (
       <div className="dsh-matrix-studio-brief" data-brief="collapsed">
-        <span className="dsh-matrix-studio-brief-mark" aria-hidden="true"><Glyph name="create" size={14} /></span>
+        <span className="dsh-matrix-studio-brief-mark" aria-hidden="true"><Glyph name="sparkles" size={14} /></span>
         <div className="dsh-matrix-studio-brief-summary">
           <span className="dsh-matrix-studio-brief-summary-label">{t('briefTopic')}</span>
           <span data-brief-topic="">{brief?.topic ?? t('briefTitle')}</span>
@@ -173,6 +176,7 @@ export function BriefCard({
         <span className="dsh-matrix-studio-brief-tags">
           {brief?.tone !== undefined ? <span className="dsh-matrix-studio-brief-tag" data-tone="">{brief.tone}</span> : null}
           {brief?.length !== undefined ? <span className="dsh-matrix-studio-brief-tag">{brief.length}</span> : null}
+          {sourceCount > 0 ? <span className="dsh-matrix-studio-brief-tag">{t('materialsTitle')} {t('materialsCount', { n: sourceCount })}</span> : null}
         </span>
         <button type="button" data-action="edit-brief" onClick={onExpand}>
           <Glyph name="config" size={12} />
@@ -211,10 +215,18 @@ export function BriefCard({
     if (input !== undefined) onStart(input)
   }
 
+  function pickTone(value: string): void {
+    setDraft(state => ({ fields: { ...state.fields, tone: value }, chosen: { ...state.chosen, tone: true } }))
+  }
+
+  function pickLength(value: string): void {
+    setDraft(state => ({ fields: { ...state.fields, length: value }, chosen: { ...state.chosen, length: true } }))
+  }
+
   return (
     <form className="dsh-matrix-studio-brief" data-brief="open" onSubmit={submit}>
       <header className="dsh-matrix-studio-brief-head">
-        <span className="dsh-matrix-studio-brief-mark" aria-hidden="true"><Glyph name="create" size={17} /></span>
+        <span className="dsh-matrix-studio-brief-mark" aria-hidden="true"><Glyph name="sparkles" size={16} /></span>
         <div className="dsh-matrix-studio-brief-intro">
           <h3>{t('briefTitle')}</h3>
           <p className="dsh-matrix-studio-hint">{t('briefLead')}</p>
@@ -222,7 +234,12 @@ export function BriefCard({
         <span className="dsh-matrix-studio-brief-required">{t('briefRequired')}</span>
       </header>
       <label className="dsh-matrix-studio-field dsh-matrix-studio-field-topic">
-        <span>{t('briefTopic')}</span>
+        <span className="dsh-matrix-studio-field-head">
+          <span>{t('briefTopic')}</span>
+          <span className="dsh-matrix-studio-char-count" data-over={tooLong ? 'true' : 'false'}>
+            {topicCount}/{BRIEF_LIMITS.topic}
+          </span>
+        </span>
         <input
           aria-label={t('briefTopic')}
           data-field="topic"
@@ -230,9 +247,70 @@ export function BriefCard({
           maxLength={BRIEF_LIMITS.topic}
           placeholder={t('briefTopicHint')}
           autoFocus
-          onChange={event => { setDraft(state => ({ ...state, fields: { ...state.fields, topic: event.target.value } })) }}
+          onChange={event => {
+            setLocal(undefined)
+            setDraft(state => ({ ...state, fields: { ...state.fields, topic: event.target.value } }))
+          }}
         />
       </label>
+      <div className="dsh-matrix-studio-brief-picks">
+        <div className="dsh-matrix-studio-field">
+          <span>{t('briefTone')}</span>
+          <div className="dsh-matrix-studio-pill-group" role="group" aria-label={t('briefTone')}>
+            {TONE_OPTIONS.map(option => (
+              <button
+                key={option}
+                type="button"
+                className="dsh-matrix-studio-pill-pick"
+                aria-pressed={fields.tone === option}
+                data-chosen={chosen.tone && fields.tone === option ? 'true' : 'false'}
+                onClick={() => { pickTone(option) }}
+              >
+                {option}
+              </button>
+            ))}
+          </div>
+          <select
+            aria-label={t('briefTone')}
+            data-field="tone"
+            className="dsh-matrix-studio-sr-only"
+            tabIndex={-1}
+            aria-hidden="true"
+            value={fields.tone}
+            onChange={event => { pickTone(event.target.value) }}
+          >
+            {TONE_OPTIONS.map(option => <option key={option} value={option}>{option}</option>)}
+          </select>
+        </div>
+        <div className="dsh-matrix-studio-field">
+          <span>{t('briefLength')}</span>
+          <div className="dsh-matrix-studio-pill-group" role="group" aria-label={t('briefLength')}>
+            {LENGTH_OPTIONS.map(option => (
+              <button
+                key={option}
+                type="button"
+                className="dsh-matrix-studio-pill-pick"
+                aria-pressed={fields.length === option}
+                data-chosen={chosen.length && fields.length === option ? 'true' : 'false'}
+                onClick={() => { pickLength(option) }}
+              >
+                {option}
+              </button>
+            ))}
+          </div>
+          <select
+            aria-label={t('briefLength')}
+            data-field="length"
+            className="dsh-matrix-studio-sr-only"
+            tabIndex={-1}
+            aria-hidden="true"
+            value={fields.length}
+            onChange={event => { pickLength(event.target.value) }}
+          >
+            {LENGTH_OPTIONS.map(option => <option key={option} value={option}>{option}</option>)}
+          </select>
+        </div>
+      </div>
       <div className="dsh-matrix-studio-brief-grid">
         <label className="dsh-matrix-studio-field">
           <span>{t('briefRequirements')}</span>
@@ -241,6 +319,7 @@ export function BriefCard({
             data-field="requirements"
             rows={2}
             maxLength={BRIEF_LIMITS.requirements}
+            placeholder={BRIEF_DEFAULTS.requirements}
             value={fields.requirements}
             onChange={event => {
               const value = event.target.value
@@ -257,6 +336,7 @@ export function BriefCard({
             aria-label={t('briefAudience')}
             data-field="audience"
             maxLength={BRIEF_LIMITS.audience}
+            placeholder={BRIEF_DEFAULTS.audience}
             value={fields.audience}
             onChange={event => {
               const value = event.target.value
@@ -268,48 +348,17 @@ export function BriefCard({
           />
         </label>
       </div>
-      <div className="dsh-matrix-studio-brief-picks">
-        <label className="dsh-matrix-studio-field">
-          <span>{t('briefTone')}</span>
-          <select
-            aria-label={t('briefTone')}
-            data-field="tone"
-            value={fields.tone}
-            onChange={event => {
-              // Choosing a value in the list is a decision, so it is saved.
-              const value = event.target.value
-              setDraft(state => ({ fields: { ...state.fields, tone: value }, chosen: { ...state.chosen, tone: true } }))
-            }}
-          >
-            {TONE_OPTIONS.map(option => <option key={option} value={option}>{option}</option>)}
-          </select>
-        </label>
-        <label className="dsh-matrix-studio-field">
-          <span>{t('briefLength')}</span>
-          <select
-            aria-label={t('briefLength')}
-            data-field="length"
-            value={fields.length}
-            onChange={event => {
-              const value = event.target.value
-              setDraft(state => ({ fields: { ...state.fields, length: value }, chosen: { ...state.chosen, length: true } }))
-            }}
-          >
-            {LENGTH_OPTIONS.map(option => <option key={option} value={option}>{option}</option>)}
-          </select>
-        </label>
-      </div>
       {brief !== undefined ? <p className="dsh-matrix-studio-hint dsh-matrix-studio-brief-note">{t('briefOnlyNextTurn')}</p> : null}
       {onAddMaterial !== undefined ? (
-        <details className="dsh-matrix-studio-brief-materials" data-materials="open" open>
+        <details className="dsh-matrix-studio-brief-materials" data-materials={materialsExpanded ? 'open' : 'closed'} open={materialsExpanded}>
           <summary>
             <span className="dsh-matrix-studio-brief-materials-title">{t('materialsTitle')}</span>
             <span className="dsh-matrix-studio-hint" data-material-count="">
-              {t('materialsCount', { n: sources?.length ?? 0 })}
+              {t('materialsCount', { n: sourceCount })}
             </span>
             <span className="dsh-matrix-studio-brief-materials-add">{t('materialsAdd')}</span>
           </summary>
-          {sources === undefined || sources.length === 0 ? (
+          {sourceCount === 0 ? (
             <p className="dsh-matrix-studio-hint">{t('materialsEmpty')}</p>
           ) : null}
           <div className="dsh-matrix-studio-actions dsh-matrix-studio-material-row">
@@ -319,6 +368,15 @@ export function BriefCard({
               placeholder={t('materialLinkPlaceholder')}
               value={link}
               onChange={event => { setLink(event.target.value) }}
+              onKeyDown={event => {
+                if (event.key === 'Enter') {
+                  event.preventDefault()
+                  if (link.trim().length > 0 && addingMaterial !== true) {
+                    onAddMaterial({ kind: 'cloud-doc', url: link.trim() })
+                    setLink('')
+                  }
+                }
+              }}
             />
             <button
               type="button"
@@ -331,7 +389,12 @@ export function BriefCard({
             >
               {t('materialAddLink')}
             </button>
-            <button type="button" data-action="toggle-paste" onClick={() => { setPastedOpen(open => !open) }}>
+            <button
+              type="button"
+              data-action="toggle-paste"
+              aria-expanded={pastedOpen}
+              onClick={() => { setPastedOpen(open => !open) }}
+            >
               {t('materialPaste')}
             </button>
           </div>
@@ -358,7 +421,7 @@ export function BriefCard({
               </button>
             </div>
           ) : null}
-          {(sources?.length ?? 0) > 0 ? (
+          {sourceCount > 0 ? (
             <ul className="dsh-matrix-studio-materials" aria-label={t('materialsTitle')}>
               {sources?.map(source => (
                 <li key={source.id} data-material={source.id} data-kind={source.kind}>
@@ -390,7 +453,7 @@ export function BriefCard({
         </details>
       ) : null}
       <div className="dsh-matrix-studio-brief-foot">
-        <p className="dsh-matrix-studio-hint dsh-matrix-studio-brief-defaults">{t('briefDefaults')}</p>
+        <span className="dsh-matrix-studio-hint dsh-matrix-studio-brief-defaults">{t('briefStartHint')}</span>
         <div className="dsh-matrix-studio-brief-actions">
           <button type="submit" data-action="save-brief" disabled={!canStart}>
             {t('briefSave')}
@@ -407,7 +470,6 @@ export function BriefCard({
             <span aria-hidden="true">→</span>
           </button>
         </div>
-        <p className="dsh-matrix-studio-hint dsh-matrix-studio-brief-foot-hint">{t('briefStartHint')}</p>
       </div>
       {local !== undefined ? <p role="alert" className="dsh-matrix-studio-alert"><span>{local}</span></p> : null}
       {error !== undefined ? <p role="alert" className="dsh-matrix-studio-alert"><span>{error}</span></p> : null}

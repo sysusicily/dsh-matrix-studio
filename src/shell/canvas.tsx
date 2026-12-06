@@ -91,7 +91,8 @@ export function DraftReceipt({
   const fidelity = work.receipt?.fidelity
   if (work.status === '待复核' && fidelity === 'unread') {
     return (
-      <div data-draft="unread">
+      <div className="dsh-matrix-studio-draft-receipt" data-draft="unread">
+        <Glyph name="alert" size={16} />
         <p>{t('draftUnread')}</p>
         {onRecheck !== undefined ? (
           <button type="button" data-action="recheck-draft" onClick={onRecheck}>{t('draftRecheck')}</button>
@@ -102,7 +103,7 @@ export function DraftReceipt({
   if (fidelity === 'mismatch') {
     const codes = work.receipt?.differences ?? []
     return (
-      <div data-draft="mismatch">
+      <div className="dsh-matrix-studio-draft-receipt" data-draft="mismatch">
         <p>{t('draftStyleChanged')}</p>
         {codes.length > 0 ? (
           <ul>
@@ -114,7 +115,12 @@ export function DraftReceipt({
       </div>
     )
   }
-  return <p data-draft="done">{t('draftSaved', { id: work.receipt?.draftId ?? '' })}</p>
+  return (
+    <div className="dsh-matrix-studio-draft-receipt" data-draft="done">
+      <Glyph name="check" size={16} />
+      <p>{t('draftSaved', { id: work.receipt?.draftId ?? '' })}</p>
+    </div>
+  )
 }
 export function CreationCanvas({
   t,
@@ -285,6 +291,7 @@ export function CreationCanvas({
   }
 
   const chars = work.blocks.reduce((sum, block) => sum + [...block.text.trim()].length, 0)
+  const hasDraftBody = work.blocks.some(block => block.kind !== 'cover' && block.text.trim().length > 0)
   // Only a WeChat article has a reader frame to preview; elsewhere the paper is
   // the only face, so the switch is not offered.
   const canPreview = work.channel === 'wx'
@@ -344,6 +351,12 @@ export function CreationCanvas({
           rows={3}
           value={draft}
           onChange={event => { setDraft(event.target.value) }}
+          onKeyDown={event => {
+            if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+              event.preventDefault()
+              event.currentTarget.form?.requestSubmit()
+            }
+          }}
         />
       </label>
       <div className="dsh-matrix-studio-actions">
@@ -441,7 +454,7 @@ export function CreationCanvas({
             <PublishBar t={t} work={work} title={title} locked={pending.length > 0} publish={publish} />
           ) : null}
           {wxDraft !== undefined ? (
-            <WxDraftBar t={t} work={work} locked={pending.length > 0} draft={wxDraft} />
+            <WxDraftBar t={t} work={work} locked={pending.length > 0} hasBody={hasDraftBody} draft={wxDraft} />
           ) : null}
         </article>
       </div>
@@ -450,11 +463,12 @@ export function CreationCanvas({
 }
 
 function WxDraftBar({
-  t, work, locked, draft,
+  t, work, locked, hasBody, draft,
 }: {
   t: Translate
   work: Work
   locked: boolean
+  hasBody: boolean
   draft: WxDraftControls
 }): ReactNode {
   const [cover, setCover] = useState<CoverUpload | undefined>(undefined)
@@ -478,8 +492,11 @@ function WxDraftBar({
   }
   if (!draft.available) {
     return (
-      <div data-draft="closed">
-        <p className="dsh-matrix-studio-hint">{t('draftUnavailable')}</p>
+      <div className="dsh-matrix-studio-draft-closed" data-draft="closed">
+        <div className="dsh-matrix-studio-draft-closed-copy">
+          <Glyph name="alert" size={15} />
+          <p className="dsh-matrix-studio-hint">{t('draftUnavailable')}</p>
+        </div>
         <button type="button" data-action="open-config" onClick={draft.onOpenConfig}>{t('openConfig')}</button>
       </div>
     )
@@ -505,92 +522,126 @@ function WxDraftBar({
     setCover({ filename: file.name, mime: file.type, base64: btoa(binary) })
     setAskCover(false)
   }
-  return (
+  const gate = (
     <section className="dsh-matrix-studio-draft-gate" data-draft="ready">
-      <header>
-        <h3>{t('draftGateTitle')}</h3>
-        <p className="dsh-matrix-studio-hint">{t('draftGateHint')}</p>
+      <header className="dsh-matrix-studio-draft-head">
+        <div>
+          <h3>{t('draftGateTitle')}</h3>
+          <p className="dsh-matrix-studio-hint">{t('draftGateHint')}</p>
+        </div>
+        {draft.version !== undefined ? (
+          <span className="dsh-matrix-studio-chip" data-draft-version={draft.version}>
+            {t('draftVersion', { n: draft.version })}
+          </span>
+        ) : null}
       </header>
-      <label className="dsh-matrix-studio-cover-picker">
-        <span>{t('sourceUrl')}</span>
-        <input
-          aria-label={t('sourceUrl')}
-          data-action="source-url"
-          value={sourceUrl}
-          placeholder={draft.defaultSourceUrl ?? ''}
-          onChange={event => { setSourceUrl(event.target.value) }}
-        />
-      </label>
-      <p className="dsh-matrix-studio-hint">{t('sourceUrlHint')}</p>
-      <label className="dsh-matrix-studio-cover-picker">
-        <span>{t('uploadCover')}</span>
-        <input
-          type="file"
-          accept="image/jpeg,image/png"
-          data-action="upload-cover"
-          onChange={event => { void chooseCover(event) }}
-        />
-      </label>
-      {cover !== undefined ? <p className="dsh-matrix-studio-hint" data-cover="chosen">{t('coverChosen')}</p> : null}
-      <label className="dsh-matrix-studio-cover-picker">
-        <span>{t('digestLabel')}</span>
-        <input
-          aria-label={t('digestLabel')}
-          data-action="draft-digest"
-          maxLength={120}
-          value={digest}
-          placeholder={t('digestPlaceholder')}
-          onChange={event => { setDigest(event.target.value) }}
-        />
-      </label>
-      <label className="dsh-matrix-studio-cover-picker">
-        <span>{t('authorLabel')}</span>
-        <input
-          aria-label={t('authorLabel')}
-          data-action="draft-author"
-          maxLength={16}
-          value={author}
-          onChange={event => {
-            const next = event.target.value
-            setAuthor(next)
-            draft.onSettings?.({ author: next, openComment, fansOnlyComment: fansOnly })
-          }}
-        />
-      </label>
-      <label className="dsh-matrix-studio-check">
-        <span>{t('openComment')}</span>
-        <input
-          aria-label={t('openComment')}
-          data-action="draft-open-comment"
-          type="checkbox"
-          checked={openComment}
-          onChange={event => {
-            const next = event.target.checked
-            setOpenComment(next)
-            draft.onSettings?.({ author, openComment: next, fansOnlyComment: fansOnly })
-          }}
-        />
-      </label>
-      <label className="dsh-matrix-studio-check" data-locked={openComment ? 'false' : 'true'}>
-        <span>{t('fansOnlyComment')}</span>
-        <input
-          aria-label={t('fansOnlyComment')}
-          data-action="draft-fans-only"
-          type="checkbox"
-          checked={openComment && fansOnly}
-          disabled={!openComment}
-          onChange={event => {
-            const next = event.target.checked
-            setFansOnly(next)
-            draft.onSettings?.({ author, openComment, fansOnlyComment: next })
-          }}
-        />
-      </label>
-      {draft.version !== undefined ? (
-        <p className="dsh-matrix-studio-hint" data-draft-version={draft.version}>
-          {t('draftVersion', { n: draft.version })}
-        </p>
-      ) : null}
+      <div className="dsh-matrix-studio-draft-layout">
+        <label
+          className="dsh-matrix-studio-cover-drop"
+          data-has-cover={cover !== undefined ? 'true' : 'false'}
+        >
+          <input
+            type="file"
+            accept="image/jpeg,image/png"
+            data-action="upload-cover"
+            aria-label={t('uploadCover')}
+            onChange={event => { void chooseCover(event) }}
+          />
+          {cover !== undefined ? (
+            <div className="dsh-matrix-studio-cover-preview">
+              <img
+                src={`data:${cover.mime};base64,${cover.base64}`}
+                alt={cover.filename}
+                className="dsh-matrix-studio-cover-thumb"
+              />
+              <div className="dsh-matrix-studio-cover-meta">
+                <span className="dsh-matrix-studio-cover-badge" data-cover="chosen">
+                  <Glyph name="check" size={12} />
+                  {t('coverChosen')}
+                </span>
+                <span className="dsh-matrix-studio-cover-name">{cover.filename}</span>
+                <span className="dsh-matrix-studio-cover-replace">{t('coverReplace')}</span>
+              </div>
+            </div>
+          ) : (
+            <div className="dsh-matrix-studio-cover-empty">
+              <span className="dsh-matrix-studio-cover-icon" aria-hidden="true"><Glyph name="image" size={20} /></span>
+              <span className="dsh-matrix-studio-cover-title">{t('coverDropTitle')}</span>
+              <span className="dsh-matrix-studio-hint">{t('coverDropHint')}</span>
+            </div>
+          )}
+        </label>
+        <div className="dsh-matrix-studio-draft-fields">
+          <div className="dsh-matrix-studio-draft-grid">
+            <label className="dsh-matrix-studio-cover-picker">
+              <span>{t('authorLabel')}</span>
+              <input
+                aria-label={t('authorLabel')}
+                data-action="draft-author"
+                maxLength={16}
+                value={author}
+                onChange={event => {
+                  const next = event.target.value
+                  setAuthor(next)
+                  draft.onSettings?.({ author: next, openComment, fansOnlyComment: fansOnly })
+                }}
+              />
+            </label>
+            <label className="dsh-matrix-studio-cover-picker">
+              <span>{t('sourceUrl')}</span>
+              <input
+                aria-label={t('sourceUrl')}
+                data-action="source-url"
+                value={sourceUrl}
+                placeholder={draft.defaultSourceUrl ?? t('sourceUrlHint')}
+                onChange={event => { setSourceUrl(event.target.value) }}
+              />
+            </label>
+          </div>
+          <label className="dsh-matrix-studio-cover-picker">
+            <span>{t('digestLabel')}</span>
+            <input
+              aria-label={t('digestLabel')}
+              data-action="draft-digest"
+              maxLength={120}
+              value={digest}
+              placeholder={t('digestPlaceholder')}
+              onChange={event => { setDigest(event.target.value) }}
+            />
+          </label>
+          <div className="dsh-matrix-studio-draft-toggles">
+            <label className="dsh-matrix-studio-check">
+              <span>{t('openComment')}</span>
+              <input
+                aria-label={t('openComment')}
+                data-action="draft-open-comment"
+                type="checkbox"
+                checked={openComment}
+                onChange={event => {
+                  const next = event.target.checked
+                  setOpenComment(next)
+                  draft.onSettings?.({ author, openComment: next, fansOnlyComment: fansOnly })
+                }}
+              />
+            </label>
+            <label className="dsh-matrix-studio-check" data-locked={openComment ? 'false' : 'true'}>
+              <span>{t('fansOnlyComment')}</span>
+              <input
+                aria-label={t('fansOnlyComment')}
+                data-action="draft-fans-only"
+                type="checkbox"
+                checked={openComment && fansOnly}
+                disabled={!openComment}
+                onChange={event => {
+                  const next = event.target.checked
+                  setFansOnly(next)
+                  draft.onSettings?.({ author, openComment, fansOnlyComment: next })
+                }}
+              />
+            </label>
+          </div>
+        </div>
+      </div>
       {draft.staleVersion === true ? (
         <p role="alert" className="dsh-matrix-studio-alert" data-draft="stale-version">
           <span>{t('draftStaleVersion')}</span>
@@ -599,28 +650,43 @@ function WxDraftBar({
       {draft.styleUnverified === true ? (
         <p className="dsh-matrix-studio-hint" data-draft="style-unverified">{t('styleUnverified')}</p>
       ) : null}
-      <button
-        type="button"
-        className="dsh-matrix-studio-primary"
-        data-action="write-draft"
-        disabled={locked}
-        onClick={() => {
-          if (locked) return
-          if (cover === undefined) {
-            setAskCover(true)
-            return
-          }
-          setAskCover(false)
-          draft.onWrite(cover, sourceUrl, draft.version, { author, openComment, fansOnlyComment: fansOnly, digest })
-        }}
-      >
-        {t('writeDraft')}
-      </button>
       {locked ? <p className="dsh-matrix-studio-hint">{t('deliverNeedsClean')}</p> : null}
-      {askCover ? <p className="dsh-matrix-studio-hint" data-draft="needs-cover">{t('needCover')}</p> : null}
+      {askCover ? <p role="alert" className="dsh-matrix-studio-alert" data-draft="needs-cover"><span>{t('needCover')}</span></p> : null}
       {draft.notice !== undefined ? <p role="alert" className="dsh-matrix-studio-alert"><span>{draft.notice}</span></p> : null}
+      <div className="dsh-matrix-studio-draft-foot">
+        <span className="dsh-matrix-studio-hint">{t('draftStop')}</span>
+        <button
+          type="button"
+          className="dsh-matrix-studio-primary dsh-matrix-studio-wx-deliver"
+          data-action="write-draft"
+          disabled={locked}
+          onClick={() => {
+            if (locked) return
+            if (cover === undefined) {
+              setAskCover(true)
+              return
+            }
+            setAskCover(false)
+            draft.onWrite(cover, sourceUrl, draft.version, { author, openComment, fansOnlyComment: fansOnly, digest })
+          }}
+        >
+          {t('writeDraft')}
+        </button>
+      </div>
     </section>
   )
+  if (!hasBody && work.status === '创作中') {
+    return (
+      <details className="dsh-matrix-studio-draft-fold" data-draft-fold="collapsed">
+        <summary>
+          <span className="dsh-matrix-studio-draft-fold-title">{t('draftGateTitle')}</span>
+          <span className="dsh-matrix-studio-hint">{t('draftGateFold')}</span>
+        </summary>
+        {gate}
+      </details>
+    )
+  }
+  return gate
 }
 
 function bodyText(work: Work): string {
@@ -757,7 +823,17 @@ function Note({
           onReject={onReject}
         />
       ))}
-      {blocks.length === 0 ? <p className="dsh-matrix-studio-hint">{t('noBlocks')}</p> : null}
+      {blocks.length === 0 ? (
+        work.channel === 'wx' ? (
+          <div className="dsh-matrix-studio-sheet-empty" data-empty="blocks">
+            <span className="dsh-matrix-studio-sheet-empty-mark" aria-hidden="true"><Glyph name="file" size={20} /></span>
+            <p className="dsh-matrix-studio-sheet-empty-title">{t('sheetEmptyTitle')}</p>
+            <p className="dsh-matrix-studio-hint">{t('sheetEmptyHint')}</p>
+          </div>
+        ) : (
+          <p className="dsh-matrix-studio-hint">{t('noBlocks')}</p>
+        )
+      ) : null}
     </div>
   )
 }
