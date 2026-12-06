@@ -7,7 +7,7 @@
 import type { AdapterFailure, AdapterNote, PublishState } from '../../../../shared/adapter.js'
 import type { Evidence, Work } from '../../../../shared/work.js'
 
-export const XHS_PROFILE = 'matrix-studio'
+export const XHS_PROFILE = 'dsh-matrix-studio'
 export const SEARCH_LIMIT = '10'
 
 const CAPTCHA = /captcha|验证码|安全验证/i

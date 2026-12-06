@@ -13,7 +13,7 @@ import { MemorySessions } from './harness.ts'
 const directories: string[] = []
 
 async function profile(): Promise<string> {
-  const dir = await mkdtemp(join(tmpdir(), 'matrix-studio-adopt-'))
+  const dir = await mkdtemp(join(tmpdir(), 'dsh-matrix-studio-adopt-'))
   directories.push(dir)
   return dir
 }
@@ -47,7 +47,7 @@ describe('adopt a version', () => {
 
   it('keeps the existing title block instead of promoting the answer first line', async () => {
     const { dir, remote, workId } = await seeded()
-    const works = join(dir, 'matrix-studio', 'works')
+    const works = join(dir, 'dsh-matrix-studio', 'works')
     const { saveWork } = await import('../src/host/store.ts')
     const stored = await readWork(works, workId)
     // The user already accepted a title block; adoption must not replace it.
@@ -82,7 +82,7 @@ describe('adopt a version', () => {
   it('refuses to rewrite a delivered work', async () => {
     const { dir, remote, workId } = await seeded()
     await remote.adoptVersion(workId, '标题\n\n正文。')
-    const works = join(dir, 'matrix-studio', 'works')
+    const works = join(dir, 'dsh-matrix-studio', 'works')
     const stored = await readWork(works, workId)
     await import('../src/host/store.ts').then(async ({ saveWork }) => {
       await saveWork(works, { ...stored, status: '已交付' })
@@ -145,7 +145,7 @@ describe('adopt keeps the account boundary', () => {
 
   it('keeps a block the pipeline did not create', async () => {
     const { dir, remote, workId } = await seeded()
-    const works = join(dir, 'matrix-studio', 'works')
+    const works = join(dir, 'dsh-matrix-studio', 'works')
     const { saveWork } = await import('../src/host/store.ts')
     const stored = await readWork(works, workId)
     await saveWork(works, { ...stored, blocks: [createBlock('src', 'source', 'https://example.com/a')] })

@@ -56,7 +56,7 @@ function HostJump({
   const open = api.openPlugins
   if (open === undefined) {
     return (
-      <span className="matrix-studio-hint" data-unavailable={action}>
+      <span className="dsh-matrix-studio-hint" data-unavailable={action}>
         {t('toolOpenPluginsManual')}
       </span>
     )
@@ -83,16 +83,16 @@ function ToolRow({
 }): ReactNode {
   const tone = STATE_TONE[tool.state]
   return (
-    <div className="matrix-studio-tool-row" data-tool={tool.id} data-state={tool.state}>
-      <span className="matrix-studio-tool-name">
-        <span className="matrix-studio-tool-dot" data-tone={tone} aria-hidden="true" />
+    <div className="dsh-matrix-studio-tool-row" data-tool={tool.id} data-state={tool.state}>
+      <span className="dsh-matrix-studio-tool-name">
+        <span className="dsh-matrix-studio-tool-dot" data-tone={tone} aria-hidden="true" />
         {t(TOOL_LABEL[tool.id])}
       </span>
-      <span className="matrix-studio-tool-detail" data-tool-detail="">
+      <span className="dsh-matrix-studio-tool-detail" data-tool-detail="">
         {toolDetail(t, tool)}
       </span>
-      <span className="matrix-studio-tool-action">
-        {tool.state === 'ready' ? <span className="matrix-studio-chip" data-tone="ok">{t('toolReady')}</span> : action}
+      <span className="dsh-matrix-studio-tool-action">
+        {tool.state === 'ready' ? <span className="dsh-matrix-studio-chip" data-tone="ok">{t('toolReady')}</span> : action}
       </span>
     </div>
   )
@@ -232,17 +232,17 @@ export function SourcesPage({ t, api, cached }: SourcesPageProps): ReactNode {
   }
 
   return (
-    <section className="matrix-studio-page" data-page="sources">
-      <header className="matrix-studio-page-tools">
+    <section className="dsh-matrix-studio-page" data-page="sources">
+      <header className="dsh-matrix-studio-page-tools">
         <div>
-          <p className="matrix-studio-lead">{t('sourcesLead')}</p>
-          <p className="matrix-studio-hint">{t('sourcesHint')}</p>
+          <p className="dsh-matrix-studio-lead">{t('sourcesLead')}</p>
+          <p className="dsh-matrix-studio-hint">{t('sourcesHint')}</p>
         </div>
         <button type="button" data-action="recheck-tools" disabled={checking} onClick={() => { void check() }}>
           {checking ? t('toolsChecking') : t('toolsRecheck')}
         </button>
       </header>
-      <div className="matrix-studio-card" data-tools="cloud">
+      <div className="dsh-matrix-studio-card" data-tools="cloud">
         <h3>{t('toolsCloudGroup')}</h3>
         {(['feishu', 'tencent-docs', 'wps'] as const).map(id => {
           const tool = byId.get(id)
@@ -252,7 +252,7 @@ export function SourcesPage({ t, api, cached }: SourcesPageProps): ReactNode {
               t={t}
               tool={tool}
               action={(
-                <span className="matrix-studio-tool-buttons">
+                <span className="dsh-matrix-studio-tool-buttons">
                   {tool.state === 'needs-auth' ? (
                     id === 'wps' && (tool.reason === 'no-app' || tool.reason === 'logged-out') && api.beginWpsAuth !== undefined
                       ? wpsButton(tool.reason)
@@ -273,10 +273,10 @@ export function SourcesPage({ t, api, cached }: SourcesPageProps): ReactNode {
           )
         })}
       </div>
-      <div className="matrix-studio-card" data-tools="local">
+      <div className="dsh-matrix-studio-card" data-tools="local">
         <h3>{t('toolsLocalGroup')}</h3>
         {api.setOfficeEngine !== undefined ? (
-          <label className="matrix-studio-field">
+          <label className="dsh-matrix-studio-field">
             <span>{t('officeEngineLabel')}</span>
             <select
               aria-label={t('officeEngineLabel')}
@@ -304,20 +304,20 @@ export function SourcesPage({ t, api, cached }: SourcesPageProps): ReactNode {
             {auth.verifyUrl !== undefined ? (
               <a href={auth.verifyUrl} target="_blank" rel="noreferrer">{t('officeOpenAuth')}</a>
             ) : null}
-            {auth.phase === 'waiting' ? <p className="matrix-studio-hint">{t('officeAuthWaiting')}</p> : null}
-            {auth.phase === 'success' ? <p className="matrix-studio-hint">{t('officeAuthDone')}</p> : null}
+            {auth.phase === 'waiting' ? <p className="dsh-matrix-studio-hint">{t('officeAuthWaiting')}</p> : null}
+            {auth.phase === 'success' ? <p className="dsh-matrix-studio-hint">{t('officeAuthDone')}</p> : null}
             {auth.phase === 'failed' ? (
-              <p role="alert" className="matrix-studio-alert">
+              <p role="alert" className="dsh-matrix-studio-alert">
                 <span>{auth.reason === 'expired' ? t('officeAuthExpired') : t('officeAuthFailed')}</span>
               </p>
             ) : null}
           </div>
         ) : null}
         {engine === 'tencent-lke' && api.saveTencentParser !== undefined ? (
-          <form className="matrix-studio-fields" data-office-tencent="" onSubmit={event => { void saveSecret(event) }}>
-            <p className="matrix-studio-hint">{t('officeTencentLead')}</p>
-            {settings?.tencentConfigured === true ? <p className="matrix-studio-hint">{t('officeTencentSaved')}</p> : null}
-            <label className="matrix-studio-field">
+          <form className="dsh-matrix-studio-fields" data-office-tencent="" onSubmit={event => { void saveSecret(event) }}>
+            <p className="dsh-matrix-studio-hint">{t('officeTencentLead')}</p>
+            {settings?.tencentConfigured === true ? <p className="dsh-matrix-studio-hint">{t('officeTencentSaved')}</p> : null}
+            <label className="dsh-matrix-studio-field">
               <span>{t('officeTencentId')}</span>
               <input
                 aria-label={t('officeTencentId')}
@@ -327,7 +327,7 @@ export function SourcesPage({ t, api, cached }: SourcesPageProps): ReactNode {
                 onChange={event => { setSecretId(event.target.value) }}
               />
             </label>
-            <label className="matrix-studio-field">
+            <label className="dsh-matrix-studio-field">
               <span>{t('officeTencentKey')}</span>
               <input
                 aria-label={t('officeTencentKey')}
@@ -338,7 +338,7 @@ export function SourcesPage({ t, api, cached }: SourcesPageProps): ReactNode {
                 onChange={event => { setSecretKey(event.target.value) }}
               />
             </label>
-            <label className="matrix-studio-field">
+            <label className="dsh-matrix-studio-field">
               <span>{t('officeTencentRegion')}</span>
               <select
                 aria-label={t('officeTencentRegion')}
@@ -351,23 +351,23 @@ export function SourcesPage({ t, api, cached }: SourcesPageProps): ReactNode {
               </select>
             </label>
             <button type="submit" data-action="save-tencent" disabled={saving}>{t('officeTencentSave')}</button>
-            {saveError ? <p role="alert" className="matrix-studio-alert"><span>{t('officeTencentSaveFailed')}</span></p> : null}
+            {saveError ? <p role="alert" className="dsh-matrix-studio-alert"><span>{t('officeTencentSaveFailed')}</span></p> : null}
           </form>
         ) : null}
-        <div className="matrix-studio-tool-row" data-tool="image" data-state="ready">
-          <span className="matrix-studio-tool-name">
-            <span className="matrix-studio-tool-dot" data-tone="ok" aria-hidden="true" />
+        <div className="dsh-matrix-studio-tool-row" data-tool="image" data-state="ready">
+          <span className="dsh-matrix-studio-tool-name">
+            <span className="dsh-matrix-studio-tool-dot" data-tone="ok" aria-hidden="true" />
             {t('toolImage')}
           </span>
-          <span className="matrix-studio-tool-detail">{t('toolImageHint')}</span>
-          <span className="matrix-studio-tool-action">
-            <span className="matrix-studio-chip" data-tone="ok">{t('toolReady')}</span>
+          <span className="dsh-matrix-studio-tool-detail">{t('toolImageHint')}</span>
+          <span className="dsh-matrix-studio-tool-action">
+            <span className="dsh-matrix-studio-chip" data-tone="ok">{t('toolReady')}</span>
           </span>
         </div>
       </div>
-      {error !== undefined ? <p role="alert" className="matrix-studio-alert"><span>{error}</span></p> : null}
+      {error !== undefined ? <p role="alert" className="dsh-matrix-studio-alert"><span>{error}</span></p> : null}
       {report !== undefined ? (
-        <p className="matrix-studio-hint" data-tools="checked-at">{t('toolsCheckedAt', { time: report.checkedAt })}</p>
+        <p className="dsh-matrix-studio-hint" data-tools="checked-at">{t('toolsCheckedAt', { time: report.checkedAt })}</p>
       ) : null}
     </section>
   )

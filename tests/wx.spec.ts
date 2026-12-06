@@ -30,7 +30,7 @@ afterEach(async () => {
 })
 
 async function tempDir(): Promise<string> {
-  const dir = await mkdtemp(join(tmpdir(), 'matrix-studio-wx-'))
+  const dir = await mkdtemp(join(tmpdir(), 'dsh-matrix-studio-wx-'))
   directories.push(dir)
   return dir
 }
@@ -303,7 +303,7 @@ describe('wechat channel', () => {
     })
     await writeFile(secretFile(profile), '{', { mode: 0o600 }).catch(async () => {
       const { mkdir } = await import('node:fs/promises')
-      await mkdir(join(profile, 'matrix-studio'), { recursive: true })
+      await mkdir(join(profile, 'dsh-matrix-studio'), { recursive: true })
       await writeFile(secretFile(profile), '{', { mode: 0o600 })
     })
     const adapter = createWxAdapter({ http, vault: vaultFor(profile) })
@@ -373,7 +373,7 @@ describe('wechat channel', () => {
       mpAppIdMask: '••••90ab',
       secretMask: '••••cdef',
     })
-    const settingsText = await readFile(join(profile, 'matrix-studio', 'wx-settings.json'), 'utf8')
+    const settingsText = await readFile(join(profile, 'dsh-matrix-studio', 'wx-settings.json'), 'utf8')
     expect(settingsText).toContain('水槽')
     expect(settingsText).not.toContain(APP_SECRET)
     expect(await readWxCredentials(profile)).toEqual({ appId: APP_ID, appSecret: APP_SECRET })

@@ -1,6 +1,6 @@
-# 矩阵工坊 · matrix-studio
+# 矩阵工坊 · dsh-matrix-studio
 
-`matrix-studio` 是 deepseek-harness 的宿主插件，在中栏提供一个工作台。领域共用同一套壳：作品按领域登记，写在当前 profile 里，不绑定某一场会话。
+`dsh-matrix-studio` 是 deepseek-harness 的宿主插件，在中栏提供一个工作台。领域共用同一套壳：作品按领域登记，写在当前 profile 里，不绑定某一场会话。
 
 多媒体运营是第一个启用的领域，不是这个工程的全部。电商、办公和股票只显示稍后开放，不能新建作品。以后的领域接在同一套导航、作品库和渠道适配器上。
 
@@ -29,7 +29,7 @@ pnpm install
 pnpm test
 pnpm run build          # tsc 写出 lib/；tsdown 把网页端打成 lib/client/index.js
 pnpm run check:lib      # 再 build 一次，并核对 lib/ 是否都已提交
-pnpm pack               # 生成 matrix-studio-<version>.tgz
+pnpm pack               # 生成 dsh-matrix-studio-<version>.tgz
 ```
 
 编完应有 `lib/host/index.js`，以及网页端 `lib/client/index.js`。后者是 `window.__ModuleLoader__.load` 工厂，不是 `tsc` 直接吐出的 ESM。`lib/` 随仓库提交，Git 直装用的就是它。包内没有安装期脚本，pnpm 11 不会拦。改完源码要重新 `pnpm run build`，并把 `lib/` 一起提交。
@@ -38,22 +38,22 @@ pnpm pack               # 生成 matrix-studio-<version>.tgz
 
 ```bash
 pnpm run build && pnpm pack
-tar -tzf matrix-studio-*.tgz | head -40
+tar -tzf dsh-matrix-studio-*.tgz | head -40
 ```
 
 清单里要有 `package/lib/`。
 
 ## 安装到 deepseek-harness
 
-装的是已构建的包，安装方不用再 build。`pnpm add matrix-studio` 只进 `node_modules`，不会启用宿主插件。要用中栏，走 `dsh plugin add`。
+装的是已构建的包，安装方不用再 build。`pnpm add dsh-matrix-studio` 只进 `node_modules`，不会启用宿主插件。要用中栏，走 `dsh plugin add`。
 
 已安装全局 `dsh` 时：
 
 ```bash
-dsh plugin --profile <profile> add matrix-studio
-# 本地目录：dsh plugin --profile web add /path/to/matrix-studio
-# 本地包：  dsh plugin --profile web add ./matrix-studio-<version>.tgz
-# Git 直装：dsh plugin --profile web add github:sysusicily/matrix-studio
+dsh plugin --profile <profile> add dsh-matrix-studio
+# 本地目录：dsh plugin --profile web add /path/to/dsh-matrix-studio
+# 本地包：  dsh plugin --profile web add ./dsh-matrix-studio-<version>.tgz
+# Git 直装：dsh plugin --profile web add github:sysusicily/dsh-matrix-studio
 
 dsh web
 ```
@@ -62,8 +62,8 @@ dsh web
 
 ```bash
 cd /path/to/deepseek-harness
-pnpm dsh plugin --profile web add /path/to/matrix-studio
-pnpm dsh --profile web --dump-config    # 应能看到 matrix-studio
+pnpm dsh plugin --profile web add /path/to/dsh-matrix-studio
+pnpm dsh --profile web --dump-config    # 应能看到 dsh-matrix-studio
 pnpm dsh web
 ```
 
@@ -76,22 +76,22 @@ Desktop 的 profile 固定是 `desktop`，应用在跑时 profile 有写锁：�
 卸的是宿主插件层，不是 `pnpm remove`。
 
 ```bash
-dsh plugin --profile <profile> remove matrix-studio
+dsh plugin --profile <profile> remove dsh-matrix-studio
 ```
 
 只有宿主源码时：
 
 ```bash
 cd /path/to/deepseek-harness
-pnpm dsh plugin --profile <profile> remove matrix-studio
+pnpm dsh plugin --profile <profile> remove dsh-matrix-studio
 ```
 
-应用在跑时先退出再卸。卸完后 Web 刷新或重启，Desktop 重开。`dsh --profile <profile> --dump-config` 里不应再有 `matrix-studio`。
+应用在跑时先退出再卸。卸完后 Web 刷新或重启，Desktop 重开。`dsh --profile <profile> --dump-config` 里不应再有 `dsh-matrix-studio`。
 
 `remove` 不删除 profile 里已经写过的作品和密钥文件：
 
 ```text
-$DSH_HOME/profiles/<profile>/matrix-studio/
+$DSH_HOME/profiles/<profile>/dsh-matrix-studio/
 ```
 
 要连作品一起清掉，再手动删这个目录。
@@ -136,7 +136,7 @@ scripts/
 
 ## 创作流水线新增的数据
 
-`$DSH_HOME/profiles/<profile>/matrix-studio/` 下多了四处。它们都不含密钥，删掉也不会损坏作品文件：
+`$DSH_HOME/profiles/<profile>/dsh-matrix-studio/` 下多了四处。它们都不含密钥，删掉也不会损坏作品文件：
 
 | 路径 | 内容 |
 | --- | --- |

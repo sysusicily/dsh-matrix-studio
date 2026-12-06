@@ -17,7 +17,7 @@ import { createBlock } from '../src/shared/work.ts'
 const directories: string[] = []
 
 async function tempDir(): Promise<string> {
-  const dir = await mkdtemp(join(tmpdir(), 'matrix-studio-versions-'))
+  const dir = await mkdtemp(join(tmpdir(), 'dsh-matrix-studio-versions-'))
   directories.push(dir)
   return dir
 }

@@ -19,7 +19,7 @@ import { MATERIAL_BODY_MAX } from '../src/shared/material.ts'
 const directories: string[] = []
 
 async function root(): Promise<string> {
-  const dir = await mkdtemp(join(tmpdir(), 'matrix-studio-materials-'))
+  const dir = await mkdtemp(join(tmpdir(), 'dsh-matrix-studio-materials-'))
   directories.push(dir)
   return dir
 }

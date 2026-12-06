@@ -6,7 +6,7 @@
 declare module '@deepseek-ai/dsh-client-ui-slots' {
     interface LocaleNamespaceMap {
         /** Studio shell copy. */
-        'matrix-studio': keyof typeof import('./locales.js').zh;
+        'dsh-matrix-studio': keyof typeof import('./locales.js').zh;
     }
     interface SlotMap {
         /**

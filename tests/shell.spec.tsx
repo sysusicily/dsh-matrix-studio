@@ -117,7 +117,7 @@ function buttonNamed(host: ParentNode, name: string): HTMLButtonElement | undefi
 
 /** The work title as drawn on the create page: the draft's own title block. */
 function draftTitle(host: ParentNode): string | null {
-  return host.querySelector('[data-page="create"] .matrix-studio-block[data-kind="title"]')?.textContent ?? null
+  return host.querySelector('[data-page="create"] .dsh-matrix-studio-block[data-kind="title"]')?.textContent ?? null
 }
 
 /** The disclosure triangle of a level-1 or level-2 node, found by its label text. */
@@ -189,7 +189,7 @@ describe('studio shell', () => {
     expect(view.host.querySelector('[data-empty="works"]')?.textContent).toBe('还没有作品')
     expect(buttonNamed(view.host, '配置')).toBeTruthy()
     expect(buttonNamed(view.host, '创作')).toBeTruthy()
-    const tree = [...view.host.querySelectorAll('.matrix-studio-tree > li')]
+    const tree = [...view.host.querySelectorAll('.dsh-matrix-studio-tree > li')]
     expect(tree.map(node => node.getAttribute('data-node'))).toContain('media')
     expect(view.host.querySelector('[data-node="media"] [data-node="wx"]')).toBeTruthy()
     expect(view.host.querySelector('[data-node="media"] [data-node="xhs"]')).toBeTruthy()
@@ -202,12 +202,12 @@ describe('studio shell', () => {
     await flush()
     const shell = view.host.querySelector('[data-studio="shell"]')
     expect(shell?.getAttribute('data-layout')).toBe('split')
-    const catalog = view.host.querySelector('.matrix-studio-catalog')
-    const desk = view.host.querySelector('.matrix-studio-desk')
+    const catalog = view.host.querySelector('.dsh-matrix-studio-catalog')
+    const desk = view.host.querySelector('.dsh-matrix-studio-desk')
     expect(catalog!.compareDocumentPosition(desk!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     const path = view.host.querySelector('[data-path]')
     expect(path?.getAttribute('data-path')).toBe('自媒体 / 公众号 / 创作')
-    expect([...view.host.querySelectorAll('.matrix-studio-tree > li')].map(node => node.getAttribute('data-node'))).toContain('media')
+    expect([...view.host.querySelectorAll('.dsh-matrix-studio-tree > li')].map(node => node.getAttribute('data-node'))).toContain('media')
     const media = view.host.querySelector('[data-node="media"]') as HTMLElement
     const channel = view.host.querySelector('[data-node="wx"]') as HTMLElement
     const xhs = view.host.querySelector('[data-node="xhs"]') as HTMLElement
@@ -257,7 +257,7 @@ describe('studio shell', () => {
     const row = view.host.querySelector('[data-work-id="work1"]')
     expect(row).toBeTruthy()
     expect(row?.getAttribute('aria-current')).toBe('true')
-    expect(view.host.querySelector('[data-page="create"] .matrix-studio-sheet')).toBeNull()
+    expect(view.host.querySelector('[data-page="create"] .dsh-matrix-studio-sheet')).toBeNull()
   })
 
   it('filters the board by status and clears the filter on a second click', async () => {
@@ -287,8 +287,8 @@ describe('studio shell', () => {
     await flush()
     const shell = view.host.querySelector('[data-studio="shell"]')
     expect(shell?.getAttribute('data-layout')).toBe('stack')
-    const catalog = view.host.querySelector('.matrix-studio-catalog')
-    const desk = view.host.querySelector('.matrix-studio-desk')
+    const catalog = view.host.querySelector('.dsh-matrix-studio-catalog')
+    const desk = view.host.querySelector('.dsh-matrix-studio-desk')
     expect(catalog).toBeTruthy()
     expect(desk).toBeTruthy()
     expect(catalog!.compareDocumentPosition(desk!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
@@ -315,7 +315,7 @@ describe('studio shell', () => {
       expect(view.host.querySelector('[data-domain-state="soon"]')?.textContent?.trim()).toBe('稍后开放')
       // The workspace offers no channel pages or new work. Other branches of the
       // catalog keep their own pages open.
-      const desk = view.host.querySelector('.matrix-studio-desk') as HTMLElement
+      const desk = view.host.querySelector('.dsh-matrix-studio-desk') as HTMLElement
       expect(buttonNamed(desk, '配置')).toBeUndefined()
       expect(buttonNamed(desk, '创作')).toBeUndefined()
       expect(buttonNamed(desk, '新作品')).toBeUndefined()
@@ -333,7 +333,7 @@ describe('studio shell', () => {
     expect(view.host.querySelector('[data-node="stock"]')?.getAttribute('aria-expanded')).toBeNull()
     expect(view.host.querySelector('[data-domain-state="soon"]')?.textContent?.trim()).toBe('稍后开放')
     expect(view.host.querySelector('[data-path]')?.getAttribute('data-path')).toBe('股票')
-    const desk = view.host.querySelector('.matrix-studio-desk') as HTMLElement
+    const desk = view.host.querySelector('.dsh-matrix-studio-desk') as HTMLElement
     expect(buttonNamed(desk, '新作品')).toBeUndefined()
     expect(buttonNamed(desk, '配置')).toBeUndefined()
     expect(api.created).toEqual([])
@@ -398,11 +398,11 @@ describe('studio shell', () => {
     const view = mount(<Studio t={translate('zh')} api={api} width={900} entries={allEntries} />)
     roots.push(view.root)
     await flush()
-    const topLevel = [...view.host.querySelectorAll('.matrix-studio-tree > li')]
+    const topLevel = [...view.host.querySelectorAll('.dsh-matrix-studio-tree > li')]
     expect(topLevel.map(node => node.getAttribute('data-node'))).toEqual(['media', 'stock', 'office', 'commerce'])
     // 股票, 办公, and 电商 are peers of 自媒体, not children of it.
     for (const node of ['stock', 'office', 'commerce']) {
-      expect(view.host.querySelector(`[data-node="${node}"]`)?.parentElement?.classList.contains('matrix-studio-tree')).toBe(true)
+      expect(view.host.querySelector(`[data-node="${node}"]`)?.parentElement?.classList.contains('dsh-matrix-studio-tree')).toBe(true)
     }
     expect(view.host.querySelector('[data-node="media"] > ul [data-node="stock"]')).toBeNull()
     expect(view.host.querySelector('[data-node="media"] > ul [data-node="office"]')).toBeNull()
@@ -511,9 +511,9 @@ describe('studio shell', () => {
     await flush()
     await click(buttonNamed(view.host, '公众号'))
     await click(view.host.querySelector('[data-work-id="wx1"]') as HTMLButtonElement)
-    expect(view.host.querySelector('[data-page="create"] .matrix-studio-sheet')?.textContent).toContain('给家里挑洗碗机')
+    expect(view.host.querySelector('[data-page="create"] .dsh-matrix-studio-sheet')?.textContent).toContain('给家里挑洗碗机')
     await click(buttonNamed(view.host, '公众号'))
-    expect(view.host.querySelector('[data-page="create"] .matrix-studio-sheet')?.textContent).toContain('给家里挑洗碗机')
+    expect(view.host.querySelector('[data-page="create"] .dsh-matrix-studio-sheet')?.textContent).toContain('给家里挑洗碗机')
     await click(view.host.querySelector('[data-action="back-to-works"]') as HTMLButtonElement)
     expect(view.host.querySelector('[data-work-id="wx1"]')?.getAttribute('aria-current')).toBe('true')
   })
@@ -623,7 +623,7 @@ describe('studio shell', () => {
     await click(first.host.querySelector('[data-status-card="创作中"]') as HTMLButtonElement)
     await click(toggleNamed(first.host, '办公'))
     await click(first.host.querySelector('[data-work-id="xhs1"]') as HTMLButtonElement)
-    expect(first.host.querySelector('[data-page="create"] .matrix-studio-block')?.textContent).toBe('原文')
+    expect(first.host.querySelector('[data-page="create"] .dsh-matrix-studio-block')?.textContent).toBe('原文')
     await act(async () => { first.root.unmount() })
     roots.pop()
 
@@ -636,7 +636,7 @@ describe('studio shell', () => {
     expect(again.host.querySelector('[data-node="xhs"]')?.getAttribute('aria-expanded')).toBe('true')
     expect(again.host.querySelector('[data-node="office"]')?.getAttribute('aria-expanded')).toBe('true')
     expect(again.host.querySelector('[data-node="commerce"]')?.getAttribute('aria-expanded')).toBe('false')
-    expect(again.host.querySelector('[data-page="create"] .matrix-studio-block')?.textContent).toBe('原文')
+    expect(again.host.querySelector('[data-page="create"] .dsh-matrix-studio-block')?.textContent).toBe('原文')
     await click(again.host.querySelector('[data-action="back-to-works"]') as HTMLButtonElement)
     expect([...again.host.querySelectorAll('[data-work-id]')].map(node => node.getAttribute('data-work-id'))).toEqual(['xhs1'])
     expect(again.host.querySelector('[data-status-card="创作中"]')?.getAttribute('aria-pressed')).toBe('true')
@@ -710,14 +710,14 @@ describe('studio shell', () => {
     }} />)
     roots.push(view.root)
     await flush()
-    expect([...view.host.querySelectorAll('.matrix-studio-tree > li')].map(node => node.getAttribute('data-node'))).toEqual(['office'])
+    expect([...view.host.querySelectorAll('.dsh-matrix-studio-tree > li')].map(node => node.getAttribute('data-node'))).toEqual(['office'])
     expect(view.host.querySelector('[data-path]')?.getAttribute('data-path')).toBe('办公')
     expect(view.host.querySelector('[data-domain-state="soon"]')?.textContent?.trim()).toBe('稍后开放')
     expect(view.host.querySelector('[data-node="office"]')?.getAttribute('aria-expanded')).toBe('true')
     expect(buttonNamed(view.host, '素材入库')).toBeTruthy()
     expect(view.host.querySelector('[data-page]')).toBeNull()
     expect(view.host.querySelector('[data-channel]')).toBeNull()
-    const desk = view.host.querySelector('.matrix-studio-desk') as HTMLElement
+    const desk = view.host.querySelector('.dsh-matrix-studio-desk') as HTMLElement
     expect(buttonNamed(desk, '新作品')).toBeUndefined()
     expect(buttonNamed(desk, '配置')).toBeUndefined()
   })
@@ -745,7 +745,7 @@ describe('studio shell', () => {
     expect(view.host.querySelector('[data-domain-state="soon"]')?.textContent?.trim()).toBe('稍后开放')
     expect(view.host.querySelector('[data-node="media"]')).toBeNull()
     expect(view.host.querySelector('[data-page]')).toBeNull()
-    const desk = view.host.querySelector('.matrix-studio-desk') as HTMLElement
+    const desk = view.host.querySelector('.dsh-matrix-studio-desk') as HTMLElement
     expect(buttonNamed(desk, '新作品')).toBeUndefined()
     expect(buttonNamed(desk, '配置')).toBeUndefined()
   })
@@ -769,7 +769,7 @@ describe('studio shell', () => {
     await flush()
     expect(view.host.querySelector('[data-studio="shell"]')).toBeTruthy()
     expect(view.host.textContent).toContain('矩阵工坊')
-    expect([...view.host.querySelectorAll('.matrix-studio-tree > li')]).toEqual([])
+    expect([...view.host.querySelectorAll('.dsh-matrix-studio-tree > li')]).toEqual([])
     expect(view.host.querySelector('[data-path]')).toBeNull()
     expect(view.host.querySelector('[data-domain-state]')).toBeNull()
     expect(view.host.querySelector('[data-page]')).toBeNull()

@@ -72,8 +72,8 @@ export function PhonePreview({ t, title, blocks, imageUrl, theme, linksKept = tr
   })
 
   return (
-    <div className="matrix-studio-device-wrap" data-preview="frame">
-      <div className="matrix-studio-device-controls">
+    <div className="dsh-matrix-studio-device-wrap" data-preview="frame">
+      <div className="dsh-matrix-studio-device-controls">
         <label>
           <span>{t('previewSize')}</span>
           <select
@@ -100,11 +100,11 @@ export function PhonePreview({ t, title, blocks, imageUrl, theme, linksKept = tr
             ))}
           </select>
         </label>
-        <span className="matrix-studio-hint">{t('previewHint')}</span>
-        {linksKept ? null : <p className="matrix-studio-hint" data-preview="links-plain">{t('linksPlain')}</p>}
+        <span className="dsh-matrix-studio-hint">{t('previewHint')}</span>
+        {linksKept ? null : <p className="dsh-matrix-studio-hint" data-preview="links-plain">{t('linksPlain')}</p>}
       </div>
       <div
-        className="matrix-studio-device"
+        className="dsh-matrix-studio-device"
         data-device-width="375"
         data-preview-paper={background}
         data-preview-scale={size}
@@ -116,18 +116,18 @@ export function PhonePreview({ t, title, blocks, imageUrl, theme, linksKept = tr
           transformOrigin: 'top center',
         }}
       >
-        <div className="matrix-studio-device-notch" aria-hidden="true" />
-        <p className="matrix-studio-device-title" style={{ color: colors.ink }}>{article.title.length > 0 ? article.title : title}</p>
+        <div className="dsh-matrix-studio-device-notch" aria-hidden="true" />
+        <p className="dsh-matrix-studio-device-title" style={{ color: colors.ink }}>{article.title.length > 0 ? article.title : title}</p>
         {article.html.length > 0 ? (
           // The serializer has already escaped every text node and allowed only
           // the whitelisted tags, so this is the one place raw HTML is intended.
           <div
-            className="matrix-studio-device-body"
+            className="dsh-matrix-studio-device-body"
             data-preview-body=""
             dangerouslySetInnerHTML={{ __html: article.html }}
           />
         ) : (
-          <p className="matrix-studio-hint">{t('previewEmpty')}</p>
+          <p className="dsh-matrix-studio-hint">{t('previewEmpty')}</p>
         )}
       </div>
     </div>

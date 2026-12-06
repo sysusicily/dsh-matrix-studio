@@ -38,7 +38,7 @@ describe('plugin package', () => {
     expect(pkg.engines.dsh).toBe('>=0.2.3-alpha.2 <0.3.0')
     expect(pkg.dsh.client.platform).toBe('web')
     const patch = readFileSync(join(process.cwd(), 'cordis.patch.yml'), 'utf8')
-    expect(patch).toContain('id: matrix-studio')
+    expect(patch).toContain('id: dsh-matrix-studio')
     expect(patch).not.toContain('client')
     const host = readFileSync(join(process.cwd(), 'src/host/index.ts'), 'utf8')
     expect(host).toContain('export const inject = []')

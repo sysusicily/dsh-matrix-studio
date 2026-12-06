@@ -68,16 +68,16 @@ export function BoardPage({
   }
 
   return (
-    <section className="matrix-studio-page" data-page="board">
-      <div className="matrix-studio-page-tools">
+    <section className="dsh-matrix-studio-page" data-page="board">
+      <div className="dsh-matrix-studio-page-tools">
         <div>
-          <p className="matrix-studio-lead">{t('boardLead')}</p>
-          {report !== undefined ? <p className="matrix-studio-hint" data-board-range="">{t('boardRange', { begin: report.begin, end: report.end })}</p> : null}
+          <p className="dsh-matrix-studio-lead">{t('boardLead')}</p>
+          {report !== undefined ? <p className="dsh-matrix-studio-hint" data-board-range="">{t('boardRange', { begin: report.begin, end: report.end })}</p> : null}
         </div>
         <button type="button" data-action="refresh-board" disabled={busy} onClick={() => { void refresh() }}>{t('boardRefresh')}</button>
       </div>
-      {busy && report === undefined ? <p className="matrix-studio-hint">{t('boardLoading')}</p> : null}
-      {failed ? <p role="alert" className="matrix-studio-alert"><span>{t('boardFailed')}</span></p> : null}
+      {busy && report === undefined ? <p className="dsh-matrix-studio-hint">{t('boardLoading')}</p> : null}
+      {failed ? <p role="alert" className="dsh-matrix-studio-alert"><span>{t('boardFailed')}</span></p> : null}
       {report !== undefined ? <OfficialBoard t={t} slice={report.official} accountLabel={accountLabel} /> : null}
       {report !== undefined ? <MiniBoard t={t} slice={report.mini} /> : null}
     </section>
@@ -87,19 +87,19 @@ export function BoardPage({
 function OfficialBoard({ t, slice, accountLabel }: { t: Translate; slice: OfficialSlice; accountLabel?: string }): ReactNode {
   const net = slice.newUser - slice.cancelUser
   return (
-    <div className="matrix-studio-section" data-board="official" data-board-status={slice.status}>
+    <div className="dsh-matrix-studio-section" data-board="official" data-board-status={slice.status}>
       <h3 data-account-label={accountLabel}>{accountLabel ?? t('boardOfficial')}</h3>
-      {slice.status !== 'ok' ? <p className="matrix-studio-hint">{sliceReason(t, slice.reason, slice.detail, 'boardOfficialEmpty')}</p> : null}
-      <div className="matrix-studio-stats">
+      {slice.status !== 'ok' ? <p className="dsh-matrix-studio-hint">{sliceReason(t, slice.reason, slice.detail, 'boardOfficialEmpty')}</p> : null}
+      <div className="dsh-matrix-studio-stats">
         {slice.status === 'ok' ? <Metric label={t('boardNewUser')} value={String(slice.newUser)} metric="new-user" /> : null}
         {slice.status === 'ok' ? <Metric label={t('boardCancelUser')} value={String(slice.cancelUser)} metric="cancel-user" /> : null}
         {slice.status === 'ok' ? <Metric label={t('boardNetUser')} value={String(net)} metric="net-user" /> : null}
         {slice.status === 'ok' ? <Metric label={t('boardCumulate')} value={String(slice.cumulateUser)} metric="cumulate-user" /> : null}
         <Metric label={t('boardDrafts')} value={String(slice.draftCount)} metric="draft-count" />
       </div>
-      {slice.draftIds.length > 0 ? <p className="matrix-studio-hint" data-draft-ids="">{slice.draftIds.join(' ')}</p> : null}
+      {slice.draftIds.length > 0 ? <p className="dsh-matrix-studio-hint" data-draft-ids="">{slice.draftIds.join(' ')}</p> : null}
       {slice.status === 'ok' && slice.articles.length > 0 ? (
-        <table className="matrix-studio-table" data-board-articles="">
+        <table className="dsh-matrix-studio-table" data-board-articles="">
           <thead>
             <tr>
               <th>{t('boardOfficial')}</th>
@@ -124,19 +124,19 @@ function OfficialBoard({ t, slice, accountLabel }: { t: Translate; slice: Offici
           </tbody>
         </table>
       ) : null}
-      {slice.status === 'ok' && slice.articles.length === 0 ? <p className="matrix-studio-hint">{t('boardNoArticles')}</p> : null}
+      {slice.status === 'ok' && slice.articles.length === 0 ? <p className="dsh-matrix-studio-hint">{t('boardNoArticles')}</p> : null}
     </div>
   )
 }
 
 function MiniBoard({ t, slice }: { t: Translate; slice: MiniSlice }): ReactNode {
   return (
-    <div className="matrix-studio-section" data-board="mini" data-board-status={slice.status}>
+    <div className="dsh-matrix-studio-section" data-board="mini" data-board-status={slice.status}>
       <h3>{t('boardMini')}</h3>
-      {slice.status !== 'ok' ? <p className="matrix-studio-hint">{sliceReason(t, slice.reason, slice.detail, 'boardMiniEmpty')}</p> : null}
+      {slice.status !== 'ok' ? <p className="dsh-matrix-studio-hint">{sliceReason(t, slice.reason, slice.detail, 'boardMiniEmpty')}</p> : null}
       {slice.status === 'ok' ? (
         <>
-          <div className="matrix-studio-stats">
+          <div className="dsh-matrix-studio-stats">
             <Metric label={t('boardSessions')} value={String(slice.sessionCount)} metric="sessions" />
             <Metric label={t('boardVisitPv')} value={String(slice.visitPv)} metric="visit-pv" />
             <Metric label={t('boardVisitUv')} value={String(slice.visitUv)} metric="visit-uv" />
@@ -149,7 +149,7 @@ function MiniBoard({ t, slice }: { t: Translate; slice: MiniSlice }): ReactNode 
           </div>
           <h3>{t('boardPages')}</h3>
           {slice.pages.length > 0 ? (
-            <table className="matrix-studio-table" data-board-pages="">
+            <table className="dsh-matrix-studio-table" data-board-pages="">
               <thead>
                 <tr>
                   <th>{t('boardPagePath')}</th>
@@ -167,7 +167,7 @@ function MiniBoard({ t, slice }: { t: Translate; slice: MiniSlice }): ReactNode 
                 ))}
               </tbody>
             </table>
-          ) : <p className="matrix-studio-hint">{t('boardNoPages')}</p>}
+          ) : <p className="dsh-matrix-studio-hint">{t('boardNoPages')}</p>}
         </>
       ) : null}
     </div>
@@ -176,7 +176,7 @@ function MiniBoard({ t, slice }: { t: Translate; slice: MiniSlice }): ReactNode 
 
 function Metric({ label, value, metric }: { label: string; value: string; metric: string }): ReactNode {
   return (
-    <article className="matrix-studio-stat" data-metric={metric}>
+    <article className="dsh-matrix-studio-stat" data-metric={metric}>
       <header><span>{label}</span></header>
       <p>{value}</p>
     </article>

@@ -31,18 +31,18 @@ export function VersionStrip({
   t, versions, current, loading, error, reading, comparing, onRead, onRestore, onCompare,
 }: VersionStripProps): ReactNode {
   if (loading && versions.length === 0) {
-    return <p className="matrix-studio-hint" data-versions="loading">{t('loading')}</p>
+    return <p className="dsh-matrix-studio-hint" data-versions="loading">{t('loading')}</p>
   }
   if (error !== undefined) {
-    return <p role="alert" className="matrix-studio-alert" data-versions="error"><span>{error}</span></p>
+    return <p role="alert" className="dsh-matrix-studio-alert" data-versions="error"><span>{error}</span></p>
   }
   if (versions.length === 0) return null
 
   const isReadingOld = reading !== undefined && reading !== current
 
   return (
-    <div className="matrix-studio-versions" data-versions="list">
-      <div className="matrix-studio-version-track" role="tablist" aria-label={t('versions')}>
+    <div className="dsh-matrix-studio-versions" data-versions="list">
+      <div className="dsh-matrix-studio-version-track" role="tablist" aria-label={t('versions')}>
         {versions.map(item => {
           const active = item.n === current
           return (
@@ -50,7 +50,7 @@ export function VersionStrip({
               key={item.n}
               type="button"
               role="tab"
-              className="matrix-studio-version"
+              className="dsh-matrix-studio-version"
               data-version={item.n}
               data-current={active ? 'true' : 'false'}
               aria-selected={active}
@@ -62,10 +62,10 @@ export function VersionStrip({
         })}
       </div>
       {isReadingOld ? (
-        <div className="matrix-studio-version-banner" data-versions="reading">
+        <div className="dsh-matrix-studio-version-banner" data-versions="reading">
           <span>{t('versionReading', { n: reading })}</span>
-          <span className="matrix-studio-version-actions">
-            <button type="button" className="matrix-studio-primary" data-action="restore-version" onClick={() => { onRestore(reading) }}>
+          <span className="dsh-matrix-studio-version-actions">
+            <button type="button" className="dsh-matrix-studio-primary" data-action="restore-version" onClick={() => { onRestore(reading) }}>
               {t('versionRestore')}
             </button>
             <button
@@ -90,10 +90,10 @@ export interface DiffRow {
 
 export function VersionDiff({ t, rows }: { t: Translate; rows: readonly DiffRow[] }): ReactNode {
   return (
-    <ul className="matrix-studio-version-diff" data-versions="diff" aria-label={t('versionCompare')}>
+    <ul className="dsh-matrix-studio-version-diff" data-versions="diff" aria-label={t('versionCompare')}>
       {rows.map((row, index) => (
         <li key={`${row.kind}-${index}`} data-diff={row.kind}>
-          <span className="matrix-studio-diff-mark" aria-hidden="true">
+          <span className="dsh-matrix-studio-diff-mark" aria-hidden="true">
             {row.kind === 'added' ? '+' : row.kind === 'removed' ? '−' : '·'}
           </span>
           <span>{row.text}</span>
@@ -116,12 +116,12 @@ export function AdoptButton({
   const [confirming, setConfirming] = useState(false)
   const from = fromVersion === undefined ? '—' : `v${fromVersion}`
   return (
-    <div className="matrix-studio-adopt" data-adopt="ready">
+    <div className="dsh-matrix-studio-adopt" data-adopt="ready">
       {confirming ? (
         <>
-          <p className="matrix-studio-hint">{t('adoptHint', { from, to: `v${nextVersion}` })}</p>
-          <span className="matrix-studio-actions">
-            <button type="button" className="matrix-studio-primary" data-action="confirm-adopt" onClick={() => { setConfirming(false); onAdopt() }}>
+          <p className="dsh-matrix-studio-hint">{t('adoptHint', { from, to: `v${nextVersion}` })}</p>
+          <span className="dsh-matrix-studio-actions">
+            <button type="button" className="dsh-matrix-studio-primary" data-action="confirm-adopt" onClick={() => { setConfirming(false); onAdopt() }}>
               {t('adoptVersion', { n: nextVersion })}
             </button>
             <button type="button" data-action="cancel-adopt" onClick={() => { setConfirming(false) }}>

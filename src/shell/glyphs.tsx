@@ -155,7 +155,7 @@ export function Glyph({ name, size = 15 }: { name: GlyphName; size?: number }): 
   if (painted) {
     return (
       <svg
-        className="matrix-studio-glyph"
+        className="dsh-matrix-studio-glyph"
         width={size}
         height={size}
         viewBox="0 0 24 24"
@@ -168,7 +168,7 @@ export function Glyph({ name, size = 15 }: { name: GlyphName; size?: number }): 
   }
   return (
     <svg
-      className="matrix-studio-glyph"
+      className="dsh-matrix-studio-glyph"
       width={size}
       height={size}
       viewBox="0 0 24 24"

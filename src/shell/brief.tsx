@@ -164,15 +164,15 @@ export function BriefCard({
 
   if (collapsed) {
     return (
-      <div className="matrix-studio-brief" data-brief="collapsed">
-        <span className="matrix-studio-brief-mark" aria-hidden="true"><Glyph name="create" size={14} /></span>
-        <div className="matrix-studio-brief-summary">
-          <span className="matrix-studio-brief-summary-label">{t('briefTopic')}</span>
+      <div className="dsh-matrix-studio-brief" data-brief="collapsed">
+        <span className="dsh-matrix-studio-brief-mark" aria-hidden="true"><Glyph name="create" size={14} /></span>
+        <div className="dsh-matrix-studio-brief-summary">
+          <span className="dsh-matrix-studio-brief-summary-label">{t('briefTopic')}</span>
           <span data-brief-topic="">{brief?.topic ?? t('briefTitle')}</span>
         </div>
-        <span className="matrix-studio-brief-tags">
-          {brief?.tone !== undefined ? <span className="matrix-studio-brief-tag" data-tone="">{brief.tone}</span> : null}
-          {brief?.length !== undefined ? <span className="matrix-studio-brief-tag">{brief.length}</span> : null}
+        <span className="dsh-matrix-studio-brief-tags">
+          {brief?.tone !== undefined ? <span className="dsh-matrix-studio-brief-tag" data-tone="">{brief.tone}</span> : null}
+          {brief?.length !== undefined ? <span className="dsh-matrix-studio-brief-tag">{brief.length}</span> : null}
         </span>
         <button type="button" data-action="edit-brief" onClick={onExpand}>
           <Glyph name="config" size={12} />
@@ -212,16 +212,16 @@ export function BriefCard({
   }
 
   return (
-    <form className="matrix-studio-brief" data-brief="open" onSubmit={submit}>
-      <header className="matrix-studio-brief-head">
-        <span className="matrix-studio-brief-mark" aria-hidden="true"><Glyph name="create" size={17} /></span>
-        <div className="matrix-studio-brief-intro">
+    <form className="dsh-matrix-studio-brief" data-brief="open" onSubmit={submit}>
+      <header className="dsh-matrix-studio-brief-head">
+        <span className="dsh-matrix-studio-brief-mark" aria-hidden="true"><Glyph name="create" size={17} /></span>
+        <div className="dsh-matrix-studio-brief-intro">
           <h3>{t('briefTitle')}</h3>
-          <p className="matrix-studio-hint">{t('briefLead')}</p>
+          <p className="dsh-matrix-studio-hint">{t('briefLead')}</p>
         </div>
-        <span className="matrix-studio-brief-required">{t('briefRequired')}</span>
+        <span className="dsh-matrix-studio-brief-required">{t('briefRequired')}</span>
       </header>
-      <label className="matrix-studio-field matrix-studio-field-topic">
+      <label className="dsh-matrix-studio-field dsh-matrix-studio-field-topic">
         <span>{t('briefTopic')}</span>
         <input
           aria-label={t('briefTopic')}
@@ -233,8 +233,8 @@ export function BriefCard({
           onChange={event => { setDraft(state => ({ ...state, fields: { ...state.fields, topic: event.target.value } })) }}
         />
       </label>
-      <div className="matrix-studio-brief-grid">
-        <label className="matrix-studio-field">
+      <div className="dsh-matrix-studio-brief-grid">
+        <label className="dsh-matrix-studio-field">
           <span>{t('briefRequirements')}</span>
           <textarea
             aria-label={t('briefRequirements')}
@@ -251,7 +251,7 @@ export function BriefCard({
             }}
           />
         </label>
-        <label className="matrix-studio-field">
+        <label className="dsh-matrix-studio-field">
           <span>{t('briefAudience')}</span>
           <input
             aria-label={t('briefAudience')}
@@ -268,8 +268,8 @@ export function BriefCard({
           />
         </label>
       </div>
-      <div className="matrix-studio-brief-picks">
-        <label className="matrix-studio-field">
+      <div className="dsh-matrix-studio-brief-picks">
+        <label className="dsh-matrix-studio-field">
           <span>{t('briefTone')}</span>
           <select
             aria-label={t('briefTone')}
@@ -284,7 +284,7 @@ export function BriefCard({
             {TONE_OPTIONS.map(option => <option key={option} value={option}>{option}</option>)}
           </select>
         </label>
-        <label className="matrix-studio-field">
+        <label className="dsh-matrix-studio-field">
           <span>{t('briefLength')}</span>
           <select
             aria-label={t('briefLength')}
@@ -299,20 +299,20 @@ export function BriefCard({
           </select>
         </label>
       </div>
-      {brief !== undefined ? <p className="matrix-studio-hint matrix-studio-brief-note">{t('briefOnlyNextTurn')}</p> : null}
+      {brief !== undefined ? <p className="dsh-matrix-studio-hint dsh-matrix-studio-brief-note">{t('briefOnlyNextTurn')}</p> : null}
       {onAddMaterial !== undefined ? (
-        <details className="matrix-studio-brief-materials" data-materials="open" open>
+        <details className="dsh-matrix-studio-brief-materials" data-materials="open" open>
           <summary>
-            <span className="matrix-studio-brief-materials-title">{t('materialsTitle')}</span>
-            <span className="matrix-studio-hint" data-material-count="">
+            <span className="dsh-matrix-studio-brief-materials-title">{t('materialsTitle')}</span>
+            <span className="dsh-matrix-studio-hint" data-material-count="">
               {t('materialsCount', { n: sources?.length ?? 0 })}
             </span>
-            <span className="matrix-studio-brief-materials-add">{t('materialsAdd')}</span>
+            <span className="dsh-matrix-studio-brief-materials-add">{t('materialsAdd')}</span>
           </summary>
           {sources === undefined || sources.length === 0 ? (
-            <p className="matrix-studio-hint">{t('materialsEmpty')}</p>
+            <p className="dsh-matrix-studio-hint">{t('materialsEmpty')}</p>
           ) : null}
-          <div className="matrix-studio-actions matrix-studio-material-row">
+          <div className="dsh-matrix-studio-actions dsh-matrix-studio-material-row">
             <input
               aria-label={t('materialLink')}
               data-field="material-link"
@@ -336,7 +336,7 @@ export function BriefCard({
             </button>
           </div>
           {pastedOpen ? (
-            <div className="matrix-studio-brief-paste">
+            <div className="dsh-matrix-studio-brief-paste">
               <textarea
                 aria-label={t('materialPaste')}
                 data-field="material-paste"
@@ -359,12 +359,12 @@ export function BriefCard({
             </div>
           ) : null}
           {(sources?.length ?? 0) > 0 ? (
-            <ul className="matrix-studio-materials" aria-label={t('materialsTitle')}>
+            <ul className="dsh-matrix-studio-materials" aria-label={t('materialsTitle')}>
               {sources?.map(source => (
                 <li key={source.id} data-material={source.id} data-kind={source.kind}>
-                  <span className="matrix-studio-material-title">{source.title}</span>
-                  <span className="matrix-studio-hint" data-material-size="">{t('materialChars', { n: source.chars })}</span>
-                  {source.truncated ? <span className="matrix-studio-chip" data-truncated="true">{t('materialTruncated')}</span> : null}
+                  <span className="dsh-matrix-studio-material-title">{source.title}</span>
+                  <span className="dsh-matrix-studio-hint" data-material-size="">{t('materialChars', { n: source.chars })}</span>
+                  {source.truncated ? <span className="dsh-matrix-studio-chip" data-truncated="true">{t('materialTruncated')}</span> : null}
                   {onRemoveMaterial !== undefined ? (
                     <button
                       type="button"
@@ -380,24 +380,24 @@ export function BriefCard({
               ))}
             </ul>
           ) : null}
-          {addingMaterial === true ? <p className="matrix-studio-hint" data-material="adding">{t('materialAdding')}</p> : null}
+          {addingMaterial === true ? <p className="dsh-matrix-studio-hint" data-material="adding">{t('materialAdding')}</p> : null}
           {estimateChars !== undefined && estimateChars > 0 ? (
-            <p className="matrix-studio-hint" data-material-estimate="">
+            <p className="dsh-matrix-studio-hint" data-material-estimate="">
               {t('materialEstimate', { n: estimateChars })}
             </p>
           ) : null}
-          {materialError !== undefined ? <p role="alert" className="matrix-studio-alert"><span>{materialError}</span></p> : null}
+          {materialError !== undefined ? <p role="alert" className="dsh-matrix-studio-alert"><span>{materialError}</span></p> : null}
         </details>
       ) : null}
-      <div className="matrix-studio-brief-foot">
-        <p className="matrix-studio-hint matrix-studio-brief-defaults">{t('briefDefaults')}</p>
-        <div className="matrix-studio-brief-actions">
+      <div className="dsh-matrix-studio-brief-foot">
+        <p className="dsh-matrix-studio-hint dsh-matrix-studio-brief-defaults">{t('briefDefaults')}</p>
+        <div className="dsh-matrix-studio-brief-actions">
           <button type="submit" data-action="save-brief" disabled={!canStart}>
             {t('briefSave')}
           </button>
           <button
             type="button"
-            className="matrix-studio-primary"
+            className="dsh-matrix-studio-primary"
             data-action="start-writing"
             disabled={!canStart}
             title={t('briefStartHint')}
@@ -407,10 +407,10 @@ export function BriefCard({
             <span aria-hidden="true">→</span>
           </button>
         </div>
-        <p className="matrix-studio-hint matrix-studio-brief-foot-hint">{t('briefStartHint')}</p>
+        <p className="dsh-matrix-studio-hint dsh-matrix-studio-brief-foot-hint">{t('briefStartHint')}</p>
       </div>
-      {local !== undefined ? <p role="alert" className="matrix-studio-alert"><span>{local}</span></p> : null}
-      {error !== undefined ? <p role="alert" className="matrix-studio-alert"><span>{error}</span></p> : null}
+      {local !== undefined ? <p role="alert" className="dsh-matrix-studio-alert"><span>{local}</span></p> : null}
+      {error !== undefined ? <p role="alert" className="dsh-matrix-studio-alert"><span>{error}</span></p> : null}
     </form>
   )
 }

@@ -125,7 +125,7 @@
     </nav>
     <main>
       <header class="hero">
-        <div class="eyebrow">matrix-studio · engineering</div>
+        <div class="eyebrow">dsh-matrix-studio · engineering</div>
         <h1>公众号多账号实现方案</h1>
         <p class="lead">在现有渠道适配器上把「一个 profile 一对公众号密钥」换成「账号名册 + 按账号存放的密钥」。作品增加可选的 <code>accountId</code>。目录层级、小程序密钥、公开检索保持不动。</p>
         <p class="muted">产品行为以 <a href="./wx-accounts-product.html">产品设计</a> 为准。本文只写怎么落到现在的代码上。</p>
@@ -164,8 +164,8 @@
 
       <section id="files">
         <h2>文件</h2>
-        <p>profile 下的 <code>matrix-studio/</code> 增加账号名册。密钥仍在原来的 <code>secrets.json</code>，结构升到 version 2。作品目录不变。</p>
-<pre>matrix-studio/
+        <p>profile 下的 <code>dsh-matrix-studio/</code> 增加账号名册。密钥仍在原来的 <code>secrets.json</code>，结构升到 version 2。作品目录不变。</p>
+<pre>dsh-matrix-studio/
 ├── secrets.json          密钥。version 2 时 wxAccounts 按账号 id 存放
 ├── wx-accounts.json      名称、AppID、草稿默认、迁移标记。无 AppSecret
 ├── wx-settings.json      只读一次，抄进名册后不再读写

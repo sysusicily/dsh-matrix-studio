@@ -22,7 +22,7 @@ afterEach(async () => {
 })
 
 async function profile(): Promise<string> {
-  const dir = await mkdtemp(join(tmpdir(), 'matrix-studio-office-'))
+  const dir = await mkdtemp(join(tmpdir(), 'dsh-matrix-studio-office-'))
   directories.push(dir)
   return dir
 }
@@ -172,13 +172,13 @@ describe('office engine settings', () => {
     expect(await readOfficeEngine(dir)).toBe('tencent-lke')
     const stored = await readTencentParserSecret(dir)
     expect(stored?.secretKey).toBe('secret-value')
-    const engineFile = await readFile(join(dir, 'matrix-studio', 'office-engine.json'), 'utf8')
+    const engineFile = await readFile(join(dir, 'dsh-matrix-studio', 'office-engine.json'), 'utf8')
     expect(engineFile).not.toContain('secret-value')
     await writeToolState(dir, {
       checkedAt: '2026-12-05T00:00:00.000Z',
       tools: [{ id: 'office', state: 'ready', engine: 'tencent-lke', checkedAt: '2026-12-05T00:00:00.000Z' }],
     })
-    const cache = await readFile(join(dir, 'matrix-studio', 'tool-state.json'), 'utf8')
+    const cache = await readFile(join(dir, 'dsh-matrix-studio', 'tool-state.json'), 'utf8')
     expect(cache).not.toContain('secret-value')
     expect(cache).not.toContain('AKIDexample')
   })

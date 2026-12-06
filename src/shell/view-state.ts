@@ -10,7 +10,7 @@ import { domains } from '../modules/index.js'
 import { WORK_STATUSES, type WorkStatus } from '../shared/work.js'
 import { DOMAIN_ORDER, moduleEntries, visibleDomainIds, type ModuleEntries } from './entries.js'
 
-export const STUDIO_VIEW_KEY = 'matrix-studio:view'
+export const STUDIO_VIEW_KEY = 'dsh-matrix-studio:view'
 
 const VIEW_VERSION = 1
 

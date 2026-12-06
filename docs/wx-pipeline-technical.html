@@ -181,7 +181,7 @@
     </nav>
     <main>
       <header class="hero">
-        <div class="eyebrow">matrix-studio · technical design · 0.1 draft</div>
+        <div class="eyebrow">dsh-matrix-studio · technical design · 0.1 draft</div>
         <h1>公众号创作流水线</h1>
         <p class="lead">把「选题 → 对话成稿 → 写入草稿箱 / 手机预览」做成一条有状态的流水线：素材可来自本地办公文档、图片和云文档链接，改稿发生在这篇作品自己的 harness 会话里，发布沿用现有草稿箱通道。</p>
         <p class="muted">这份是技术方案，描述拟议实现，不是已完成的行为。产品、界面与交互见 <a href="./wx-pipeline-product.html">公众号创作流水线 · 产品设计</a>。已有实现见 <a href="./technical-design.html">技术方案</a> 与 <a href="./wx-accounts-technical.html">公众号多账号技术实现</a>。</p>
@@ -379,7 +379,7 @@
   "images": [],
   "truncated": true
 }</pre>
-        <p>快照文件放在 <code>$DSH_HOME/profiles/&lt;profile&gt;/matrix-studio/materials/&lt;workId&gt;/&lt;materialId&gt;.json</code>，权限 <code>0600</code>，与密钥文件同级目录但不进 <code>works/</code>（作品目录保持「一篇一个 json」的整齐）。</p>
+        <p>快照文件放在 <code>$DSH_HOME/profiles/&lt;profile&gt;/dsh-matrix-studio/materials/&lt;workId&gt;/&lt;materialId&gt;.json</code>，权限 <code>0600</code>，与密钥文件同级目录但不进 <code>works/</code>（作品目录保持「一篇一个 json」的整齐）。</p>
 
         <h3>整篇版本</h3>
         <p>「采用此版本」把当时那版整篇存成快照，再写进 <code>blocks</code>。版本文件不参与接受补丁的 revision 校验，只读。</p>
@@ -925,7 +925,7 @@
       </section>
 
       <footer class="doc-end">
-        矩阵工坊 · matrix-studio · 技术方案草稿。文中路径与符号对应本仓库当前源码；接口细节以实现时为准。
+        矩阵工坊 · dsh-matrix-studio · 技术方案草稿。文中路径与符号对应本仓库当前源码；接口细节以实现时为准。
       </footer>
     </main>
   </div>

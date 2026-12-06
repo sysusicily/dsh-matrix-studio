@@ -12,7 +12,7 @@ import { MemorySessions, PatchTools } from './harness.ts'
 const directories: string[] = []
 
 async function tempProfile(): Promise<string> {
-  const dir = await mkdtemp(join(tmpdir(), 'matrix-studio-session-'))
+  const dir = await mkdtemp(join(tmpdir(), 'dsh-matrix-studio-session-'))
   directories.push(dir)
   return dir
 }
@@ -37,7 +37,7 @@ describe('one session per work', () => {
     const created = await first.createWork('xhs')
     expect(created.sessionId).toBe('session-1')
     expect(sessions.created).toEqual([{ id: 'session-1' }])
-    const worksDir = join(profile, 'matrix-studio', 'works')
+    const worksDir = join(profile, 'dsh-matrix-studio', 'works')
     await saveWork(worksDir, {
       ...created,
       blocks: [createBlock('p1', 'paragraph', '先量水槽')],
@@ -60,7 +60,7 @@ describe('one session per work', () => {
 
   it('binds a session the first time an older work is opened', async () => {
     const profile = await tempProfile()
-    const worksDir = join(profile, 'matrix-studio', 'works')
+    const worksDir = join(profile, 'dsh-matrix-studio', 'works')
     const older = newWork('wx', 'older', '旧稿')
     older.blocks = [createBlock('p1', 'paragraph', '原文')]
     await saveWork(worksDir, older)

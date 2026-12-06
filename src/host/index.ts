@@ -5,7 +5,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { StudioRemote } from './remote.js'
 
-export const name = 'matrix-studio'
+export const name = 'dsh-matrix-studio'
 
 export const inject = [] as const
 

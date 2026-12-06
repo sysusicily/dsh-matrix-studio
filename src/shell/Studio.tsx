@@ -138,7 +138,7 @@ export function Studio({ t, api, host, width, entries }: StudioProps): ReactNode
   const rootRef = useRef<HTMLDivElement>(null)
   const measured = useWidth(rootRef, width)
   const layout: StudioLayout = layoutForWidth(width ?? measured)
-  const rootClass = host === 'main' ? 'matrix-studio matrix-studio-main' : 'matrix-studio'
+  const rootClass = host === 'main' ? 'dsh-matrix-studio dsh-matrix-studio-main' : 'dsh-matrix-studio'
   /**
    * Opens the first entry this build still shows. For 自媒体 that is
    * 公众号 / 创作, with that branch expanded. A later visit resumes the
@@ -298,7 +298,7 @@ export function Studio({ t, api, host, width, entries }: StudioProps): ReactNode
         data-layout={layout}
         data-session="none"
       >
-        <div className="matrix-studio-shell">
+        <div className="dsh-matrix-studio-shell">
           <Catalog
             t={t}
             space={space}
@@ -312,7 +312,7 @@ export function Studio({ t, api, host, width, entries }: StudioProps): ReactNode
             onStage={() => undefined}
             onPage={() => undefined}
           />
-          <div className="matrix-studio-desk" />
+          <div className="dsh-matrix-studio-desk" />
         </div>
       </div>
     )
@@ -714,7 +714,7 @@ export function Studio({ t, api, host, width, entries }: StudioProps): ReactNode
       data-space-page={page ?? 'none'}
       data-session="none"
     >
-      <div className="matrix-studio-shell">
+      <div className="dsh-matrix-studio-shell">
         <Catalog
           t={t}
           space={space}
@@ -728,7 +728,7 @@ export function Studio({ t, api, host, width, entries }: StudioProps): ReactNode
           onStage={openStage}
           onPage={openPage}
         />
-        <div className="matrix-studio-desk">
+        <div className="dsh-matrix-studio-desk">
           <WorkspaceHeader
             t={t}
             path={path}
@@ -756,8 +756,8 @@ export function Studio({ t, api, host, width, entries }: StudioProps): ReactNode
             />
           ) : null}
           {restoringCanvas ? (
-            <section className="matrix-studio-page" data-page="create" data-restoring="canvas">
-              <p className="matrix-studio-muted">{t('loading')}</p>
+            <section className="dsh-matrix-studio-page" data-page="create" data-restoring="canvas">
+              <p className="dsh-matrix-studio-muted">{t('loading')}</p>
             </section>
           ) : activeDomain.enabled ? (
             <EnabledDomain
@@ -808,12 +808,12 @@ export function Studio({ t, api, host, width, entries }: StudioProps): ReactNode
               toolCache={toolCache}
             />
           ) : (
-            <section className="matrix-studio-soon" data-domain-state="soon">
-              <div className="matrix-studio-soon-hero">
-                <span className="matrix-studio-soon-mark" data-tone={activeDomain.id} aria-hidden="true">
+            <section className="dsh-matrix-studio-soon" data-domain-state="soon">
+              <div className="dsh-matrix-studio-soon-hero">
+                <span className="dsh-matrix-studio-soon-mark" data-tone={activeDomain.id} aria-hidden="true">
                   <Glyph name={DOMAIN_GLYPH[activeDomain.id]} size={22} />
                 </span>
-                <p className="matrix-studio-soon-title">{t('comingSoon')}</p>
+                <p className="dsh-matrix-studio-soon-title">{t('comingSoon')}</p>
               </div>
             </section>
           )}
@@ -854,19 +854,19 @@ function Catalog({
   onPage: (channel: ChannelId, page: PageId) => void
 }): ReactNode {
   return (
-    <nav className="matrix-studio-catalog" aria-label={t('catalog')} data-catalog="tree">
-      <span className="matrix-studio-brand">
-        <span className="matrix-studio-logo" aria-hidden="true"><StudioIcon size={15} /></span>
+    <nav className="dsh-matrix-studio-catalog" aria-label={t('catalog')} data-catalog="tree">
+      <span className="dsh-matrix-studio-brand">
+        <span className="dsh-matrix-studio-logo" aria-hidden="true"><StudioIcon size={15} /></span>
         {t('panel')}
       </span>
-      <ul className="matrix-studio-tree" role="tree" aria-label={t('catalog')}>
+      <ul className="dsh-matrix-studio-tree" role="tree" aria-label={t('catalog')}>
         {domainsInOrder.map(item => {
           const open = openDomains.includes(item.id)
           const current = space.domain === item.id && space.channel === undefined && space.stage === undefined
           const hasChildren = item.channels.length > 0 || item.stages.length > 0
           return (
             <li key={item.id} role="treeitem" aria-expanded={hasChildren ? open : undefined} data-node={item.id} data-enabled={item.enabled ? 'true' : 'false'}>
-              <div className="matrix-studio-row" data-level="1">
+              <div className="dsh-matrix-studio-row" data-level="1">
                 {hasChildren ? (
                   <Caret
                     open={open}
@@ -874,10 +874,10 @@ function Catalog({
                     onToggle={() => { onToggleDomain(item.id) }}
                     dataToggle={item.id}
                   />
-                ) : <span className="matrix-studio-caret-space" aria-hidden="true" />}
+                ) : <span className="dsh-matrix-studio-caret-space" aria-hidden="true" />}
                 <button
                   type="button"
-                  className="matrix-studio-node"
+                  className="dsh-matrix-studio-node"
                   data-level="1"
                   data-domain-node={item.id}
                   data-enabled={item.enabled ? 'true' : 'false'}
@@ -896,7 +896,7 @@ function Catalog({
                       const active = space.channel === id && space.page !== undefined
                       return (
                         <li key={id} role="treeitem" aria-expanded={channelOpen} data-node={id}>
-                          <div className="matrix-studio-row" data-level="2">
+                          <div className="dsh-matrix-studio-row" data-level="2">
                             <Caret
                               open={channelOpen}
                               label={`${channelOpen ? t('collapse') : t('expand')}${t(CHANNEL_LABEL[id])}`}
@@ -905,7 +905,7 @@ function Catalog({
                             />
                             <button
                               type="button"
-                              className="matrix-studio-node"
+                              className="dsh-matrix-studio-node"
                               data-level="2"
                               data-channel={id}
                               aria-current={active ? 'true' : undefined}
@@ -919,11 +919,11 @@ function Catalog({
                             <ul role="group">
                               {pagesFor(id).map(next => (
                                 <li key={next} role="treeitem" data-node={next}>
-                                  <div className="matrix-studio-row" data-level="3">
-                                    <span className="matrix-studio-caret-space" aria-hidden="true" />
+                                  <div className="dsh-matrix-studio-row" data-level="3">
+                                    <span className="dsh-matrix-studio-caret-space" aria-hidden="true" />
                                     <button
                                       type="button"
-                                      className="matrix-studio-node matrix-studio-leaf"
+                                      className="dsh-matrix-studio-node dsh-matrix-studio-leaf"
                                       data-level="3"
                                       data-page-tab={next}
                                       aria-current={space.channel === id && space.page === next ? 'true' : undefined}
@@ -942,11 +942,11 @@ function Catalog({
                     })
                     : item.stages.map(stage => (
                       <li key={stage} role="treeitem" data-node={stage}>
-                        <div className="matrix-studio-row" data-level="2" data-kind="stage">
-                          <span className="matrix-studio-caret-space" aria-hidden="true" />
+                        <div className="dsh-matrix-studio-row" data-level="2" data-kind="stage">
+                          <span className="dsh-matrix-studio-caret-space" aria-hidden="true" />
                           <button
                             type="button"
-                            className="matrix-studio-node matrix-studio-leaf"
+                            className="dsh-matrix-studio-node dsh-matrix-studio-leaf"
                             data-level="2"
                             data-stage={stage}
                             data-enabled="false"
@@ -980,7 +980,7 @@ function Caret({
   return (
     <button
       type="button"
-      className="matrix-studio-caret"
+      className="dsh-matrix-studio-caret"
       data-open={open ? 'true' : 'false'}
       data-toggle={dataToggle}
       aria-expanded={open}
@@ -1013,26 +1013,26 @@ function WorkspaceHeader({
   const title = path[path.length - 1] ?? ''
   const crumbs = path.slice(0, -1)
   return (
-    <header className="matrix-studio-head" data-head="workspace">
-      <div className="matrix-studio-heading">
+    <header className="dsh-matrix-studio-head" data-head="workspace">
+      <div className="dsh-matrix-studio-heading">
         {canvas ? (
-          <button type="button" className="matrix-studio-back" data-action="back-to-works" onClick={onBack}>
+          <button type="button" className="dsh-matrix-studio-back" data-action="back-to-works" onClick={onBack}>
             ← {t('backToWorks')}
           </button>
         ) : null}
-        <p className="matrix-studio-path" data-path={path.join(' / ')}>
-          <span className="matrix-studio-title">{title}</span>
+        <p className="dsh-matrix-studio-path" data-path={path.join(' / ')}>
+          <span className="dsh-matrix-studio-title">{title}</span>
           {crumbs.length > 0 ? (
-            <span className="matrix-studio-crumb">
+            <span className="dsh-matrix-studio-crumb">
               {crumbs.flatMap((part, index) => {
                 const item = (
-                  <span key={`${part}-${index}`} className={index === crumbs.length - 1 ? 'matrix-studio-crumb-here' : undefined}>
+                  <span key={`${part}-${index}`} className={index === crumbs.length - 1 ? 'dsh-matrix-studio-crumb-here' : undefined}>
                     {part}
                   </span>
                 )
                 if (index === 0) return [item]
                 return [
-                  <span key={`sep-${part}-${index}`} className="matrix-studio-slash" aria-hidden="true">›</span>,
+                  <span key={`sep-${part}-${index}`} className="dsh-matrix-studio-slash" aria-hidden="true">›</span>,
                   item,
                 ]
               })}
@@ -1041,7 +1041,7 @@ function WorkspaceHeader({
         </p>
       </div>
       {accounts !== undefined && accounts.length > 0 ? (
-        <div className="matrix-studio-account-bar">
+        <div className="dsh-matrix-studio-account-bar">
           <AccountSwitcher
             t={t}
             accounts={accounts}
@@ -1050,21 +1050,21 @@ function WorkspaceHeader({
             onToggle={onToggleMenu}
             onAccount={onAccount}
           />
-          <button type="button" className="matrix-studio-account-add" data-action="add-account" onClick={onAddAccount}>
+          <button type="button" className="dsh-matrix-studio-account-add" data-action="add-account" onClick={onAddAccount}>
             <Glyph name="plus" size={13} />
             {t('addAccount')}
           </button>
         </div>
       ) : null}
       {offerAdd ? (
-        <button type="button" className="matrix-studio-primary" data-action="add-account" onClick={onAddAccount}>
+        <button type="button" className="dsh-matrix-studio-primary" data-action="add-account" onClick={onAddAccount}>
           {t('addAccount')}
         </button>
       ) : null}
       {enabled && page === 'create' && !canvas ? (
         <button
           type="button"
-          className="matrix-studio-primary matrix-studio-head-new"
+          className="dsh-matrix-studio-primary dsh-matrix-studio-head-new"
           data-action="new-work"
           disabled={createBusy === true}
           aria-busy={createBusy === true}
@@ -1091,27 +1091,27 @@ function AccountSwitcher({
   const current = accounts.find(item => item.id === accountId) ?? accounts[0]
   const currentName = [current?.label, current?.appIdMask].filter(Boolean).join(' ')
   return (
-    <div className="matrix-studio-accounts" data-account-switch="">
+    <div className="dsh-matrix-studio-accounts" data-account-switch="">
       <button
         type="button"
-        className="matrix-studio-account-trigger"
+        className="dsh-matrix-studio-account-trigger"
         aria-expanded={open}
         aria-haspopup="menu"
         aria-label={currentName.length > 0 ? `${t('switchAccount')}: ${currentName}` : t('switchAccount')}
         data-action="account-menu"
         onClick={onToggle}
       >
-        <span className="matrix-studio-account-current">
-          <span className="matrix-studio-account-label">{current?.label}</span>
-          <span className="matrix-studio-account-mask">{current?.appIdMask}</span>
+        <span className="dsh-matrix-studio-account-current">
+          <span className="dsh-matrix-studio-account-label">{current?.label}</span>
+          <span className="dsh-matrix-studio-account-mask">{current?.appIdMask}</span>
         </span>
-        <span className="matrix-studio-account-cue">
+        <span className="dsh-matrix-studio-account-cue">
           {t('switchAccount')}
           <Glyph name="chevron" size={12} />
         </span>
       </button>
       {open ? (
-        <div className="matrix-studio-account-menu" role="menu">
+        <div className="dsh-matrix-studio-account-menu" role="menu">
           {accounts.map(item => (
             <button
               key={item.id}
@@ -1164,9 +1164,9 @@ function AddAccountDialog({
     }
   }
   return (
-    <form className="matrix-studio-dialog" data-dialog="add-account" onSubmit={event => { void submit(event) }}>
-      <p className="matrix-studio-dialog-title">{t('addAccount')}</p>
-      <p className="matrix-studio-hint">{t('addAccountHint')}</p>
+    <form className="dsh-matrix-studio-dialog" data-dialog="add-account" onSubmit={event => { void submit(event) }}>
+      <p className="dsh-matrix-studio-dialog-title">{t('addAccount')}</p>
+      <p className="dsh-matrix-studio-hint">{t('addAccountHint')}</p>
       {reason === 'duplicate' ? <p data-probe="duplicate">{t('duplicateAppId')}</p> : null}
       {reason !== undefined && reason !== 'duplicate' ? <p data-probe={reason}>{probeCopy(t, { status: 'denied', reason })}</p> : null}
       <label>
@@ -1181,9 +1181,9 @@ function AddAccountDialog({
         <span>{t('appSecret')}</span>
         <input aria-label={t('appSecret')} type="password" autoComplete="off" value={appSecret} onChange={event => { setAppSecret(event.target.value) }} />
       </label>
-      <div className="matrix-studio-field-actions">
+      <div className="dsh-matrix-studio-field-actions">
         <button type="button" onClick={onClose}>{t('cancelEdit')}</button>
-        <button type="submit" className="matrix-studio-primary" disabled={busy}>{t('addAccount')}</button>
+        <button type="submit" className="dsh-matrix-studio-primary" disabled={busy}>{t('addAccount')}</button>
       </div>
     </form>
   )
@@ -1335,19 +1335,19 @@ function WorkBoard({
         ? t('thisAccountEmpty')
         : t('emptyWorks')
   return (
-    <section className="matrix-studio-page matrix-studio-board" data-page="create" data-board="works">
-      <div className="matrix-studio-counts-cards" role="group" aria-label={t('statusFilter')}>
+    <section className="dsh-matrix-studio-page dsh-matrix-studio-board" data-page="create" data-board="works">
+      <div className="dsh-matrix-studio-counts-cards" role="group" aria-label={t('statusFilter')}>
         {STATUS_ORDER.map(status => (
           <button
             key={status}
             type="button"
-            className="matrix-studio-card"
+            className="dsh-matrix-studio-card"
             data-status-card={status}
             aria-pressed={statusFilter === status}
             onClick={() => { onStatus(status) }}
           >
-            <span className="matrix-studio-count">{counts[status]}</span>
-            <span className="matrix-studio-dot" aria-hidden="true" data-status={status} />
+            <span className="dsh-matrix-studio-count">{counts[status]}</span>
+            <span className="dsh-matrix-studio-dot" aria-hidden="true" data-status={status} />
             <span>{t(STATUS_LABEL[status])}</span>
           </button>
         ))}
@@ -1356,23 +1356,23 @@ function WorkBoard({
       {errors.map(error => (
         <Alert key={error.id}>{t('corruptWork', { id: error.id })}</Alert>
       ))}
-      {loading ? <p className="matrix-studio-muted">{t('loading')}</p> : null}
+      {loading ? <p className="dsh-matrix-studio-muted">{t('loading')}</p> : null}
       {loading ? (
-        <div className="matrix-studio-skeletons" aria-hidden="true">
+        <div className="dsh-matrix-studio-skeletons" aria-hidden="true">
           <span /><span /><span />
         </div>
       ) : null}
       {!loading && works.length === 0 ? (
-        <div className="matrix-studio-empty">
-          <span className="matrix-studio-empty-mark" aria-hidden="true"><Glyph name="file" size={20} /></span>
-          <p className="matrix-studio-muted" data-empty="works">
+        <div className="dsh-matrix-studio-empty">
+          <span className="dsh-matrix-studio-empty-mark" aria-hidden="true"><Glyph name="file" size={20} /></span>
+          <p className="dsh-matrix-studio-muted" data-empty="works">
             {emptyTitle}
           </p>
-          <p className="matrix-studio-hint">{statusFilter === undefined ? t('emptyWorksHint') : t('emptyStatusHint')}</p>
+          <p className="dsh-matrix-studio-hint">{statusFilter === undefined ? t('emptyWorksHint') : t('emptyStatusHint')}</p>
         </div>
       ) : null}
       {works.length > 0 ? (
-        <table className="matrix-studio-table">
+        <table className="dsh-matrix-studio-table">
           <thead>
             <tr>
               <th scope="col">{t('workTitle')}</th>
@@ -1563,10 +1563,10 @@ function WorkRow({
   const title = work.title.length > 0 ? work.title : t('untitled')
   if (editing) {
     return (
-      <tr className="matrix-studio-rename-row" data-editing={work.id}>
+      <tr className="dsh-matrix-studio-rename-row" data-editing={work.id}>
         <td colSpan={2}>
           <form
-            className="matrix-studio-rename"
+            className="dsh-matrix-studio-rename"
             onSubmit={event => {
               event.preventDefault()
               controls.onSaveTitle()
@@ -1586,8 +1586,8 @@ function WorkRow({
                 }
               }}
             />
-            <span className="matrix-studio-rename-actions">
-              <button type="submit" className="matrix-studio-primary" data-action="save-title">{t('saveEdit')}</button>
+            <span className="dsh-matrix-studio-rename-actions">
+              <button type="submit" className="dsh-matrix-studio-primary" data-action="save-title">{t('saveEdit')}</button>
               <button type="button" data-action="cancel-edit" onClick={controls.onCancelEdit}>{t('cancelEdit')}</button>
             </span>
           </form>
@@ -1596,13 +1596,13 @@ function WorkRow({
     )
   }
   return (
-    <tr className="matrix-studio-work-row" data-current={selected ? 'true' : 'false'}>
+    <tr className="dsh-matrix-studio-work-row" data-current={selected ? 'true' : 'false'}>
       <td>
-        <span className="matrix-studio-work-title">
-          <span className="matrix-studio-dot" aria-hidden="true" data-status={work.status} />
+        <span className="dsh-matrix-studio-work-title">
+          <span className="dsh-matrix-studio-dot" aria-hidden="true" data-status={work.status} />
           <button
             type="button"
-            className="matrix-studio-work"
+            className="dsh-matrix-studio-work"
             data-work-id={work.id}
             data-status={work.status}
             aria-current={selected ? 'true' : undefined}
@@ -1614,7 +1614,7 @@ function WorkRow({
         <WorkActions t={t} work={work} controls={controls} />
       </td>
       <td>
-        <span className="matrix-studio-status" data-status={work.status}>{t(STATUS_LABEL[work.status])}</span>
+        <span className="dsh-matrix-studio-status" data-status={work.status}>{t(STATUS_LABEL[work.status])}</span>
       </td>
     </tr>
   )
@@ -1623,8 +1623,8 @@ function WorkRow({
 function WorkActions({ t, work, controls }: { t: Translate; work: Work; controls: WorkControls }): ReactNode {
   if (controls.confirmId === work.id) {
     return (
-      <div className="matrix-studio-work-actions">
-        <button type="button" className="matrix-studio-danger" data-action="confirm-delete" onClick={() => { controls.onConfirmDelete(work.id) }}>
+      <div className="dsh-matrix-studio-work-actions">
+        <button type="button" className="dsh-matrix-studio-danger" data-action="confirm-delete" onClick={() => { controls.onConfirmDelete(work.id) }}>
           {t('confirmDelete')}
         </button>
         <button type="button" data-action="cancel-delete" onClick={controls.onCancelDelete}>{t('cancelEdit')}</button>
@@ -1632,9 +1632,9 @@ function WorkActions({ t, work, controls }: { t: Translate; work: Work; controls
     )
   }
   return (
-    <div className="matrix-studio-work-actions">
+    <div className="dsh-matrix-studio-work-actions">
       <button type="button" data-action="edit" onClick={() => { controls.onEdit(work) }}>{t('editWork')}</button>
-      <button type="button" className="matrix-studio-danger" data-action="delete" onClick={() => { controls.onAskDelete(work) }}>{t('deleteWork')}</button>
+      <button type="button" className="dsh-matrix-studio-danger" data-action="delete" onClick={() => { controls.onAskDelete(work) }}>{t('deleteWork')}</button>
     </div>
   )
 }
@@ -1712,9 +1712,9 @@ function ConfigPage({
     && install.status !== 'unavailable' && login.status !== 'unavailable'
   if (!connected) {
     return (
-      <section className="matrix-studio-page matrix-studio-config" data-page="config">
-        <p className="matrix-studio-lead">{t('configLead')}</p>
-        <div className="matrix-studio-stats">
+      <section className="dsh-matrix-studio-page dsh-matrix-studio-config" data-page="config">
+        <p className="dsh-matrix-studio-lead">{t('configLead')}</p>
+        <div className="dsh-matrix-studio-stats">
           <StatusCard t={t} glyph="plug" label={t('install')} outcome={install} />
           <StatusCard t={t} glyph="user" label={t('login')} outcome={login} />
         </div>
@@ -1814,33 +1814,33 @@ function ConfigPage({
   }
 
   return (
-    <section className="matrix-studio-page matrix-studio-config" data-page="config" data-installed={installed ? 'true' : 'false'} data-logged-in={loggedIn ? 'true' : 'false'}>
-      <p className="matrix-studio-lead">{t('configLead')}</p>
-      <div className="matrix-studio-stats">
-        <article className="matrix-studio-stat" data-state={installed ? 'installed' : 'missing'}>
+    <section className="dsh-matrix-studio-page dsh-matrix-studio-config" data-page="config" data-installed={installed ? 'true' : 'false'} data-logged-in={loggedIn ? 'true' : 'false'}>
+      <p className="dsh-matrix-studio-lead">{t('configLead')}</p>
+      <div className="dsh-matrix-studio-stats">
+        <article className="dsh-matrix-studio-stat" data-state={installed ? 'installed' : 'missing'}>
           <header>
-            <span className="matrix-studio-stat-icon" aria-hidden="true"><Glyph name="plug" /></span>
+            <span className="dsh-matrix-studio-stat-icon" aria-hidden="true"><Glyph name="plug" /></span>
             <span>{t('install')}</span>
           </header>
           <p>{installed ? t('installed') : t('notInstalled')}</p>
         </article>
-        <article className="matrix-studio-stat" data-state={loggedIn ? 'logged-in' : 'logged-out'}>
+        <article className="dsh-matrix-studio-stat" data-state={loggedIn ? 'logged-in' : 'logged-out'}>
           <header>
-            <span className="matrix-studio-stat-icon" aria-hidden="true"><Glyph name="user" /></span>
+            <span className="dsh-matrix-studio-stat-icon" aria-hidden="true"><Glyph name="user" /></span>
             <span>{t('login')}</span>
           </header>
           <p>{loggedIn ? t('loggedIn') : t('loggedOut')}</p>
           {loggedIn && login?.nickname !== undefined ? <p data-nickname={login.nickname}>{t('nickname')} {login.nickname}</p> : null}
         </article>
       </div>
-      <div className="matrix-studio-actions">
+      <div className="dsh-matrix-studio-actions">
         {installed ? null : (
-          <button type="button" className="matrix-studio-primary" data-action="install" disabled={busy} onClick={() => { void installCli() }}>
+          <button type="button" className="dsh-matrix-studio-primary" data-action="install" disabled={busy} onClick={() => { void installCli() }}>
             {t('installAction')}
           </button>
         )}
         {installed && !loggedIn ? (
-          <button type="button" className="matrix-studio-primary" data-action="login" disabled={busy || waiting} onClick={() => { void beginLogin() }}>
+          <button type="button" className="dsh-matrix-studio-primary" data-action="login" disabled={busy || waiting} onClick={() => { void beginLogin() }}>
             {timedOut ? t('loginAgain') : t('loginAction')}
           </button>
         ) : null}
@@ -1848,8 +1848,8 @@ function ConfigPage({
           <button type="button" data-action="logout" onClick={() => { void logout() }}>{t('logoutAction')}</button>
         ) : null}
       </div>
-      {qr !== undefined ? <img className="matrix-studio-qr" data-qr="shown" alt={t('qrAlt')} src={qr} /> : null}
-      {timedOut ? <p className="matrix-studio-hint" data-login="timeout">{t('loginTimeout')}</p> : null}
+      {qr !== undefined ? <img className="dsh-matrix-studio-qr" data-qr="shown" alt={t('qrAlt')} src={qr} /> : null}
+      {timedOut ? <p className="dsh-matrix-studio-hint" data-login="timeout">{t('loginTimeout')}</p> : null}
       {notice !== undefined ? <Alert>{notice}</Alert> : null}
     </section>
   )
@@ -2041,43 +2041,43 @@ function WxConfigPage({
   const showBanner = bannerReason !== undefined && bannerReason !== 'unconfigured' && bannerReason !== 'whitelist' && (hasAccount || bannerReason === 'pair')
   return (
     <section
-      className="matrix-studio-page matrix-studio-config"
+      className="dsh-matrix-studio-page dsh-matrix-studio-config"
       data-page="config"
       data-roster={rosterEmpty ? 'empty' : hasAccount ? 'account' : 'loading'}
       data-probe={saved?.reason ?? 'pending'}
       data-logged-in={saved?.loggedIn === true ? 'true' : 'false'}
     >
       {rosterEmpty ? (
-        <div className="matrix-studio-config-empty" data-empty="roster">
-          <p className="matrix-studio-lead">{t('wxConfigEmpty')}</p>
-          <p className="matrix-studio-hint">{t('wxConfigEmptyHint')}</p>
-          <button type="button" className="matrix-studio-primary" data-action="add-account" onClick={onAddAccount}>
+        <div className="dsh-matrix-studio-config-empty" data-empty="roster">
+          <p className="dsh-matrix-studio-lead">{t('wxConfigEmpty')}</p>
+          <p className="dsh-matrix-studio-hint">{t('wxConfigEmptyHint')}</p>
+          <button type="button" className="dsh-matrix-studio-primary" data-action="add-account" onClick={onAddAccount}>
             {t('addAccount')}
           </button>
         </div>
       ) : hasAccount ? (
-        <p className="matrix-studio-lead">{t('wxConfigLead')}</p>
+        <p className="dsh-matrix-studio-lead">{t('wxConfigLead')}</p>
       ) : null}
       {showBanner && saved !== undefined ? (
-        <div className="matrix-studio-banner" data-tone={probeTone(saved)}>
+        <div className="dsh-matrix-studio-banner" data-tone={probeTone(saved)}>
           <p data-probe={bannerReason}>{probeCopy(t, saved)}</p>
         </div>
       ) : null}
       {hasAccount ? (
-        <form className="matrix-studio-fields" onSubmit={event => { void saveAccount(event) }}>
+        <form className="dsh-matrix-studio-fields" onSubmit={event => { void saveAccount(event) }}>
           <fieldset>
             <legend>{t('accountSection')}</legend>
-            <p className="matrix-studio-hint">{t('accountIdentityHint')}</p>
+            <p className="dsh-matrix-studio-hint">{t('accountIdentityHint')}</p>
             <label>
               <span>{t('accountName')}</span>
               <input aria-label={t('accountName')} value={label} onChange={event => { setLabel(event.target.value) }} />
             </label>
-            <div className="matrix-studio-masks">
+            <div className="dsh-matrix-studio-masks">
               {saved?.appIdMask !== undefined ? <p data-app-id-mask={saved.appIdMask}>{t('appIdMasked', { mask: saved.appIdMask })}</p> : null}
               {saved?.secretMask !== undefined ? <p data-secret-mask={saved.secretMask}>{t('secretMasked', { mask: saved.secretMask })}</p> : null}
             </div>
             {workCount === 0 && !replacingAppId ? (
-              <div className="matrix-studio-field-actions">
+              <div className="dsh-matrix-studio-field-actions">
                 <button type="button" data-action="replace-app-id" onClick={() => { setReplacingAppId(true) }}>{t('replaceAppId')}</button>
               </div>
             ) : null}
@@ -2087,21 +2087,21 @@ function WxConfigPage({
                 <input aria-label={t('appId')} autoComplete="off" spellCheck={false} placeholder={saved?.appIdMask ?? ''} value={appId} onChange={event => { setAppId(event.target.value) }} />
               </label>
             ) : null}
-            {workCount !== undefined && workCount > 0 ? <p className="matrix-studio-hint" data-app-id="locked">{t('appIdLocked')}</p> : null}
+            {workCount !== undefined && workCount > 0 ? <p className="dsh-matrix-studio-hint" data-app-id="locked">{t('appIdLocked')}</p> : null}
             {replacingSecret ? (
               <>
                 <label>
                   <span>{t('appSecret')}</span>
                   <input aria-label={t('appSecret')} type="password" autoComplete="off" placeholder={saved?.secretMask ?? ''} value={appSecret} onChange={event => { setAppSecret(event.target.value) }} />
                 </label>
-                <p className="matrix-studio-hint">{t('secretKeep')}</p>
+                <p className="dsh-matrix-studio-hint">{t('secretKeep')}</p>
               </>
             ) : (
-              <div className="matrix-studio-field-actions">
+              <div className="dsh-matrix-studio-field-actions">
                 <button type="button" data-action="replace-secret" onClick={() => { setReplacingSecret(true) }}>{t('replaceSecret')}</button>
               </div>
             )}
-            <div className="matrix-studio-field-actions">
+            <div className="dsh-matrix-studio-field-actions">
               <button type="button" data-action="remove-account" disabled={workCount !== 0 || busy} onClick={() => { setConfirmRemove(true) }}>
                 {t('removeAccount')}
               </button>
@@ -2118,10 +2118,10 @@ function WxConfigPage({
           </fieldset>
           <fieldset>
             <legend>{t('draftDefaults')}</legend>
-            <p className="matrix-studio-hint">{t('draftAccountHint')}</p>
-            <p className="matrix-studio-hint">{t('draftStop')}</p>
+            <p className="dsh-matrix-studio-hint">{t('draftAccountHint')}</p>
+            <p className="dsh-matrix-studio-hint">{t('draftStop')}</p>
             {activeAccountId !== undefined && api.verifyStyle !== undefined ? (
-              <div className="matrix-studio-field-actions">
+              <div className="dsh-matrix-studio-field-actions">
                 <button
                   type="button"
                   data-action="verify-style"
@@ -2141,39 +2141,39 @@ function WxConfigPage({
               <span>{t('contentSourceUrl')}</span>
               <input aria-label={t('contentSourceUrl')} autoComplete="off" inputMode="url" spellCheck={false} placeholder="https://" value={sourceUrl} onChange={event => { setSourceUrl(event.target.value) }} />
             </label>
-            <div className="matrix-studio-checks">
-              <label className="matrix-studio-check">
+            <div className="dsh-matrix-studio-checks">
+              <label className="dsh-matrix-studio-check">
                 <span>{t('openComment')}</span>
                 <input aria-label={t('openComment')} type="checkbox" checked={openComment} onChange={event => { setOpenComment(event.target.checked) }} />
               </label>
-              <label className="matrix-studio-check" data-locked={openComment ? 'false' : 'true'}>
-                <span className="matrix-studio-check-copy">
+              <label className="dsh-matrix-studio-check" data-locked={openComment ? 'false' : 'true'}>
+                <span className="dsh-matrix-studio-check-copy">
                   <span>{t('fansOnlyComment')}</span>
-                  {openComment ? null : <span className="matrix-studio-hint">{t('fansOnlyNeedsComment')}</span>}
+                  {openComment ? null : <span className="dsh-matrix-studio-hint">{t('fansOnlyNeedsComment')}</span>}
                 </span>
                 <input aria-label={t('fansOnlyComment')} type="checkbox" checked={openComment && fansOnly} disabled={!openComment} onChange={event => { setFansOnly(event.target.checked) }} />
               </label>
             </div>
           </fieldset>
-          <div className="matrix-studio-form-bar">
-            <button type="submit" className="matrix-studio-primary" data-action="save-account" disabled={busy}>{t('saveAccount')}</button>
+          <div className="dsh-matrix-studio-form-bar">
+            <button type="submit" className="dsh-matrix-studio-primary" data-action="save-account" disabled={busy}>{t('saveAccount')}</button>
           </div>
         </form>
       ) : null}
       {showMini ? (
-        <form className="matrix-studio-fields" onSubmit={event => { event.preventDefault(); void saveMini() }}>
+        <form className="dsh-matrix-studio-fields" onSubmit={event => { event.preventDefault(); void saveMini() }}>
           <fieldset>
             <legend>{t('miniProgram')}</legend>
-            <p className="matrix-studio-hint">{t('miniHint')}</p>
+            <p className="dsh-matrix-studio-hint">{t('miniHint')}</p>
             {saved?.mpAppIdMask !== undefined || saved?.mpSecretMask !== undefined ? (
-              <div className="matrix-studio-masks">
+              <div className="dsh-matrix-studio-masks">
                 {saved?.mpAppIdMask !== undefined ? <p data-mp-app-id-mask={saved.mpAppIdMask}>{t('mpAppId')} {saved.mpAppIdMask}</p> : null}
                 {saved?.mpSecretMask !== undefined ? <p data-mp-secret-mask={saved.mpSecretMask}>{t('mpAppSecret')} {saved.mpSecretMask}</p> : null}
               </div>
             ) : null}
             {saved?.mpReason === undefined && saved?.mpSecretMask !== undefined ? <p data-mp-probe="ok">{t('mpSaved')}</p> : null}
             {saved?.mpReason !== undefined ? <p data-mp-probe={saved.mpReason}>{probeCopy(t, { ...saved, reason: saved.mpReason })}</p> : null}
-            <div className="matrix-studio-field-grid">
+            <div className="dsh-matrix-studio-field-grid">
               <label>
                 <span>{t('mpAppId')}</span>
                 <input aria-label={t('mpAppId')} autoComplete="off" spellCheck={false} placeholder={clearMini ? '' : saved?.mpAppIdMask ?? ''} value={mpAppId} onChange={event => { setClearMini(false); setMpAppId(event.target.value) }} />
@@ -2184,7 +2184,7 @@ function WxConfigPage({
               </label>
             </div>
             {saved?.mpAppIdMask !== undefined || saved?.mpSecretMask !== undefined ? (
-              <div className="matrix-studio-field-actions">
+              <div className="dsh-matrix-studio-field-actions">
                 <button
                   type="button"
                   data-action="clear-mini"
@@ -2197,10 +2197,10 @@ function WxConfigPage({
                 >
                   {clearMini ? t('undoClear') : t('clearCredentials')}
                 </button>
-                {clearMini ? <p className="matrix-studio-hint" data-clear="mini">{t('clearMiniPending')}</p> : null}
+                {clearMini ? <p className="dsh-matrix-studio-hint" data-clear="mini">{t('clearMiniPending')}</p> : null}
               </div>
             ) : null}
-            <div className="matrix-studio-form-bar">
+            <div className="dsh-matrix-studio-form-bar">
               <button type="submit" data-action="save-mini" disabled={busy}>{t('saveMini')}</button>
             </div>
           </fieldset>
@@ -2272,12 +2272,12 @@ function StatusCard({
       ? t('unavailable')
       : outcome.reason ?? ''
   return (
-    <article className="matrix-studio-stat" data-state={state}>
+    <article className="dsh-matrix-studio-stat" data-state={state}>
       <header>
-        <span className="matrix-studio-stat-icon" aria-hidden="true"><Glyph name={glyph} /></span>
+        <span className="dsh-matrix-studio-stat-icon" aria-hidden="true"><Glyph name={glyph} /></span>
         <span>{label}</span>
         {outcome?.status === 'unavailable' ? (
-          <span className="matrix-studio-badge">{t('unavailableShort')}</span>
+          <span className="dsh-matrix-studio-badge">{t('unavailableShort')}</span>
         ) : null}
       </header>
       <p>{detail}</p>
@@ -2329,11 +2329,11 @@ function CreatePage({
       : (selected.title.length > 0 ? selected.title : t('untitled'))
   if (selected === undefined) {
     return (
-      <section className="matrix-studio-page" data-page="create">
-        <div className="matrix-studio-empty">
-          <span className="matrix-studio-empty-mark" aria-hidden="true"><Glyph name="create" size={20} /></span>
-          <p className="matrix-studio-muted">{t('noSelection')}</p>
-          <p className="matrix-studio-hint">{t('createLead')}</p>
+      <section className="dsh-matrix-studio-page" data-page="create">
+        <div className="dsh-matrix-studio-empty">
+          <span className="dsh-matrix-studio-empty-mark" aria-hidden="true"><Glyph name="create" size={20} /></span>
+          <p className="dsh-matrix-studio-muted">{t('noSelection')}</p>
+          <p className="dsh-matrix-studio-hint">{t('createLead')}</p>
         </div>
       </section>
     )
@@ -2497,41 +2497,41 @@ function CreatePage({
       : hasBody ? 1 : 0
   const stepLabels = [t('stepBrief'), t('stepDraft'), t('stepPolish'), t('stepDeliver')]
   return (
-    <section className="matrix-studio-page matrix-studio-create" data-page="create" data-channel={work.channel}>
-      <header className="matrix-studio-create-head">
-        <div className="matrix-studio-create-id">
-          <span className="matrix-studio-channel-badge" data-channel={work.channel} aria-hidden="true">
+    <section className="dsh-matrix-studio-page dsh-matrix-studio-create" data-page="create" data-channel={work.channel}>
+      <header className="dsh-matrix-studio-create-head">
+        <div className="dsh-matrix-studio-create-id">
+          <span className="dsh-matrix-studio-channel-badge" data-channel={work.channel} aria-hidden="true">
             <Glyph name={CHANNEL_GLYPH[work.channel]} size={16} />
           </span>
-          <div className="matrix-studio-create-who">
-            <span className="matrix-studio-create-kicker">
+          <div className="dsh-matrix-studio-create-who">
+            <span className="dsh-matrix-studio-create-kicker">
               {t(CHANNEL_LABEL[work.channel])}
-              {accountLabel !== undefined ? <span className="matrix-studio-create-account"> · {accountLabel}</span> : null}
+              {accountLabel !== undefined ? <span className="dsh-matrix-studio-create-account"> · {accountLabel}</span> : null}
             </span>
-            <span className="matrix-studio-status" data-status={work.status}>
+            <span className="dsh-matrix-studio-status" data-status={work.status}>
               {t(STATUS_LABEL[work.status])}
             </span>
           </div>
         </div>
-        <ol className="matrix-studio-steps" aria-label={t('stepsLabel')}>
+        <ol className="dsh-matrix-studio-steps" aria-label={t('stepsLabel')}>
           {stepLabels.map((label, index) => (
             <li
               key={label}
-              className="matrix-studio-step"
+              className="dsh-matrix-studio-step"
               data-step={index}
               data-state={index < step ? 'done' : index === step ? 'now' : 'next'}
             >
-              <span className="matrix-studio-step-dot" aria-hidden="true">
+              <span className="dsh-matrix-studio-step-dot" aria-hidden="true">
                 {index < step ? <Glyph name="check" size={10} /> : index + 1}
               </span>
-              <span className="matrix-studio-step-label">{label}</span>
+              <span className="dsh-matrix-studio-step-label">{label}</span>
             </li>
           ))}
         </ol>
       </header>
       {editing ? (
         <form
-          className="matrix-studio-rename"
+          className="dsh-matrix-studio-rename"
           data-editing={work.id}          onSubmit={event => {
             event.preventDefault()
             controls.onSaveTitle()
@@ -2551,8 +2551,8 @@ function CreatePage({
               }
             }}
           />
-          <span className="matrix-studio-rename-actions">
-            <button type="submit" className="matrix-studio-primary" data-action="save-title">{t('saveEdit')}</button>
+          <span className="dsh-matrix-studio-rename-actions">
+            <button type="submit" className="dsh-matrix-studio-primary" data-action="save-title">{t('saveEdit')}</button>
             <button type="button" data-action="cancel-edit" onClick={controls.onCancelEdit}>{t('cancelEdit')}</button>
           </span>
         </form>
@@ -2606,8 +2606,8 @@ function CreatePage({
         buildPrompt={instruction => turnPrompt({ brief: work.brief, materials, instruction })}
       />
       {work.status === '已交付' ? (
-        <div className="matrix-studio-copy">
-          <p className="matrix-studio-hint">{t('deliveredHint')}</p>
+        <div className="dsh-matrix-studio-copy">
+          <p className="dsh-matrix-studio-hint">{t('deliveredHint')}</p>
           <button type="button" data-action="copy-as-new" onClick={() => { void onCopyWork(work.id) }}>
             {t('copyAsNew')}
           </button>
@@ -2619,7 +2619,7 @@ function CreatePage({
 
 function Alert({ children }: { children: ReactNode }): ReactNode {
   return (
-    <p role="alert" className="matrix-studio-alert">
+    <p role="alert" className="dsh-matrix-studio-alert">
       <Glyph name="alert" size={14} />
       <span>{children}</span>
     </p>

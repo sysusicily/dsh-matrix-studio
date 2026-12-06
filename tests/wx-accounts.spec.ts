@@ -29,7 +29,7 @@ afterEach(async () => {
 
 async function tempDir(): Promise<string> {
   const { mkdtemp } = await import('node:fs/promises')
-  const dir = await mkdtemp(join(tmpdir(), 'matrix-studio-accounts-'))
+  const dir = await mkdtemp(join(tmpdir(), 'dsh-matrix-studio-accounts-'))
   directories.push(dir)
   return dir
 }
@@ -80,7 +80,7 @@ function datacube(url: string): unknown {
 
 async function writeLegacySecret(profile: string): Promise<void> {
   const path = secretFile(profile)
-  await mkdir(join(profile, 'matrix-studio'), { recursive: true })
+  await mkdir(join(profile, 'dsh-matrix-studio'), { recursive: true })
   await writeFile(path, `${JSON.stringify({
     version: 1,
     wx: { appId: APP_ID, appSecret: APP_SECRET },
@@ -101,7 +101,7 @@ describe('official account roster', () => {
     const profile = await tempDir()
     await writeLegacySecret(profile)
     await writeWxSettings(profile, { author: '水槽', contentSourceUrl: 'https://example.com/a', openComment: true, fansOnlyComment: false })
-    await writeFile(join(profile, 'matrix-studio', 'board-cache.json'), `${JSON.stringify({
+    await writeFile(join(profile, 'dsh-matrix-studio', 'board-cache.json'), `${JSON.stringify({
       version: 1,
       officialAppId: APP_ID,
       users: { begin: '2026-11-24', end: '2026-11-30', newUser: 4, cancelUser: 1, cumulateUser: 20 },

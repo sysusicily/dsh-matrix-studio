@@ -25,7 +25,7 @@ import { studioRemote } from './remote.js'
 import { StudioMain } from './Studio.js'
 import './slots.js'
 
-export const PANEL_ID = 'matrix-studio'
+export const PANEL_ID = 'dsh-matrix-studio'
 
 /**
  * Cordis services this plugin waits for before `apply`.
@@ -65,7 +65,7 @@ async function unwrap<T>(pending: Promise<RemoteResult<T>>): Promise<T> {
   // Keep the host's reason in the message: a generic "remote failed" hides
   // gateway faults (for example a signature the gateway cannot bind) that the
   // panel can only surface as a failed action.
-  if (result.ok !== true) throw new Error(`matrix-studio remote failed: ${result.error.message}`)
+  if (result.ok !== true) throw new Error(`dsh-matrix-studio remote failed: ${result.error.message}`)
   return result.value
 }
 
@@ -75,7 +75,7 @@ async function unwrap<T>(pending: Promise<RemoteResult<T>>): Promise<T> {
  */
 export async function apply(ctx: Context): Promise<void> {
   await ctx.remote.$mount(studioRemote)
-  ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'matrix-studio: dictionaries')
+  ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'dsh-matrix-studio: dictionaries')
   const t = ctx.locale.bind(NS)
   ctx.inject(['remote.studio'], (studioCtx) => {
     /**

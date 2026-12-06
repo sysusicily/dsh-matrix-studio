@@ -54,10 +54,10 @@ export interface LiveTalkProps {
 
 function rowClass(row: MirrorRow): string {
   return row.kind === 'user'
-    ? 'matrix-studio-live-row matrix-studio-live-mine'
+    ? 'dsh-matrix-studio-live-row dsh-matrix-studio-live-mine'
     : row.kind === 'tool'
-      ? 'matrix-studio-live-row matrix-studio-live-tool'
-      : 'matrix-studio-live-row matrix-studio-live-assistant'
+      ? 'dsh-matrix-studio-live-row dsh-matrix-studio-live-tool'
+      : 'dsh-matrix-studio-live-row dsh-matrix-studio-live-assistant'
 }
 
 /**
@@ -187,8 +187,8 @@ export function LiveTalk({
 
   if (!availability.available && availability.reason === 'missing-session') {
     return (
-      <div className="matrix-studio-talk" data-talk="missing">
-        <p role="alert" className="matrix-studio-alert" data-mirror="missing">
+      <div className="dsh-matrix-studio-talk" data-talk="missing">
+        <p role="alert" className="dsh-matrix-studio-alert" data-mirror="missing">
           <span>{t('mirrorSessionLost')}</span>
         </p>
         {onRebuild !== undefined ? (
@@ -200,22 +200,22 @@ export function LiveTalk({
 
   const quickPrompts = [t('quickFirst'), t('quickTighten'), t('quickVoice')]
   return (
-    <form className="matrix-studio-talk" data-talk="live" aria-label={t('talk')} onSubmit={event => { void send(event) }}>
-      <header className="matrix-studio-talk-head">
-        <span className="matrix-studio-talk-mark" aria-hidden="true"><Glyph name="create" size={15} /></span>
-        <div className="matrix-studio-talk-intro">
-          <span className="matrix-studio-talk-title">{t('assistant')}</span>
-          <span className="matrix-studio-hint" data-bound-session={sessionId}>
+    <form className="dsh-matrix-studio-talk" data-talk="live" aria-label={t('talk')} onSubmit={event => { void send(event) }}>
+      <header className="dsh-matrix-studio-talk-head">
+        <span className="dsh-matrix-studio-talk-mark" aria-hidden="true"><Glyph name="create" size={15} /></span>
+        <div className="dsh-matrix-studio-talk-intro">
+          <span className="dsh-matrix-studio-talk-title">{t('assistant')}</span>
+          <span className="dsh-matrix-studio-hint" data-bound-session={sessionId}>
             {t('boundSession', { id: sessionId })}
           </span>
         </div>
-        <span className="matrix-studio-talk-state" data-streaming={streaming ? 'true' : 'false'}>
-          <span className="matrix-studio-pulse" aria-hidden="true" />
+        <span className="dsh-matrix-studio-talk-state" data-streaming={streaming ? 'true' : 'false'}>
+          <span className="dsh-matrix-studio-pulse" aria-hidden="true" />
           {streaming ? t('mirrorStreaming') : t('talkReady')}
         </span>
       </header>
       <div
-        className="matrix-studio-transcript"
+        className="dsh-matrix-studio-transcript"
         aria-label={t('transcript')}
         ref={bodyRef}
         data-mirror="live"
@@ -226,15 +226,15 @@ export function LiveTalk({
         }}
       >
         {model.rows.length === 0 ? (
-          <div className="matrix-studio-talk-empty" data-empty-transcript="">
-            <p className="matrix-studio-talk-empty-title">{t('assistantLead')}</p>
-            <p className="matrix-studio-hint">{t('mirrorEmpty')}</p>
-            <div className="matrix-studio-quick">
+          <div className="dsh-matrix-studio-talk-empty" data-empty-transcript="">
+            <p className="dsh-matrix-studio-talk-empty-title">{t('assistantLead')}</p>
+            <p className="dsh-matrix-studio-hint">{t('mirrorEmpty')}</p>
+            <div className="dsh-matrix-studio-quick">
               {quickPrompts.map(prompt => (
                 <button
                   key={prompt}
                   type="button"
-                  className="matrix-studio-quick-prompt"
+                  className="dsh-matrix-studio-quick-prompt"
                   onClick={() => { setDraft(prompt) }}
                 >
                   {prompt}
@@ -252,10 +252,10 @@ export function LiveTalk({
             data-streaming={row.streaming === true ? 'true' : ''}
           >
             {row.kind === 'tool'
-              ? <span className="matrix-studio-live-tool-line">{row.tool ?? 'tool'} · {row.text}</span>
+              ? <span className="dsh-matrix-studio-live-tool-line">{row.tool ?? 'tool'} · {row.text}</span>
               : <span>{row.text}</span>}
             {row.stopped === true ? (
-              <span className="matrix-studio-hint" data-stopped-note="">{t('mirrorStopped')}</span>
+              <span className="dsh-matrix-studio-hint" data-stopped-note="">{t('mirrorStopped')}</span>
             ) : null}
             {row.kind === 'assistant' && onAdopt !== undefined && nextVersion !== undefined && row.stopped !== true ? (
               <AdoptButton
@@ -268,19 +268,19 @@ export function LiveTalk({
             ) : null}
           </div>
         ))}
-        {streaming ? <p className="matrix-studio-hint" data-streaming="">{t('mirrorStreaming')}</p> : null}
-        {loadingOlder ? <p className="matrix-studio-hint" data-loading-older="">{t('loading')}</p> : null}
+        {streaming ? <p className="dsh-matrix-studio-hint" data-streaming="">{t('mirrorStreaming')}</p> : null}
+        {loadingOlder ? <p className="dsh-matrix-studio-hint" data-loading-older="">{t('loading')}</p> : null}
       </div>
-      <div className="matrix-studio-composer">
+      <div className="dsh-matrix-studio-composer">
         {selectionQuote !== undefined ? (
-          <span className="matrix-studio-quote">
+          <span className="dsh-matrix-studio-quote">
             <span>{selectionQuote}</span>
             <button type="button" onClick={onClearSelection}>{t('clearSelection')}</button>
           </span>
         ) : (
-          <span className="matrix-studio-hint" data-selection="none">{t('noBlockSelected')}</span>
+          <span className="dsh-matrix-studio-hint" data-selection="none">{t('noBlockSelected')}</span>
         )}
-        <label className="matrix-studio-ask">
+        <label className="dsh-matrix-studio-ask">
           <span>{t('askBlock')}</span>
           <textarea
             aria-label={t('askBlock')}
@@ -290,8 +290,8 @@ export function LiveTalk({
             onChange={event => { setDraft(event.target.value) }}
           />
         </label>
-        <div className="matrix-studio-actions matrix-studio-composer-actions">
-          <button type="submit" className="matrix-studio-primary" data-action="send-turn" disabled={sending || needsMaterialConfirm}>
+        <div className="dsh-matrix-studio-actions dsh-matrix-studio-composer-actions">
+          <button type="submit" className="dsh-matrix-studio-primary" data-action="send-turn" disabled={sending || needsMaterialConfirm}>
             {t('sendTurn')}
             <span aria-hidden="true">→</span>
           </button>
@@ -301,7 +301,7 @@ export function LiveTalk({
         </div>
       </div>
       {needsMaterialConfirm ? (
-        <div className="matrix-studio-material-confirm" data-material="confirm">
+        <div className="dsh-matrix-studio-material-confirm" data-material="confirm">
           <span>{t('materialConfirmAsk', { n: materialChars ?? 0 })}</span>
           <button
             type="button"
@@ -312,7 +312,7 @@ export function LiveTalk({
           </button>
         </div>
       ) : null}
-      {notice !== undefined ? <p role="alert" className="matrix-studio-alert"><span>{notice}</span></p> : null}
+      {notice !== undefined ? <p role="alert" className="dsh-matrix-studio-alert"><span>{notice}</span></p> : null}
     </form>
   )
 }

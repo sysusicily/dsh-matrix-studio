@@ -10,7 +10,7 @@ import { saveWork } from '../src/host/store.ts'
 const directories: string[] = []
 
 async function setup(): Promise<{ dir: string; works: string; materials: string; workId: string }> {
-  const dir = await mkdtemp(join(tmpdir(), 'matrix-studio-cloud-'))
+  const dir = await mkdtemp(join(tmpdir(), 'dsh-matrix-studio-cloud-'))
   directories.push(dir)
   const works = join(dir, 'works')
   const materials = join(dir, 'materials')

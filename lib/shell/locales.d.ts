@@ -404,5 +404,5 @@ export declare const en: {
     [Key in keyof typeof zh]: string;
 };
 export type StudioKey = keyof typeof zh;
-export declare const NS = "matrix-studio";
+export declare const NS = "dsh-matrix-studio";
 //# sourceMappingURL=locales.d.ts.map

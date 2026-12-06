@@ -283,17 +283,17 @@ export function CreationCanvas({
 
   const chars = work.blocks.reduce((sum, block) => sum + [...block.text.trim()].length, 0)
   return (
-    <div className="matrix-studio-canvas">
-      <div className="matrix-studio-canvas-main">
+    <div className="dsh-matrix-studio-canvas">
+      <div className="dsh-matrix-studio-canvas-main">
         {brief}
-        <article className="matrix-studio-sheet" aria-label={t('draft')}>
-          <div className="matrix-studio-sheet-head">
-            <div className="matrix-studio-sheet-title">
-              <span className="matrix-studio-eyebrow">
+        <article className="dsh-matrix-studio-sheet" aria-label={t('draft')}>
+          <div className="dsh-matrix-studio-sheet-head">
+            <div className="dsh-matrix-studio-sheet-title">
+              <span className="dsh-matrix-studio-eyebrow">
                 <Glyph name="file" size={12} />
                 {t('draft')}
               </span>
-              {chars > 0 ? <span className="matrix-studio-sheet-count">{t('workChars', { n: chars })}</span> : null}
+              {chars > 0 ? <span className="dsh-matrix-studio-sheet-count">{t('workChars', { n: chars })}</span> : null}
             </div>
             {actions}
           </div>
@@ -324,11 +324,11 @@ export function CreationCanvas({
           />
           {diff !== undefined ? <VersionDiff t={t} rows={[...diff]} /> : null}
           {work.channel === 'wx' ? (
-            <details className="matrix-studio-preview-panel" data-preview-panel="">
+            <details className="dsh-matrix-studio-preview-panel" data-preview-panel="">
               <summary>
-                <span className="matrix-studio-preview-toggle"><Glyph name="file" size={13} />{t('previewToggle')}</span>
-                <span className="matrix-studio-hint">{t('previewToggleHint')}</span>
-                <span className="matrix-studio-preview-chevron" aria-hidden="true"><Glyph name="chevron" size={12} /></span>
+                <span className="dsh-matrix-studio-preview-toggle"><Glyph name="file" size={13} />{t('previewToggle')}</span>
+                <span className="dsh-matrix-studio-hint">{t('previewToggleHint')}</span>
+                <span className="dsh-matrix-studio-preview-chevron" aria-hidden="true"><Glyph name="chevron" size={12} /></span>
               </summary>
               <PhonePreview
                 t={t}
@@ -340,9 +340,9 @@ export function CreationCanvas({
             </details>
           ) : null}
           {work.evidence.length > 0 ? (
-            <div className="matrix-studio-evidence-block">
+            <div className="dsh-matrix-studio-evidence-block">
               <h3>{t('evidence')}</h3>
-              <ul className="matrix-studio-evidence" aria-label={t('evidence')}>
+              <ul className="dsh-matrix-studio-evidence" aria-label={t('evidence')}>
                 {work.evidence.map(item => (
                   <li key={item.id}><Glyph name="pin" size={13} /><span>{item.excerpt}</span></li>
                 ))}
@@ -376,11 +376,11 @@ export function CreationCanvas({
           {...(startInstruction !== undefined ? { startInstruction } : {})}
         />
       ) : (
-      <form className="matrix-studio-talk" aria-label={t('talk')} onSubmit={event => { void send(event) }} data-talk="offline">
-        <p className="matrix-studio-hint" data-bound-session={work.sessionId ?? ''}>
+      <form className="dsh-matrix-studio-talk" aria-label={t('talk')} onSubmit={event => { void send(event) }} data-talk="offline">
+        <p className="dsh-matrix-studio-hint" data-bound-session={work.sessionId ?? ''}>
           {work.sessionId === undefined ? t('sessionMissing') : t('boundSession', { id: work.sessionId })}
         </p>
-        <div className="matrix-studio-transcript" aria-label={t('transcript')}>
+        <div className="dsh-matrix-studio-transcript" aria-label={t('transcript')}>
           {lines.map((line, index) => (
             <p
               key={`${line.role}-${index}`}
@@ -394,14 +394,14 @@ export function CreationCanvas({
           ))}
         </div>
         {quote !== undefined ? (
-          <span className="matrix-studio-quote" data-selection={quote.blockId} data-revision={quote.revision} data-quote={quote.quote}>
+          <span className="dsh-matrix-studio-quote" data-selection={quote.blockId} data-revision={quote.revision} data-quote={quote.quote}>
             <span>{quote.quote}</span>
             <button type="button" onClick={clearSelection}>{t('clearSelection')}</button>
           </span>
         ) : (
-          <span className="matrix-studio-hint" data-selection="none">{t('noBlockSelected')}</span>
+          <span className="dsh-matrix-studio-hint" data-selection="none">{t('noBlockSelected')}</span>
         )}
-        <label className="matrix-studio-ask">
+        <label className="dsh-matrix-studio-ask">
           <span>{t('askBlock')}</span>
           <textarea
             aria-label={t('askBlock')}
@@ -411,10 +411,10 @@ export function CreationCanvas({
             onChange={event => { setDraft(event.target.value) }}
           />
         </label>
-        <div className="matrix-studio-actions">
-          <button type="submit" className="matrix-studio-primary" disabled={sending}>{t('sendTurn')}</button>
+        <div className="dsh-matrix-studio-actions">
+          <button type="submit" className="dsh-matrix-studio-primary" disabled={sending}>{t('sendTurn')}</button>
         </div>
-        {notice !== undefined ? <p role="alert" className="matrix-studio-alert"><span>{notice}</span></p> : null}
+        {notice !== undefined ? <p role="alert" className="dsh-matrix-studio-alert"><span>{notice}</span></p> : null}
       </form>
       )}
     </div>
@@ -451,7 +451,7 @@ function WxDraftBar({
   if (!draft.available) {
     return (
       <div data-draft="closed">
-        <p className="matrix-studio-hint">{t('draftUnavailable')}</p>
+        <p className="dsh-matrix-studio-hint">{t('draftUnavailable')}</p>
         <button type="button" data-action="open-config" onClick={draft.onOpenConfig}>{t('openConfig')}</button>
       </div>
     )
@@ -478,12 +478,12 @@ function WxDraftBar({
     setAskCover(false)
   }
   return (
-    <section className="matrix-studio-draft-gate" data-draft="ready">
+    <section className="dsh-matrix-studio-draft-gate" data-draft="ready">
       <header>
         <h3>{t('draftGateTitle')}</h3>
-        <p className="matrix-studio-hint">{t('draftGateHint')}</p>
+        <p className="dsh-matrix-studio-hint">{t('draftGateHint')}</p>
       </header>
-      <label className="matrix-studio-cover-picker">
+      <label className="dsh-matrix-studio-cover-picker">
         <span>{t('sourceUrl')}</span>
         <input
           aria-label={t('sourceUrl')}
@@ -493,8 +493,8 @@ function WxDraftBar({
           onChange={event => { setSourceUrl(event.target.value) }}
         />
       </label>
-      <p className="matrix-studio-hint">{t('sourceUrlHint')}</p>
-      <label className="matrix-studio-cover-picker">
+      <p className="dsh-matrix-studio-hint">{t('sourceUrlHint')}</p>
+      <label className="dsh-matrix-studio-cover-picker">
         <span>{t('uploadCover')}</span>
         <input
           type="file"
@@ -503,8 +503,8 @@ function WxDraftBar({
           onChange={event => { void chooseCover(event) }}
         />
       </label>
-      {cover !== undefined ? <p className="matrix-studio-hint" data-cover="chosen">{t('coverChosen')}</p> : null}
-      <label className="matrix-studio-cover-picker">
+      {cover !== undefined ? <p className="dsh-matrix-studio-hint" data-cover="chosen">{t('coverChosen')}</p> : null}
+      <label className="dsh-matrix-studio-cover-picker">
         <span>{t('digestLabel')}</span>
         <input
           aria-label={t('digestLabel')}
@@ -515,7 +515,7 @@ function WxDraftBar({
           onChange={event => { setDigest(event.target.value) }}
         />
       </label>
-      <label className="matrix-studio-cover-picker">
+      <label className="dsh-matrix-studio-cover-picker">
         <span>{t('authorLabel')}</span>
         <input
           aria-label={t('authorLabel')}
@@ -529,7 +529,7 @@ function WxDraftBar({
           }}
         />
       </label>
-      <label className="matrix-studio-check">
+      <label className="dsh-matrix-studio-check">
         <span>{t('openComment')}</span>
         <input
           aria-label={t('openComment')}
@@ -543,7 +543,7 @@ function WxDraftBar({
           }}
         />
       </label>
-      <label className="matrix-studio-check" data-locked={openComment ? 'false' : 'true'}>
+      <label className="dsh-matrix-studio-check" data-locked={openComment ? 'false' : 'true'}>
         <span>{t('fansOnlyComment')}</span>
         <input
           aria-label={t('fansOnlyComment')}
@@ -559,21 +559,21 @@ function WxDraftBar({
         />
       </label>
       {draft.version !== undefined ? (
-        <p className="matrix-studio-hint" data-draft-version={draft.version}>
+        <p className="dsh-matrix-studio-hint" data-draft-version={draft.version}>
           {t('draftVersion', { n: draft.version })}
         </p>
       ) : null}
       {draft.staleVersion === true ? (
-        <p role="alert" className="matrix-studio-alert" data-draft="stale-version">
+        <p role="alert" className="dsh-matrix-studio-alert" data-draft="stale-version">
           <span>{t('draftStaleVersion')}</span>
         </p>
       ) : null}
       {draft.styleUnverified === true ? (
-        <p className="matrix-studio-hint" data-draft="style-unverified">{t('styleUnverified')}</p>
+        <p className="dsh-matrix-studio-hint" data-draft="style-unverified">{t('styleUnverified')}</p>
       ) : null}
       <button
         type="button"
-        className="matrix-studio-primary"
+        className="dsh-matrix-studio-primary"
         data-action="write-draft"
         disabled={locked}
         onClick={() => {
@@ -588,9 +588,9 @@ function WxDraftBar({
       >
         {t('writeDraft')}
       </button>
-      {locked ? <p className="matrix-studio-hint">{t('deliverNeedsClean')}</p> : null}
-      {askCover ? <p className="matrix-studio-hint" data-draft="needs-cover">{t('needCover')}</p> : null}
-      {draft.notice !== undefined ? <p role="alert" className="matrix-studio-alert"><span>{draft.notice}</span></p> : null}
+      {locked ? <p className="dsh-matrix-studio-hint">{t('deliverNeedsClean')}</p> : null}
+      {askCover ? <p className="dsh-matrix-studio-hint" data-draft="needs-cover">{t('needCover')}</p> : null}
+      {draft.notice !== undefined ? <p role="alert" className="dsh-matrix-studio-alert"><span>{draft.notice}</span></p> : null}
     </section>
   )
 }
@@ -616,7 +616,7 @@ function PublishBar({
     const message = publish.blocked === 'captcha' ? t('failureCaptcha') : t('failureLoggedOut')
     return (
       <div data-publish="blocked" data-failure={publish.blocked}>
-        <p role="alert" className="matrix-studio-alert"><span>{message}</span></p>
+        <p role="alert" className="dsh-matrix-studio-alert"><span>{message}</span></p>
         <button type="button" data-action="open-config" onClick={publish.onOpenConfig}>{t('openConfig')}</button>
       </div>
     )
@@ -628,23 +628,23 @@ function PublishBar({
   if (work.status === '待确认') {
     return (
       <div data-publish="ready">
-        <p className="matrix-studio-hint">{t('publishReady')}</p>
-        <div className="matrix-studio-preview">
+        <p className="dsh-matrix-studio-hint">{t('publishReady')}</p>
+        <div className="dsh-matrix-studio-preview">
           <p><span>{t('publishAccount')}</span> <strong data-publish-account="">{publish.account ?? ''}</strong></p>
           <p><strong data-publish-title="">{title}</strong></p>
           <p data-publish-body="">{bodyText(work)}</p>
         </div>
         <button
           type="button"
-          className="matrix-studio-primary"
+          className="dsh-matrix-studio-primary"
           data-action="confirm-submit"
           disabled={locked}
           onClick={publish.onSubmit}
         >
           {t('confirmSubmit')}
         </button>
-        {locked ? <p className="matrix-studio-hint">{t('deliverNeedsClean')}</p> : null}
-        {publish.notice !== undefined ? <p role="alert" className="matrix-studio-alert"><span>{publish.notice}</span></p> : null}
+        {locked ? <p className="dsh-matrix-studio-hint">{t('deliverNeedsClean')}</p> : null}
+        {publish.notice !== undefined ? <p role="alert" className="dsh-matrix-studio-alert"><span>{publish.notice}</span></p> : null}
       </div>
     )
   }
@@ -652,15 +652,15 @@ function PublishBar({
     <div data-publish="fill">
       <button
         type="button"
-        className="matrix-studio-primary"
+        className="dsh-matrix-studio-primary"
         data-action="deliver"
         disabled={locked}
         onClick={publish.onFill}
       >
         {t('deliver')}
       </button>
-      {locked ? <p className="matrix-studio-hint">{t('deliverNeedsClean')}</p> : null}
-      {publish.notice !== undefined ? <p role="alert" className="matrix-studio-alert"><span>{publish.notice}</span></p> : null}
+      {locked ? <p className="dsh-matrix-studio-hint">{t('deliverNeedsClean')}</p> : null}
+      {publish.notice !== undefined ? <p role="alert" className="dsh-matrix-studio-alert"><span>{publish.notice}</span></p> : null}
     </div>
   )
 }
@@ -689,12 +689,12 @@ function Note({
       older.tags,
     ].filter((block): block is NonNullable<typeof block> => block !== undefined)
     return (
-      <div className="matrix-studio-note" data-layout={work.channel} data-note="readonly">
-        <p className="matrix-studio-hint" data-readonly-note="">{t('versionReadonly')}</p>
-        {shown.length === 0 ? <p className="matrix-studio-hint">{t('noBlocks')}</p> : null}
+      <div className="dsh-matrix-studio-note" data-layout={work.channel} data-note="readonly">
+        <p className="dsh-matrix-studio-hint" data-readonly-note="">{t('versionReadonly')}</p>
+        {shown.length === 0 ? <p className="dsh-matrix-studio-hint">{t('noBlocks')}</p> : null}
         {shown.map(block => (
-          <div key={block.id} className="matrix-studio-block-wrap" data-kind={block.kind} data-readonly="true">
-            <div className="matrix-studio-block" data-block-id={block.id} data-kind={block.kind} data-revision={block.revision}>
+          <div key={block.id} className="dsh-matrix-studio-block-wrap" data-kind={block.kind} data-readonly="true">
+            <div className="dsh-matrix-studio-block" data-block-id={block.id} data-kind={block.kind} data-revision={block.revision}>
               {block.text}
             </div>
           </div>
@@ -711,9 +711,9 @@ function Note({
     arranged.tags,
   ].filter((block): block is NonNullable<typeof block> => block !== undefined)
   return (
-    <div className="matrix-studio-note" data-layout={work.channel}>
+    <div className="dsh-matrix-studio-note" data-layout={work.channel}>
       {arranged.cover !== undefined ? (
-        <div className="matrix-studio-cover" data-kind="cover">
+        <div className="dsh-matrix-studio-cover" data-kind="cover">
           <BlockView t={t} block={arranged.cover} selected={selectedId === arranged.cover.id} pending={pending} onChoose={onChoose} onAccept={onAccept} onReject={onReject} />
         </div>
       ) : null}
@@ -729,7 +729,7 @@ function Note({
           onReject={onReject}
         />
       ))}
-      {blocks.length === 0 ? <p className="matrix-studio-hint">{t('noBlocks')}</p> : null}
+      {blocks.length === 0 ? <p className="dsh-matrix-studio-hint">{t('noBlocks')}</p> : null}
     </div>
   )
 }
@@ -749,10 +749,10 @@ function BlockView({
   const stale = patch !== undefined && patch.baseRevision !== block.revision
   const Tag = block.kind === 'title' ? 'h3' : 'div'
   return (
-    <Tag className="matrix-studio-block-wrap" data-kind={block.kind}>
+    <Tag className="dsh-matrix-studio-block-wrap" data-kind={block.kind}>
       <button
         type="button"
-        className="matrix-studio-block"
+        className="dsh-matrix-studio-block"
         data-block-id={block.id}
         data-kind={block.kind}
         data-revision={block.revision}
@@ -763,11 +763,11 @@ function BlockView({
         {block.text}
       </button>
       {patch !== undefined ? (
-        <div className="matrix-studio-suggest" data-suggest={block.id} data-state={stale ? 'stale' : 'pending'}>
+        <div className="dsh-matrix-studio-suggest" data-suggest={block.id} data-state={stale ? 'stale' : 'pending'}>
           <p>{patch.replacement}</p>
-          {stale ? <p className="matrix-studio-hint">{t('stalePatch')}</p> : null}
-          <span className="matrix-studio-actions">
-            <button type="button" className="matrix-studio-primary" data-action="accept" data-block-id={block.id} onClick={() => { void onAccept(patch) }}>
+          {stale ? <p className="dsh-matrix-studio-hint">{t('stalePatch')}</p> : null}
+          <span className="dsh-matrix-studio-actions">
+            <button type="button" className="dsh-matrix-studio-primary" data-action="accept" data-block-id={block.id} onClick={() => { void onAccept(patch) }}>
               {t('acceptPatch')}
             </button>
             <button type="button" data-action="reject" data-block-id={block.id} onClick={() => { onReject(patch) }}>

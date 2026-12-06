@@ -1,6 +1,6 @@
 # 编译 · 打包 · 安装 · 卸载
 
-包名 **`matrix-studio`**。发布物是已构建的 `lib/`（外加 `icon.svg`、`cordis.patch.yml`、`locale/`）。安装方不必再 build。
+包名 **`dsh-matrix-studio`**。发布物是已构建的 `lib/`（外加 `icon.svg`、`cordis.patch.yml`、`locale/`）。安装方不必再 build。
 
 | 场景 | 章节 |
 | --- | --- |
@@ -34,15 +34,15 @@ pnpm run clean          # 删掉 lib/（版本库里的产物一起消失，记�
 
 ```bash
 pnpm run build && pnpm pack
-tar -tzf matrix-studio-*.tgz | head -40
+tar -tzf dsh-matrix-studio-*.tgz | head -40
 ```
 
 清单里须有 `package/lib/...`。只有 `package.json`、没有 `lib/` → `files` 配错了。
 
 ```bash
-dsh plugin --profile demo add ./matrix-studio-<version>.tgz
-dsh --profile demo --dump-config    # 应能看到 matrix-studio
-dsh plugin --profile demo remove matrix-studio
+dsh plugin --profile demo add ./dsh-matrix-studio-<version>.tgz
+dsh --profile demo --dump-config    # 应能看到 dsh-matrix-studio
+dsh plugin --profile demo remove dsh-matrix-studio
 ```
 
 ---
@@ -52,7 +52,7 @@ dsh plugin --profile demo remove matrix-studio
 同一版本只能发一次。升版本后再发：
 
 ```bash
-npm view matrix-studio version          # 404 = 名字可用
+npm view dsh-matrix-studio version          # 404 = 名字可用
 pnpm version 0.1.0 --no-git-tag-version
 pnpm publish --dry-run --no-git-checks
 pnpm publish --access public --no-git-checks
@@ -75,17 +75,17 @@ pnpm publish --tag beta --access public --no-git-checks
 ```bash
 pnpm test && pnpm run build
 pnpm version patch --no-git-tag-version
-pnpm pack && tar -tzf matrix-studio-*.tgz | head -20
+pnpm pack && tar -tzf dsh-matrix-studio-*.tgz | head -20
 pnpm publish --access public --no-git-checks
 ```
 
 **不发公共 npm**：把 `pnpm pack` 得到的 `.tgz` 发给对方 → `dsh plugin add ./xxx.tgz`。
 
-**Git 直装**：`dsh plugin add github:sysusicily/matrix-studio` 拉的是仓库快照，`lib/` 就在版本库里，装的就是编好的产物。包本身没有 `prepare` / `postinstall` 这类安装期脚本，pnpm 11 的 `allowBuilds` 不会挡路。代价是仓库里多一份产物：**改完源码要 `pnpm run build` 并连同 `lib/` 一起提交**，否则直装拿到的是旧产物；`pnpm run check:lib` 可以先 build 再核对。
+**Git 直装**：`dsh plugin add github:sysusicily/dsh-matrix-studio` 拉的是仓库快照，`lib/` 就在版本库里，装的就是编好的产物。包本身没有 `prepare` / `postinstall` 这类安装期脚本，pnpm 11 的 `allowBuilds` 不会挡路。代价是仓库里多一份产物：**改完源码要 `pnpm run build` 并连同 `lib/` 一起提交**，否则直装拿到的是旧产物；`pnpm run check:lib` 可以先 build 再核对。
 
 </details>
 
-发完核对：`npm view matrix-studio`，或空目录 `pnpm add matrix-studio`。
+发完核对：`npm view dsh-matrix-studio`，或空目录 `pnpm add dsh-matrix-studio`。
 
 ---
 
@@ -96,7 +96,7 @@ pnpm publish --access public --no-git-checks
 投稿只有一件事——往上面那个仓库提一个 PR，新增：
 
 ```text
-data/plugins/sysusicily__matrix-studio.yml
+data/plugins/sysusicily__dsh-matrix-studio.yml
 ```
 
 本仓库的 `scripts/submit-market.sh` 把整条流程串起来：清单检查 → fork → 同步上游 → 写条目 → 推送 → 开 PR。
@@ -122,7 +122,7 @@ data/plugins/sysusicily__matrix-studio.yml
 
 可选：
 
-- 图标只收 GitHub 托管的位图，SVG 会被拒。`rsvg-convert -w 180 -h 180 icon.svg -o assets/icon-180.png`，提交后 `ICON=https://raw.githubusercontent.com/sysusicily/matrix-studio/main/assets/icon-180.png ./scripts/submit-market.sh`。
+- 图标只收 GitHub 托管的位图，SVG 会被拒。`rsvg-convert -w 180 -h 180 icon.svg -o assets/icon-180.png`，提交后 `ICON=https://raw.githubusercontent.com/sysusicily/dsh-matrix-studio/main/assets/icon-180.png ./scripts/submit-market.sh`。
 - 截图放在本仓库的 `screenshots.json`（`package.json` 旁边），列 1–8 个相对路径；市场会自动读，不用改收录条目。
 - 发 npm 只影响市场里是否显示下载量，不影响收录。
 
@@ -135,8 +135,8 @@ data/plugins/sysusicily__matrix-studio.yml
 装的是已构建包，**不用**再跑本仓库的 build。
 
 ```bash
-dsh plugin --profile <profile> add matrix-studio
-# 或指定版本：matrix-studio@0.1.0 / matrix-studio@beta
+dsh plugin --profile <profile> add dsh-matrix-studio
+# 或指定版本：dsh-matrix-studio@0.1.0 / dsh-matrix-studio@beta
 
 dsh web                              # 同 dsh --profile web
 # 或其它 profile：dsh --profile <profile>
@@ -144,7 +144,7 @@ dsh web                              # 同 dsh --profile web
 
 左侧栏出现「矩阵工坊」。点开后是中栏，不需要先打开一场会话。
 
-> 单独 `pnpm add matrix-studio` 只进 `node_modules`，**不会**启用宿主插件层。要用「矩阵工坊」，走上面的 `dsh plugin add`。
+> 单独 `pnpm add dsh-matrix-studio` 只进 `node_modules`，**不会**启用宿主插件层。要用「矩阵工坊」，走上面的 `dsh plugin add`。
 
 ---
 
@@ -153,13 +153,13 @@ dsh web                              # 同 dsh --profile web
 从指定 profile 卸掉宿主插件层（不是 `pnpm remove`）：
 
 ```bash
-dsh plugin --profile <profile> remove matrix-studio
+dsh plugin --profile <profile> remove dsh-matrix-studio
 ```
 
 仅有宿主源码、无全局 `dsh` 时，在宿主根目录：
 
 ```bash
-pnpm dsh plugin --profile <profile> remove matrix-studio
+pnpm dsh plugin --profile <profile> remove dsh-matrix-studio
 # Web 例：   --profile web
 # Desktop：  --profile desktop
 ```
@@ -169,15 +169,15 @@ pnpm dsh plugin --profile <profile> remove matrix-studio
 | Desktop / 应用在跑 | 先**完全退出**再 `remove`（与 `add` 一样，profile 有写锁） |
 | `DSH_HOME` | 与当初 `add`、启动时用的目录一致，否则卸的是另一个 home |
 | 卸完后 | Web：重启或刷新；Desktop：重开应用。左侧栏「矩阵工坊」应消失 |
-| 核对 | `dsh --profile <profile> --dump-config`（或 `pnpm dsh …`）里不应再有 `matrix-studio` |
+| 核对 | `dsh --profile <profile> --dump-config`（或 `pnpm dsh …`）里不应再有 `dsh-matrix-studio` |
 
 `remove` 只卸插件安装与配置，**不会**删会话日志，也不会清 profile 下本插件写过的作品和密钥：
 
 ```text
-$DSH_HOME/profiles/<profile>/matrix-studio/
+$DSH_HOME/profiles/<profile>/dsh-matrix-studio/
 ```
 
-作品在 `matrix-studio/works/`，密钥文件在 `matrix-studio/secrets.json`。要一并清掉，手动删 `matrix-studio/` 即可。
+作品在 `dsh-matrix-studio/works/`，密钥文件在 `dsh-matrix-studio/secrets.json`。要一并清掉，手动删 `dsh-matrix-studio/` 即可。
 
 ---
 
@@ -195,7 +195,7 @@ $DSH_HOME/profiles/<profile>/matrix-studio/
 
 | 角色 | 路径 |
 | --- | --- |
-| 本插件 | `/path/to/matrix-studio` |
+| 本插件 | `/path/to/dsh-matrix-studio` |
 | 宿主 | `/path/to/deepseek-harness` |
 
 本机宿主源码在 `/Users/soso/codes/agent/deepseek-harness`。下文凡写 `pnpm dsh`，都先 `cd` 到宿主根目录。
@@ -204,13 +204,13 @@ $DSH_HOME/profiles/<profile>/matrix-studio/
 
 ```bash
 cd /path/to/deepseek-harness && pnpm install && pnpm run build
-cd /path/to/matrix-studio && pnpm install && pnpm run build   # 必须有 lib/
+cd /path/to/dsh-matrix-studio && pnpm install && pnpm run build   # 必须有 lib/
 ```
 
 日常改插件：
 
 ```bash
-cd /path/to/matrix-studio
+cd /path/to/dsh-matrix-studio
 pnpm test && pnpm run build
 # 再重启 Web，或退出后重开 Desktop
 ```
@@ -223,7 +223,7 @@ profile 名自定，这里用 `web`。插件写进普通 `$DSH_HOME`（默认 `~
 
 ```bash
 cd /path/to/deepseek-harness
-pnpm dsh plugin --profile web add /path/to/matrix-studio
+pnpm dsh plugin --profile web add /path/to/dsh-matrix-studio
 pnpm dsh --profile web --dump-config
 pnpm dsh web                         # 同 pnpm dsh --profile web；勿再写 --profile
 ```
@@ -246,7 +246,7 @@ cd /path/to/deepseek-harness
 pnpm run start:desktop                  # 首次初始化 desktop profile
 # 完全退出后再装：
 
-pnpm dsh plugin --profile desktop add /path/to/matrix-studio
+pnpm dsh plugin --profile desktop add /path/to/dsh-matrix-studio
 pnpm run start:desktop                  # 重开后左侧栏应有「矩阵工坊」
 ```
 
@@ -258,7 +258,7 @@ pnpm run start:desktop                  # 重开后左侧栏应有「矩阵工�
 ```bash
 export DSH_HOME=/path/to/deepseek-harness/apps/desktop/.desktop-build/development/home
 cd /path/to/deepseek-harness
-pnpm dsh plugin --profile desktop add /path/to/matrix-studio
+pnpm dsh plugin --profile desktop add /path/to/dsh-matrix-studio
 ```
 
 - `dev:desktop` 会先构建再启动；已有产物时用 `start:desktop` 更快
@@ -270,33 +270,33 @@ pnpm dsh plugin --profile desktop add /path/to/matrix-studio
 ### 4. 用 tgz 验收
 
 ```bash
-cd /path/to/matrix-studio && pnpm run build && pnpm pack
+cd /path/to/dsh-matrix-studio && pnpm run build && pnpm pack
 
 cd /path/to/deepseek-harness
 # Web
-pnpm dsh plugin --profile web add /path/to/matrix-studio/matrix-studio-<version>.tgz
+pnpm dsh plugin --profile web add /path/to/dsh-matrix-studio/dsh-matrix-studio-<version>.tgz
 
 # Desktop（DSH_HOME 与启动一致；应用须已退出）
-pnpm dsh plugin --profile desktop add /path/to/matrix-studio/matrix-studio-<version>.tgz
+pnpm dsh plugin --profile desktop add /path/to/dsh-matrix-studio/dsh-matrix-studio-<version>.tgz
 ```
 
 改代码后重新 pack + add。恢复开发链：
 
 ```bash
-pnpm dsh plugin --profile web remove matrix-studio
-pnpm dsh plugin --profile web add /path/to/matrix-studio
+pnpm dsh plugin --profile web remove dsh-matrix-studio
+pnpm dsh plugin --profile web add /path/to/dsh-matrix-studio
 
-pnpm dsh plugin --profile desktop remove matrix-studio
-pnpm dsh plugin --profile desktop add /path/to/matrix-studio
+pnpm dsh plugin --profile desktop remove dsh-matrix-studio
+pnpm dsh plugin --profile desktop add /path/to/dsh-matrix-studio
 ```
 
 ### 怎么选
 
 | 目的 | Web | Desktop |
 | --- | --- | --- |
-| 日常改插件 | `plugin add /path/to/matrix-studio` | 退出 → `plugin add …` → `start:desktop` |
+| 日常改插件 | `plugin add /path/to/dsh-matrix-studio` | 退出 → `plugin add …` → `start:desktop` |
 | 验收打包 | 换成 `…/*.tgz` | 同上 |
-| 对照已发布版 | `add matrix-studio@<版本>` | 同上（`DSH_HOME` 与启动一致） |
+| 对照已发布版 | `add dsh-matrix-studio@<版本>` | 同上（`DSH_HOME` 与启动一致） |
 
 插件只进 `$DSH_HOME`，不改宿主源码。
 
@@ -311,7 +311,7 @@ pnpm dsh plugin --profile desktop add /path/to/matrix-studio
 | publish 404 / 推包失败 | 加 `--registry=https://registry.npmjs.org/` |
 | 装上了但加载失败 | 先 `pnpm run build`，再用 `tar -tzf` 确认 tgz 有 `lib/` |
 | 应用提示「有依赖的安装脚本需要你允许后才能继续」 | 带 `prepare` 的旧提交才会出现。当前版本把 `lib/` 提交进仓库、包内没有安装期脚本，装最新提交不再需要放行 |
-| 启动报 `Cannot find module .../lib/host/index.js` | 装的是没构建的包。`ls $DSH_HOME/profiles/<profile>/node_modules/matrix-studio/lib` 应能看到 `host/` 与 `client/`；缺了就 `pnpm run build` 后提交 `lib/` 重装，或改用 npm / tgz |
+| 启动报 `Cannot find module .../lib/host/index.js` | 装的是没构建的包。`ls $DSH_HOME/profiles/<profile>/node_modules/dsh-matrix-studio/lib` 应能看到 `host/` 与 `client/`；缺了就 `pnpm run build` 后提交 `lib/` 重装，或改用 npm / tgz |
 | Web / Desktop 没有「矩阵工坊」 | 确认编过 `lib/client/index.js`（工厂包，不是裸 ESM），且用对应 profile 的 `plugin add` 整包装入。中栏不依赖当前会话 |
 | Desktop 装上了但界面没有 | 确认 `DSH_HOME` 与启动一致；装完后重开应用 |
 | Desktop `plugin add` 失败 | 先 `start:desktop` 开一次并完全退出，再在宿主根目录 `pnpm dsh plugin …` |

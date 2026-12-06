@@ -47,7 +47,7 @@ describe('host plugin', () => {
 
   it('reloads saved works from the profile after a new host instance', async () => {
     delete process.env.DSH_HOME
-    const profile = await mkdtemp(join(tmpdir(), 'matrix-studio-profile-'))
+    const profile = await mkdtemp(join(tmpdir(), 'dsh-matrix-studio-profile-'))
     try {
       const firstCtx = new Context()
       new MemorySessions(firstCtx)
@@ -56,7 +56,7 @@ describe('host plugin', () => {
       expect(created.sessionId).toBe('session-1')
       expect(created.channel).toBe('wx')
       expect(created.status).toBe('创作中')
-      const worksDir = join(profile, 'matrix-studio', 'works')
+      const worksDir = join(profile, 'dsh-matrix-studio', 'works')
       await saveWork(worksDir, {
         ...created,
         blocks: [createBlock('block1', 'paragraph', '原文')],
@@ -93,13 +93,13 @@ describe('host plugin', () => {
   })
 
   it('refuses a turn when the host cannot submit one, and still accepts a patch', async () => {
-    const profile = await mkdtemp(join(tmpdir(), 'matrix-studio-profile-'))
+    const profile = await mkdtemp(join(tmpdir(), 'dsh-matrix-studio-profile-'))
     try {
       const ctx = new Context()
       new MemorySessions(ctx)
       const remote = apply(ctx, { profileDir: profile })
       const created = await remote.createWork('xhs')
-      const worksDir = join(profile, 'matrix-studio', 'works')
+      const worksDir = join(profile, 'dsh-matrix-studio', 'works')
       await saveWork(worksDir, {
         ...created,
         blocks: [createBlock('block1', 'paragraph', '原文')],
@@ -130,7 +130,7 @@ describe('host plugin', () => {
   })
 
   it('reloads the saved wechat config from the profile after a new host instance', async () => {
-    const profile = await mkdtemp(join(tmpdir(), 'matrix-studio-profile-'))
+    const profile = await mkdtemp(join(tmpdir(), 'dsh-matrix-studio-profile-'))
     const appSecret = '0123456789abcdef0123456789abcdef'
     vi.stubGlobal('fetch', () => Promise.resolve(new Response(
       JSON.stringify({ errcode: 40013, errmsg: 'invalid appid' }),

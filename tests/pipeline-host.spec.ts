@@ -14,7 +14,7 @@ import { MemorySessions } from './harness.ts'
 const directories: string[] = []
 
 async function profile(): Promise<string> {
-  const dir = await mkdtemp(join(tmpdir(), 'matrix-studio-pipeline-'))
+  const dir = await mkdtemp(join(tmpdir(), 'dsh-matrix-studio-pipeline-'))
   directories.push(dir)
   return dir
 }
@@ -40,7 +40,7 @@ describe('deleting a work', () => {
     const { dir, remote, workId } = await seeded()
     await remote.addMaterial(workId, { kind: 'pasted', text: '一段素材' })
     await remote.adoptVersion(workId, '# 标题\n\n正文。')
-    const root = join(dir, 'matrix-studio')
+    const root = join(dir, 'dsh-matrix-studio')
     expect(await readdir(join(root, 'materials'))).toContain(workId)
     expect(await readdir(join(root, 'versions'))).toContain(workId)
 
@@ -76,13 +76,13 @@ describe('copying a delivered work', () => {
     expect(copy.sources).toHaveLength(1)
     // The copy has its own snapshot, so deleting either work leaves the other.
     expect(await listMaterials(materialsDirectory(dir), copy.id)).toHaveLength(1)
-    const original = await readWork(join(dir, 'matrix-studio', 'works'), workId)
+    const original = await readWork(join(dir, 'dsh-matrix-studio', 'works'), workId)
     expect(original.status).toBe('待确认')
   })
 
   it('does not carry a delivered receipt', async () => {
     const { dir, remote, workId } = await seeded()
-    const works = join(dir, 'matrix-studio', 'works')
+    const works = join(dir, 'dsh-matrix-studio', 'works')
     const stored = await readWork(works, workId)
     await saveWork(works, {
       ...withReceiptVersion(stored, 'draft-1', 1),
@@ -103,7 +103,7 @@ describe('reading one version', () => {
     const view = await remote.getVersion(workId, 1)
     expect(view.n).toBe(1)
     expect(view.blocks.some(block => block.text === '第一段。')).toBe(true)
-    const stored = await readWork(join(dir, 'matrix-studio', 'works'), workId)
+    const stored = await readWork(join(dir, 'dsh-matrix-studio', 'works'), workId)
     expect(stored.blocks.some(block => block.text === '第二段。')).toBe(true)
     expect(stored.blocks.some(block => block.text === '第一段。')).toBe(false)
   })
@@ -159,7 +159,7 @@ describe('the version a delivery points at', () => {
   it('survives pruning past the retention bound', async () => {
     const { dir, remote, workId } = await seeded()
     await remote.adoptVersion(workId, '# 第一版\n\n第一段。')
-    const works = join(dir, 'matrix-studio', 'works')
+    const works = join(dir, 'dsh-matrix-studio', 'works')
     const stored = await readWork(works, workId)
     // Pretend v1 was delivered, then push the work past the retention bound.
     await saveWork(works, { ...withReceiptVersion(stored, 'draft-1', 1), status: '待确认' })

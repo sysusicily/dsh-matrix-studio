@@ -8,7 +8,7 @@
 import { type ChannelId, type DomainId, type PageId } from '../shared/domain.js';
 import { type WorkStatus } from '../shared/work.js';
 import { type ModuleEntries } from './entries.js';
-export declare const STUDIO_VIEW_KEY = "matrix-studio:view";
+export declare const STUDIO_VIEW_KEY = "dsh-matrix-studio:view";
 /** Where the workspace is. A channel node carries a page; a stage node does not. */
 export interface StudioSpace {
     domain: DomainId;

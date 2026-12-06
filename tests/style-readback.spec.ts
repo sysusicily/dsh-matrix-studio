@@ -30,7 +30,7 @@ afterEach(async () => {
 })
 
 async function tempDir(): Promise<string> {
-  const dir = await mkdtemp(join(tmpdir(), 'matrix-studio-style-'))
+  const dir = await mkdtemp(join(tmpdir(), 'dsh-matrix-studio-style-'))
   directories.push(dir)
   return dir
 }

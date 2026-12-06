@@ -1,7 +1,7 @@
 /**
  * Snapshot storage for materials.
  *
- * One file per material under `<profile>/matrix-studio/materials/<workId>/`.
+ * One file per material under `<profile>/dsh-matrix-studio/materials/<workId>/`.
  * The body lives here, never in the work file, and the digest lets a prompt say
  * exactly which snapshot it used.
  */

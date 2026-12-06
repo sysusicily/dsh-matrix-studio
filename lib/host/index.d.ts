@@ -4,7 +4,7 @@
  */
 import type { Context } from '@deepseek-ai/cordis';
 import { StudioRemote } from './remote.js';
-export declare const name = "matrix-studio";
+export declare const name = "dsh-matrix-studio";
 export declare const inject: readonly [];
 /**
  * Mount the work remote. A missing profile still lets the plugin activate;

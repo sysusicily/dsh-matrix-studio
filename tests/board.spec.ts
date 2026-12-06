@@ -53,7 +53,7 @@ describe('wechat data board', () => {
   })
 
   it('sums official figures, keeps mini program empty, and skips a second pull', async () => {
-    const profile = await mkdtemp(join(tmpdir(), 'matrix-studio-board-'))
+    const profile = await mkdtemp(join(tmpdir(), 'dsh-matrix-studio-board-'))
     directories.push(profile)
     const http = scriptedHttp((url, body) => {
       if (url.includes('/cgi-bin/token')) return { access_token: TOKEN, expires_in: 7200 }

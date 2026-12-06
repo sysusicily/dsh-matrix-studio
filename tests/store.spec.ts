@@ -18,7 +18,7 @@ import { ensureSecretStore, SECRET_FILE_MODE, secretStoreRequirement } from '../
 const directories: string[] = []
 
 async function tempDir(): Promise<string> {
-  const dir = await mkdtemp(join(tmpdir(), 'matrix-studio-'))
+  const dir = await mkdtemp(join(tmpdir(), 'dsh-matrix-studio-'))
   directories.push(dir)
   return dir
 }
@@ -203,8 +203,8 @@ describe('secret store', () => {
     const profile = await tempDir()
     const requirement = secretStoreRequirement(profile)
     expect(requirement.mode).toBe(SECRET_FILE_MODE)
-    expect(requirement.path.endsWith('/matrix-studio/secrets.json')).toBe(true)
-    expect(requirement.path.includes('/matrix-studio/works/')).toBe(false)
+    expect(requirement.path.endsWith('/dsh-matrix-studio/secrets.json')).toBe(true)
+    expect(requirement.path.includes('/dsh-matrix-studio/works/')).toBe(false)
     const created = await ensureSecretStore(profile)
     const info = await stat(created.path)
     expect(info.mode & 0o777).toBe(0o600)

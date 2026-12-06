@@ -62,7 +62,7 @@ describe('xiaohongshu adapter', () => {
       excerpt: '多',
     })
     expect(containsSecretMaterial(evidence, [COOKIE, TOKEN, QR])).toBe(false)
-    const dir = await mkdtemp(join(tmpdir(), 'matrix-studio-xhs-'))
+    const dir = await mkdtemp(join(tmpdir(), 'dsh-matrix-studio-xhs-'))
     try {
       const work = newWork('xhs', 'work1', '先量水槽')
       work.blocks = [createBlock('block1', 'paragraph', '原文')]
@@ -123,7 +123,7 @@ describe('xiaohongshu adapter', () => {
   })
 
   it('stores 待确认 after a fill and 待复核 after an unconfirmed submit, without a second call', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'matrix-studio-xhs-publish-'))
+    const dir = await mkdtemp(join(tmpdir(), 'dsh-matrix-studio-xhs-publish-'))
     try {
       const store = new WorkStore(dir)
       const created = await store.create('xhs')
@@ -203,7 +203,7 @@ describe('xiaohongshu adapter', () => {
   })
 
   it('reads a QR image and ignores a cookie file', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'matrix-studio-qr-'))
+    const dir = await mkdtemp(join(tmpdir(), 'dsh-matrix-studio-qr-'))
     try {
       const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64')
       const image = join(dir, 'qr.png')

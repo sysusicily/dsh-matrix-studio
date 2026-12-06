@@ -807,4 +807,4 @@ export const en: { [Key in keyof typeof zh]: string } = {
 
 export type StudioKey = keyof typeof zh
 
-export const NS = 'matrix-studio'
+export const NS = 'dsh-matrix-studio'

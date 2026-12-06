@@ -5,7 +5,7 @@
  */
 import type { AdapterFailure, AdapterNote, PublishState } from '../../../../shared/adapter.js';
 import type { Evidence, Work } from '../../../../shared/work.js';
-export declare const XHS_PROFILE = "matrix-studio";
+export declare const XHS_PROFILE = "dsh-matrix-studio";
 export declare const SEARCH_LIMIT = "10";
 export interface CliOutput {
     code: number | null;

@@ -6,7 +6,7 @@
  * A record that cannot be read is ignored.
  */
 import type { AdapterOutcome } from '../shared/adapter.js';
-export declare const WX_CONFIG_KEY = "matrix-studio:wx-config";
+export declare const WX_CONFIG_KEY = "dsh-matrix-studio:wx-config";
 /** Masks and draft defaults survive a refresh. Probe errors do not. */
 export declare function durableWxConfig(outcome: AdapterOutcome): AdapterOutcome;
 export declare function readWxConfigView(): AdapterOutcome | undefined;

@@ -485,7 +485,7 @@ describe('wechat channel pages', () => {
     await click(buttonNamed(view.host, '配置'))
     await flush()
     const config = view.host.querySelector('[data-page="config"]')
-    expect(config?.querySelector('.matrix-studio-banner')).toBeNull()
+    expect(config?.querySelector('.dsh-matrix-studio-banner')).toBeNull()
     expect(config?.textContent).not.toContain('请到公众平台检查 IP 白名单')
     expect(config?.querySelector('[data-app-id-mask="••••abcd"]')).toBeTruthy()
   })

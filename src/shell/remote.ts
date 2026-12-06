@@ -91,62 +91,62 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
 }
 
 const stringCodec = strictCodec('string', value => {
-  if (typeof value !== 'string') throw new Error('matrix-studio: remote argument must be a string')
+  if (typeof value !== 'string') throw new Error('dsh-matrix-studio: remote argument must be a string')
   return value
 })
 
 const identity = (typeSymbol: string) => strictCodec(typeSymbol, value => value)
 
-const patchCodec = strictCodec('matrix-studio#Patch', (value): Patch => {
+const patchCodec = strictCodec('dsh-matrix-studio#Patch', (value): Patch => {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) {
-    throw new Error('matrix-studio: patch must be an object')
+    throw new Error('dsh-matrix-studio: patch must be an object')
   }
   const raw = value as Record<string, unknown>
-  if (typeof raw.blockId !== 'string' || raw.blockId.length === 0) throw new Error('matrix-studio: patch block is missing')
+  if (typeof raw.blockId !== 'string' || raw.blockId.length === 0) throw new Error('dsh-matrix-studio: patch block is missing')
   if (typeof raw.baseRevision !== 'number' || !Number.isInteger(raw.baseRevision) || raw.baseRevision < 1) {
-    throw new Error('matrix-studio: patch revision is missing')
+    throw new Error('dsh-matrix-studio: patch revision is missing')
   }
-  if (typeof raw.replacement !== 'string') throw new Error('matrix-studio: patch text is missing')
+  if (typeof raw.replacement !== 'string') throw new Error('dsh-matrix-studio: patch text is missing')
   return { blockId: raw.blockId, baseRevision: raw.baseRevision, replacement: raw.replacement }
 })
 
-const selectionCodec = strictCodec('matrix-studio#Selection', (value): Selection | null => {
+const selectionCodec = strictCodec('dsh-matrix-studio#Selection', (value): Selection | null => {
   if (value === null) return null
   if (value === undefined || typeof value !== 'object' || Array.isArray(value)) {
-    throw new Error('matrix-studio: selection must be an object')
+    throw new Error('dsh-matrix-studio: selection must be an object')
   }
   const raw = value as Record<string, unknown>
-  if (typeof raw.blockId !== 'string' || raw.blockId.length === 0) throw new Error('matrix-studio: selection block is missing')
-  if (typeof raw.quote !== 'string') throw new Error('matrix-studio: selection quote is missing')
+  if (typeof raw.blockId !== 'string' || raw.blockId.length === 0) throw new Error('dsh-matrix-studio: selection block is missing')
+  if (typeof raw.quote !== 'string') throw new Error('dsh-matrix-studio: selection quote is missing')
   if (typeof raw.revision !== 'number' || !Number.isInteger(raw.revision) || raw.revision < 1) {
-    throw new Error('matrix-studio: selection revision is missing')
+    throw new Error('dsh-matrix-studio: selection revision is missing')
   }
   return { blockId: raw.blockId, quote: raw.quote, revision: raw.revision }
 })
 
-const evidenceCodec = strictCodec('matrix-studio#Evidence', (value): Evidence => {
+const evidenceCodec = strictCodec('dsh-matrix-studio#Evidence', (value): Evidence => {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) {
-    throw new Error('matrix-studio: evidence must be an object')
+    throw new Error('dsh-matrix-studio: evidence must be an object')
   }
   const raw = value as Record<string, unknown>
-  if (typeof raw.id !== 'string' || raw.id.length === 0) throw new Error('matrix-studio: evidence id is missing')
-  if (typeof raw.source !== 'string' || raw.source.length === 0) throw new Error('matrix-studio: evidence source is missing')
-  if (typeof raw.capturedAt !== 'string' || raw.capturedAt.length === 0) throw new Error('matrix-studio: evidence time is missing')
-  if (typeof raw.excerpt !== 'string') throw new Error('matrix-studio: evidence excerpt is missing')
+  if (typeof raw.id !== 'string' || raw.id.length === 0) throw new Error('dsh-matrix-studio: evidence id is missing')
+  if (typeof raw.source !== 'string' || raw.source.length === 0) throw new Error('dsh-matrix-studio: evidence source is missing')
+  if (typeof raw.capturedAt !== 'string' || raw.capturedAt.length === 0) throw new Error('dsh-matrix-studio: evidence time is missing')
+  if (typeof raw.excerpt !== 'string') throw new Error('dsh-matrix-studio: evidence excerpt is missing')
   return { id: raw.id, source: raw.source, capturedAt: raw.capturedAt, excerpt: raw.excerpt }
 })
 
 /** A brief crosses the wire as plain JSON; the host re-validates every field. */
-const briefCodec = strictCodec('matrix-studio#BriefInput', (value): BriefInput => {
+const briefCodec = strictCodec('dsh-matrix-studio#BriefInput', (value): BriefInput => {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) {
-    throw new Error('matrix-studio: brief must be an object')
+    throw new Error('dsh-matrix-studio: brief must be an object')
   }
   const raw = value as Record<string, unknown>
-  if (typeof raw.topic !== 'string') throw new Error('matrix-studio: brief topic is missing')
+  if (typeof raw.topic !== 'string') throw new Error('dsh-matrix-studio: brief topic is missing')
   const text = (key: string): string | undefined => {
     const found = raw[key]
     if (found === undefined) return undefined
-    if (typeof found !== 'string') throw new Error(`matrix-studio: brief ${key} must be a string`)
+    if (typeof found !== 'string') throw new Error(`dsh-matrix-studio: brief ${key} must be a string`)
     return found
   }
   return {
@@ -158,33 +158,33 @@ const briefCodec = strictCodec('matrix-studio#BriefInput', (value): BriefInput =
   }
 })
 
-const tencentParserCodec = strictCodec('matrix-studio#TencentParserInput', (value): TencentParserInput => {
+const tencentParserCodec = strictCodec('dsh-matrix-studio#TencentParserInput', (value): TencentParserInput => {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) {
-    throw new Error('matrix-studio: tencent parser input must be an object')
+    throw new Error('dsh-matrix-studio: tencent parser input must be an object')
   }
   const raw = value as Record<string, unknown>
   if (typeof raw.secretId !== 'string' || typeof raw.secretKey !== 'string') {
-    throw new Error('matrix-studio: tencent parser secret is missing')
+    throw new Error('dsh-matrix-studio: tencent parser secret is missing')
   }
   if (typeof raw.region !== 'string' || !isTencentRegion(raw.region)) {
-    throw new Error('matrix-studio: tencent parser region is invalid')
+    throw new Error('dsh-matrix-studio: tencent parser region is invalid')
   }
   return { secretId: raw.secretId, secretKey: raw.secretKey, region: raw.region }
 })
 
-const materialRequestCodec = strictCodec('matrix-studio#MaterialRequest', (value): MaterialRequest => {
+const materialRequestCodec = strictCodec('dsh-matrix-studio#MaterialRequest', (value): MaterialRequest => {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) {
-    throw new Error('matrix-studio: material request must be an object')
+    throw new Error('dsh-matrix-studio: material request must be an object')
   }
   const raw = value as Record<string, unknown>
   const kind = raw.kind
   if (kind !== 'local-text' && kind !== 'local-doc' && kind !== 'image' && kind !== 'cloud-doc' && kind !== 'pasted') {
-    throw new Error('matrix-studio: material kind is invalid')
+    throw new Error('dsh-matrix-studio: material kind is invalid')
   }
   const text = (key: string): string | undefined => {
     const found = raw[key]
     if (found === undefined) return undefined
-    if (typeof found !== 'string') throw new Error(`matrix-studio: material ${key} must be a string`)
+    if (typeof found !== 'string') throw new Error(`dsh-matrix-studio: material ${key} must be a string`)
     return found
   }
   return {
@@ -197,30 +197,30 @@ const materialRequestCodec = strictCodec('matrix-studio#MaterialRequest', (value
 })
 
 const numberCodec = strictCodec('number', value => {  if (typeof value !== 'number' || !Number.isInteger(value) || value < 1) {
-    throw new Error('matrix-studio: a version number must be a positive integer')
+    throw new Error('dsh-matrix-studio: a version number must be a positive integer')
   }
   return value
 })
 
 const emptyCodec = strictCodec('string', value => {
-  if (typeof value !== 'string') throw new Error('matrix-studio: label must be a string')
+  if (typeof value !== 'string') throw new Error('dsh-matrix-studio: label must be a string')
   return value
 })
 
 /** Mount this before reading `ctx.remote.studio`. Nothing else publishes the namespace. */
 export const studioRemote: TypertRemoteContribution = {
-  package: 'matrix-studio',
+  package: 'dsh-matrix-studio',
   descriptors: [{
-    id: 'matrix-studio#studio/listWorks',
+    id: 'dsh-matrix-studio#studio/listWorks',
     service: 'studio',
     namespace: 'studio',
     method: 'listWorks',
     invocation: { kind: 'direct' },
     parameters: [],
     cancellation: { parameter: 'signal' },
-    result: identity('matrix-studio#WorkList'),
+    result: identity('dsh-matrix-studio#WorkList'),
   }, {
-    id: 'matrix-studio#studio/createWork',
+    id: 'dsh-matrix-studio#studio/createWork',
     service: 'studio',
     namespace: 'studio',
     method: 'createWork',
@@ -230,9 +230,9 @@ export const studioRemote: TypertRemoteContribution = {
       { name: 'accountId', wire: 'accountId', source: 'json', codec: stringCodec },
     ],
     cancellation: { parameter: 'signal' },
-    result: identity('matrix-studio#Work'),
+    result: identity('dsh-matrix-studio#Work'),
   }, {
-    id: 'matrix-studio#studio/ensureSession',
+    id: 'dsh-matrix-studio#studio/ensureSession',
     service: 'studio',
     namespace: 'studio',
     method: 'ensureSession',
@@ -241,9 +241,9 @@ export const studioRemote: TypertRemoteContribution = {
       { name: 'workId', wire: 'workId', source: 'json', codec: stringCodec },
     ],
     cancellation: { parameter: 'signal' },
-    result: identity('matrix-studio#Work'),
+    result: identity('dsh-matrix-studio#Work'),
   }, {
-    id: 'matrix-studio#studio/addEvidence',
+    id: 'dsh-matrix-studio#studio/addEvidence',
     service: 'studio',
     namespace: 'studio',
     method: 'addEvidence',
@@ -253,9 +253,9 @@ export const studioRemote: TypertRemoteContribution = {
       { name: 'evidence', wire: 'evidence', source: 'json', codec: evidenceCodec },
     ],
     cancellation: { parameter: 'signal' },
-    result: identity('matrix-studio#Work'),
+    result: identity('dsh-matrix-studio#Work'),
   }, {
-    id: 'matrix-studio#studio/saveBrief',
+    id: 'dsh-matrix-studio#studio/saveBrief',
     service: 'studio',
     namespace: 'studio',
     method: 'saveBrief',
@@ -265,9 +265,9 @@ export const studioRemote: TypertRemoteContribution = {
       { name: 'brief', wire: 'brief', source: 'json', codec: briefCodec },
     ],
     cancellation: { parameter: 'signal' },
-    result: identity('matrix-studio#Work'),
+    result: identity('dsh-matrix-studio#Work'),
   }, {
-    id: 'matrix-studio#studio/adoptVersion',
+    id: 'dsh-matrix-studio#studio/adoptVersion',
     service: 'studio',
     namespace: 'studio',
     method: 'adoptVersion',
@@ -278,9 +278,9 @@ export const studioRemote: TypertRemoteContribution = {
       { name: 'label', wire: 'label', source: 'json', codec: emptyCodec },
     ],
     cancellation: { parameter: 'signal' },
-    result: identity('matrix-studio#AdoptOutcome'),
+    result: identity('dsh-matrix-studio#AdoptOutcome'),
   }, {
-    id: 'matrix-studio#studio/listVersions',
+    id: 'dsh-matrix-studio#studio/listVersions',
     service: 'studio',
     namespace: 'studio',
     method: 'listVersions',
@@ -289,9 +289,9 @@ export const studioRemote: TypertRemoteContribution = {
       { name: 'workId', wire: 'workId', source: 'json', codec: stringCodec },
     ],
     cancellation: { parameter: 'signal' },
-    result: identity('matrix-studio#VersionSummaryList'),
+    result: identity('dsh-matrix-studio#VersionSummaryList'),
   }, {
-    id: 'matrix-studio#studio/getVersion',
+    id: 'dsh-matrix-studio#studio/getVersion',
     service: 'studio',
     namespace: 'studio',
     method: 'getVersion',
@@ -301,9 +301,9 @@ export const studioRemote: TypertRemoteContribution = {
       { name: 'n', wire: 'n', source: 'json', codec: numberCodec },
     ],
     cancellation: { parameter: 'signal' },
-    result: identity('matrix-studio#VersionView'),
+    result: identity('dsh-matrix-studio#VersionView'),
   }, {
-    id: 'matrix-studio#studio/copyWork',
+    id: 'dsh-matrix-studio#studio/copyWork',
     service: 'studio',
     namespace: 'studio',
     method: 'copyWork',
@@ -312,18 +312,18 @@ export const studioRemote: TypertRemoteContribution = {
       { name: 'workId', wire: 'workId', source: 'json', codec: stringCodec },
     ],
     cancellation: { parameter: 'signal' },
-    result: identity('matrix-studio#Work'),
+    result: identity('dsh-matrix-studio#Work'),
   }, {
-    id: 'matrix-studio#studio/cachedToolStatus',
+    id: 'dsh-matrix-studio#studio/cachedToolStatus',
     service: 'studio',
     namespace: 'studio',
     method: 'cachedToolStatus',
     invocation: { kind: 'direct' },
     parameters: [],
     cancellation: { parameter: 'signal' },
-    result: identity('matrix-studio#ToolStatusReportOrNone'),
+    result: identity('dsh-matrix-studio#ToolStatusReportOrNone'),
   }, {
-    id: 'matrix-studio#studio/restoreVersion',
+    id: 'dsh-matrix-studio#studio/restoreVersion',
     service: 'studio',
     namespace: 'studio',
     method: 'restoreVersion',
@@ -333,9 +333,9 @@ export const studioRemote: TypertRemoteContribution = {
       { name: 'n', wire: 'n', source: 'json', codec: numberCodec },
     ],
     cancellation: { parameter: 'signal' },
-    result: identity('matrix-studio#AdoptOutcome'),
+    result: identity('dsh-matrix-studio#AdoptOutcome'),
   }, {
-    id: 'matrix-studio#studio/addMaterial',
+    id: 'dsh-matrix-studio#studio/addMaterial',
     service: 'studio',
     namespace: 'studio',
     method: 'addMaterial',
@@ -345,9 +345,9 @@ export const studioRemote: TypertRemoteContribution = {
       { name: 'request', wire: 'request', source: 'json', codec: materialRequestCodec },
     ],
     cancellation: { parameter: 'signal' },
-    result: identity('matrix-studio#MaterialOutcome'),
+    result: identity('dsh-matrix-studio#MaterialOutcome'),
   }, {
-    id: 'matrix-studio#studio/removeMaterial',
+    id: 'dsh-matrix-studio#studio/removeMaterial',
     service: 'studio',
     namespace: 'studio',
     method: 'removeMaterial',
@@ -357,9 +357,9 @@ export const studioRemote: TypertRemoteContribution = {
       { name: 'materialId', wire: 'materialId', source: 'json', codec: stringCodec },
     ],
     cancellation: { parameter: 'signal' },
-    result: identity('matrix-studio#Work'),
+    result: identity('dsh-matrix-studio#Work'),
   }, {
-    id: 'matrix-studio#studio/resolveLink',
+    id: 'dsh-matrix-studio#studio/resolveLink',
     service: 'studio',
     namespace: 'studio',
     method: 'resolveLink',
@@ -368,9 +368,9 @@ export const studioRemote: TypertRemoteContribution = {
       { name: 'url', wire: 'url', source: 'json', codec: stringCodec },
     ],
     cancellation: { parameter: 'signal' },
-    result: identity('matrix-studio#LinkResolution'),
+    result: identity('dsh-matrix-studio#LinkResolution'),
   }, {
-    id: 'matrix-studio#studio/listMaterials',
+    id: 'dsh-matrix-studio#studio/listMaterials',
     service: 'studio',
     namespace: 'studio',
     method: 'listMaterials',
@@ -379,18 +379,18 @@ export const studioRemote: TypertRemoteContribution = {
       { name: 'workId', wire: 'workId', source: 'json', codec: stringCodec },
     ],
     cancellation: { parameter: 'signal' },
-    result: identity('matrix-studio#MaterialSnapshotList'),
+    result: identity('dsh-matrix-studio#MaterialSnapshotList'),
   }, {
-    id: 'matrix-studio#studio/toolStatus',
+    id: 'dsh-matrix-studio#studio/toolStatus',
     service: 'studio',
     namespace: 'studio',
     method: 'toolStatus',
     invocation: { kind: 'direct' },
     parameters: [],
     cancellation: { parameter: 'signal' },
-    result: identity('matrix-studio#ToolStatusReport'),
+    result: identity('dsh-matrix-studio#ToolStatusReport'),
   }, {
-    id: 'matrix-studio#studio/styleCertificate',
+    id: 'dsh-matrix-studio#studio/styleCertificate',
     service: 'studio',
     namespace: 'studio',
     method: 'styleCertificate',
@@ -399,9 +399,9 @@ export const studioRemote: TypertRemoteContribution = {
       { name: 'accountId', wire: 'accountId', source: 'json', codec: stringCodec },
     ],
     cancellation: { parameter: 'signal' },
-    result: identity('matrix-studio#StyleCertificateOrNone'),
+    result: identity('dsh-matrix-studio#StyleCertificateOrNone'),
   }, {
-    id: 'matrix-studio#studio/verifyStyle',
+    id: 'dsh-matrix-studio#studio/verifyStyle',
     service: 'studio',
     namespace: 'studio',
     method: 'verifyStyle',
@@ -410,18 +410,18 @@ export const studioRemote: TypertRemoteContribution = {
       { name: 'accountId', wire: 'accountId', source: 'json', codec: stringCodec },
     ],
     cancellation: { parameter: 'signal' },
-    result: identity('matrix-studio#StyleProbeResult'),
+    result: identity('dsh-matrix-studio#StyleProbeResult'),
   }, {
-    id: 'matrix-studio#studio/officeSettings',
+    id: 'dsh-matrix-studio#studio/officeSettings',
     service: 'studio',
     namespace: 'studio',
     method: 'officeSettings',
     invocation: { kind: 'direct' },
     parameters: [],
     cancellation: { parameter: 'signal' },
-    result: identity('matrix-studio#OfficeSettings'),
+    result: identity('dsh-matrix-studio#OfficeSettings'),
   }, {
-    id: 'matrix-studio#studio/setOfficeEngine',
+    id: 'dsh-matrix-studio#studio/setOfficeEngine',
     service: 'studio',
     namespace: 'studio',
     method: 'setOfficeEngine',
@@ -430,9 +430,9 @@ export const studioRemote: TypertRemoteContribution = {
       { name: 'engine', wire: 'engine', source: 'json', codec: stringCodec },
     ],
     cancellation: { parameter: 'signal' },
-    result: identity('matrix-studio#OfficeSettings'),
+    result: identity('dsh-matrix-studio#OfficeSettings'),
   }, {
-    id: 'matrix-studio#studio/saveTencentParser',
+    id: 'dsh-matrix-studio#studio/saveTencentParser',
     service: 'studio',
     namespace: 'studio',
     method: 'saveTencentParser',
@@ -441,9 +441,9 @@ export const studioRemote: TypertRemoteContribution = {
       { name: 'input', wire: 'input', source: 'json', codec: tencentParserCodec },
     ],
     cancellation: { parameter: 'signal' },
-    result: identity('matrix-studio#OfficeSettings'),
+    result: identity('dsh-matrix-studio#OfficeSettings'),
   }, {
-    id: 'matrix-studio#studio/beginWpsAuth',
+    id: 'dsh-matrix-studio#studio/beginWpsAuth',
     service: 'studio',
     namespace: 'studio',
     method: 'beginWpsAuth',
@@ -452,18 +452,18 @@ export const studioRemote: TypertRemoteContribution = {
       { name: 'action', wire: 'action', source: 'json', codec: stringCodec },
     ],
     cancellation: { parameter: 'signal' },
-    result: identity('matrix-studio#WpsAuthView'),
+    result: identity('dsh-matrix-studio#WpsAuthView'),
   }, {
-    id: 'matrix-studio#studio/wpsAuthState',
+    id: 'dsh-matrix-studio#studio/wpsAuthState',
     service: 'studio',
     namespace: 'studio',
     method: 'wpsAuthState',
     invocation: { kind: 'direct' },
     parameters: [],
     cancellation: { parameter: 'signal' },
-    result: identity('matrix-studio#WpsAuthView'),
+    result: identity('dsh-matrix-studio#WpsAuthView'),
   }, {
-    id: 'matrix-studio#studio/renameWork',
+    id: 'dsh-matrix-studio#studio/renameWork',
     service: 'studio',
     namespace: 'studio',
     method: 'renameWork',
@@ -473,9 +473,9 @@ export const studioRemote: TypertRemoteContribution = {
       { name: 'title', wire: 'title', source: 'json', codec: stringCodec },
     ],
     cancellation: { parameter: 'signal' },
-    result: identity('matrix-studio#Work'),
+    result: identity('dsh-matrix-studio#Work'),
   }, {
-    id: 'matrix-studio#studio/deleteWork',
+    id: 'dsh-matrix-studio#studio/deleteWork',
     service: 'studio',
     namespace: 'studio',
     method: 'deleteWork',
@@ -486,7 +486,7 @@ export const studioRemote: TypertRemoteContribution = {
     cancellation: { parameter: 'signal' },
     result: stringCodec,
   }, {
-    id: 'matrix-studio#studio/acceptPatch',
+    id: 'dsh-matrix-studio#studio/acceptPatch',
     service: 'studio',
     namespace: 'studio',
     method: 'acceptPatch',
@@ -496,9 +496,9 @@ export const studioRemote: TypertRemoteContribution = {
       { name: 'patch', wire: 'patch', source: 'json', codec: patchCodec },
     ],
     cancellation: { parameter: 'signal' },
-    result: identity('matrix-studio#AcceptOutcome'),
+    result: identity('dsh-matrix-studio#AcceptOutcome'),
   }, {
-    id: 'matrix-studio#studio/completeTurn',
+    id: 'dsh-matrix-studio#studio/completeTurn',
     service: 'studio',
     namespace: 'studio',
     method: 'completeTurn',
@@ -509,9 +509,9 @@ export const studioRemote: TypertRemoteContribution = {
       { name: 'selection', wire: 'selection', source: 'json', codec: selectionCodec },
     ],
     cancellation: { parameter: 'signal' },
-    result: identity('matrix-studio#TurnResult'),
+    result: identity('dsh-matrix-studio#TurnResult'),
   }, {
-    id: 'matrix-studio#studio/interpretTurn',
+    id: 'dsh-matrix-studio#studio/interpretTurn',
     service: 'studio',
     namespace: 'studio',
     method: 'interpretTurn',
@@ -520,9 +520,9 @@ export const studioRemote: TypertRemoteContribution = {
       { name: 'payload', wire: 'payload', source: 'json', codec: stringCodec },
     ],
     cancellation: { parameter: 'signal' },
-    result: identity('matrix-studio#TurnResult'),
+    result: identity('dsh-matrix-studio#TurnResult'),
   }, {
-    id: 'matrix-studio#studio/callAdapter',
+    id: 'dsh-matrix-studio#studio/callAdapter',
     service: 'studio',
     namespace: 'studio',
     method: 'callAdapter',
@@ -533,6 +533,6 @@ export const studioRemote: TypertRemoteContribution = {
       { name: 'input', wire: 'input', source: 'json', codec: stringCodec },
     ],
     cancellation: { parameter: 'signal' },
-    result: identity('matrix-studio#AdapterOutcome'),
+    result: identity('dsh-matrix-studio#AdapterOutcome'),
   }],
 }

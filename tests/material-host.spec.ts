@@ -12,7 +12,7 @@ import { MemorySessions } from './harness.ts'
 const directories: string[] = []
 
 async function profile(): Promise<string> {
-  const dir = await mkdtemp(join(tmpdir(), 'matrix-studio-materials-host-'))
+  const dir = await mkdtemp(join(tmpdir(), 'dsh-matrix-studio-materials-host-'))
   directories.push(dir)
   return dir
 }
@@ -43,7 +43,7 @@ describe('add material', () => {
     expect(outcome.work.sources).toHaveLength(1)
     expect(outcome.snapshot.markdown).toBe(body)
     // Only the reference is on the work; the body stays in the snapshot file.
-    const works = await readFile(join(dir, 'matrix-studio', 'works', `${workId}.json`), 'utf8')
+    const works = await readFile(join(dir, 'dsh-matrix-studio', 'works', `${workId}.json`), 'utf8')
     expect(works).toContain('春季面料的说明')
     expect(works).not.toContain('扣位上移六毫米')
   })
@@ -116,7 +116,7 @@ describe('remove material', () => {
     const id = added.snapshot.id
     const work = await remote.removeMaterial(workId, id)
     expect(work.sources).toHaveLength(0)
-    expect(await listMaterials(join(dir, 'matrix-studio', 'materials'), workId)).toEqual([])
+    expect(await listMaterials(join(dir, 'dsh-matrix-studio', 'materials'), workId)).toEqual([])
   })
 
   it('leaves blocks alone', async () => {

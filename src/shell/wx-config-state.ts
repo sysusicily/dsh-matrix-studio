@@ -8,7 +8,7 @@
 import type { AdapterOutcome } from '../shared/adapter.js'
 import { studioStorage } from './view-state.js'
 
-export const WX_CONFIG_KEY = 'matrix-studio:wx-config'
+export const WX_CONFIG_KEY = 'dsh-matrix-studio:wx-config'
 
 const VERSION = 1
 const DETAIL_MAX = 80

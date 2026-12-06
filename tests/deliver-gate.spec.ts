@@ -12,7 +12,7 @@ const TOKEN = 'token-1'
 const directories: string[] = []
 
 async function tempDir(): Promise<string> {
-  const dir = await mkdtemp(join(tmpdir(), 'matrix-studio-gate-'))
+  const dir = await mkdtemp(join(tmpdir(), 'dsh-matrix-studio-gate-'))
   directories.push(dir)
   return dir
 }
