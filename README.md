@@ -53,7 +53,7 @@ tar -tzf matrix-studio-*.tgz | head -40
 dsh plugin --profile <profile> add matrix-studio
 # 本地目录：dsh plugin --profile web add /path/to/matrix-studio
 # 本地包：  dsh plugin --profile web add ./matrix-studio-<version>.tgz
-# Git 直装：dsh plugin --profile web add github:soso-deepseek-harness-plugins/matrix-studio
+# Git 直装：dsh plugin --profile web add github:sysusicily/matrix-studio
 
 dsh web
 ```
@@ -106,7 +106,7 @@ dsh-market 不收插件条目。目录来自 [awesome-dsh-plugin/awesome-dsh-plu
 ./scripts/submit-market.sh -y
 ```
 
-前置是 `gh auth login`。默认分类是 `workflow`，仓库 owner 是 `soso-deepseek-harness-plugins`。评审看的是 GitHub 上的 `main`：先 `pnpm run build`，把 `lib/` 提交并推送，再跑脚本。
+前置是 `gh auth login`。默认分类是 `workflow`，仓库 owner 是 `sysusicily`。评审看的是 GitHub 上的 `main`：先 `pnpm run build`，把 `lib/` 提交并推送，再跑脚本。
 
 ## 目录
 

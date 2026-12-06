@@ -81,7 +81,7 @@ pnpm publish --access public --no-git-checks
 
 **不发公共 npm**：把 `pnpm pack` 得到的 `.tgz` 发给对方 → `dsh plugin add ./xxx.tgz`。
 
-**Git 直装**：`dsh plugin add github:soso-deepseek-harness-plugins/matrix-studio` 拉的是仓库快照，`lib/` 就在版本库里，装的就是编好的产物。包本身没有 `prepare` / `postinstall` 这类安装期脚本，pnpm 11 的 `allowBuilds` 不会挡路。代价是仓库里多一份产物：**改完源码要 `pnpm run build` 并连同 `lib/` 一起提交**，否则直装拿到的是旧产物；`pnpm run check:lib` 可以先 build 再核对。
+**Git 直装**：`dsh plugin add github:sysusicily/matrix-studio` 拉的是仓库快照，`lib/` 就在版本库里，装的就是编好的产物。包本身没有 `prepare` / `postinstall` 这类安装期脚本，pnpm 11 的 `allowBuilds` 不会挡路。代价是仓库里多一份产物：**改完源码要 `pnpm run build` 并连同 `lib/` 一起提交**，否则直装拿到的是旧产物；`pnpm run check:lib` 可以先 build 再核对。
 
 </details>
 
@@ -96,7 +96,7 @@ pnpm publish --access public --no-git-checks
 投稿只有一件事——往上面那个仓库提一个 PR，新增：
 
 ```text
-data/plugins/soso-deepseek-harness-plugins__matrix-studio.yml
+data/plugins/sysusicily__matrix-studio.yml
 ```
 
 本仓库的 `scripts/submit-market.sh` 把整条流程串起来：清单检查 → fork → 同步上游 → 写条目 → 推送 → 开 PR。
@@ -122,7 +122,7 @@ data/plugins/soso-deepseek-harness-plugins__matrix-studio.yml
 
 可选：
 
-- 图标只收 GitHub 托管的位图，SVG 会被拒。`rsvg-convert -w 180 -h 180 icon.svg -o assets/icon-180.png`，提交后 `ICON=https://raw.githubusercontent.com/soso-deepseek-harness-plugins/matrix-studio/main/assets/icon-180.png ./scripts/submit-market.sh`。
+- 图标只收 GitHub 托管的位图，SVG 会被拒。`rsvg-convert -w 180 -h 180 icon.svg -o assets/icon-180.png`，提交后 `ICON=https://raw.githubusercontent.com/sysusicily/matrix-studio/main/assets/icon-180.png ./scripts/submit-market.sh`。
 - 截图放在本仓库的 `screenshots.json`（`package.json` 旁边），列 1–8 个相对路径；市场会自动读，不用改收录条目。
 - 发 npm 只影响市场里是否显示下载量，不影响收录。
 
