@@ -1,6 +1,7 @@
 import type { ChannelId } from '../shared/domain.js';
 import { type AcceptOutcome } from '../shared/patch.js';
 import { type BriefInput, type Evidence, type Patch, type Work, type WorkStatus, type WorkList } from '../shared/work.js';
+import { DocStore } from './doc-store.js';
 export type { WorkList };
 export interface SaveOptions {
     /** Set only by accept. Other writes must keep each stored block revision. */
@@ -11,6 +12,7 @@ export declare function readWork(worksDir: string, id: string): Promise<Work>;
 export declare function listWorks(worksDir: string): Promise<WorkList>;
 export declare class WorkStore {
     readonly worksDir: string | undefined;
+    readonly docs: DocStore;
     constructor(worksDir: string | undefined);
     list(): Promise<WorkList>;
     /**

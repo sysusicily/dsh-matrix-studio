@@ -10,9 +10,24 @@
  * would pull the host type graph into the browser bundle.
  */
 
+import type { MirrorPort } from './mirror-port.js'
+
+/** Subscribe before reading so a turn cannot disappear in the mount gap. */
+export function watchMirror(port: MirrorPort, id: string, read: () => void): () => void {
+  const release = port.retain?.(id)
+  const unsubscribe = port.subscribe(id, read)
+  read()
+  return () => {
+    unsubscribe()
+    release?.()
+  }
+}
+
 /** A durable or client-only event, as far as the mirror cares. */
 export interface MirrorEvent {
   readonly type: string
+  readonly sessionId?: string
+  readonly requestId?: string
   readonly seq?: number
   readonly data?: unknown
 }
@@ -63,13 +78,13 @@ export interface MirrorModel {
 
 const TEXT_LIMIT = 20_000
 
-function asRecord(value: unknown): Record<string, unknown> | undefined {
+export function asRecord(value: unknown): Record<string, unknown> | undefined {
   return value === null || typeof value !== 'object' || Array.isArray(value) ? undefined : value as Record<string, unknown>
 }
 
 /** Join the text blocks of a message; ignore reasoning, images, and tool calls. */
-function textOf(content: unknown): string {
-  if (typeof content === 'string') return clamp(content)
+export function messageText(content: unknown): string {
+  if (typeof content === 'string') return content
   if (!Array.isArray(content)) return ''
   const parts: string[] = []
   for (const block of content) {
@@ -77,7 +92,11 @@ function textOf(content: unknown): string {
     if (record === undefined) continue
     if (record.type === 'text' && typeof record.text === 'string') parts.push(record.text)
   }
-  return clamp(parts.join(''))
+  return parts.join('')
+}
+
+function textOf(content: unknown): string {
+  return clamp(messageText(content))
 }
 
 function clamp(text: string): string {
@@ -123,11 +142,15 @@ export function mirrorFrom(entries: readonly MirrorEntry[]): MirrorModel {
   let turn: number | undefined
   let ended = false
   let endedWith: string | undefined
+  let turnStart = 0
+  const assistantRows = new Map<string, number>()
 
   entries.forEach((entry, index) => {
     const event = entry.event
     switch (event.type) {
       case 'turn/start': {
+        turnStart = rows.length
+        assistantRows.clear()
         const data = asRecord(event.data)
         if (typeof data?.turn === 'number') turn = data.turn
         ended = false
@@ -139,11 +162,19 @@ export function mirrorFrom(entries: readonly MirrorEntry[]): MirrorModel {
         const reason = asRecord(data?.reason)
         ended = true
         endedWith = typeof reason?.kind === 'string' ? reason.kind : 'unknown'
+        let stopped = endedWith !== 'completed' && endedWith !== 'ok'
+        for (let i = rows.length - 1; i >= turnStart; i--) {
+          const row = rows[i]
+          if (row.kind !== 'assistant') continue
+          delete row.streaming
+          if (stopped) row.stopped = true
+          stopped = false
+        }
         break
       }
       case 'user/message': {
         const data = asRecord(event.data)
-        const message = data ?? asRecord(event.data)
+        const message = asRecord(data?.message) ?? data
         const text = textOf(asRecord(message)?.content)
         if (text.trim().length === 0) break
         rows.push({ kind: 'user', key: idOf(message, `user-${event.seq ?? index}`), text })
@@ -154,15 +185,18 @@ export function mirrorFrom(entries: readonly MirrorEntry[]): MirrorModel {
         const message = asRecord(data?.message)
         const text = textOf(message?.content)
         if (text.trim().length === 0) break
-        rows.push({
+        const key = idOf(message, `assistant-${event.seq ?? index}`)
+        const at = assistantRows.get(key) ?? rows.length
+        assistantRows.set(key, at)
+        rows[at] = {
           kind: 'assistant',
-          key: idOf(message, `assistant-${event.seq ?? index}`),
+          key,
           text,
           // A message arriving while its turn has not closed is still streaming;
           // an interrupt marks it stopped in place.
           ...(ended ? {} : { streaming: true }),
           ...(data?.interrupted === true ? { stopped: true } : {}),
-        })
+        }
         break
       }
       case 'tool/result':
@@ -177,24 +211,6 @@ export function mirrorFrom(entries: readonly MirrorEntry[]): MirrorModel {
         break
     }
   })
-
-  // A closed turn is no longer streaming. Its last answer is either final or,
-  // when it ended for another reason, marked stopped — never both.
-  if (ended) {
-    const closedAbnormally = endedWith !== undefined && endedWith !== 'completed' && endedWith !== 'ok'
-    let marked = false
-    for (let at = rows.length - 1; at >= 0; at -= 1) {
-      const row = rows[at]
-      if (row === undefined || row.kind !== 'assistant') continue
-      const { streaming: _streaming, ...rest } = row
-      if (closedAbnormally && !marked) {
-        rows[at] = { ...rest, stopped: true }
-        marked = true
-        continue
-      }
-      if (row.streaming === true) rows[at] = rest
-    }
-  }
 
   return {
     rows,

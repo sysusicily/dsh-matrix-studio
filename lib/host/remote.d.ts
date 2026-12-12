@@ -2,6 +2,7 @@
  * Host remote for the studio shell. Works are read from the active profile.
  * A harness session is bound when the host provides `ctx.sessions`. Listing works does not require one.
  */
+import type { DocFormat, DocDocument, DocEdit, DocBlock, Body, CommitResult, TurnContext, DocAsset, Proposal, DocVersion } from '../shared/doc.js';
 import type { Context } from '@deepseek-ai/cordis';
 import { TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol';
 import type { AdapterOutcome } from '../shared/adapter.js';
@@ -15,6 +16,7 @@ import { type OfficeSettings, type TencentParserInput, type WpsAuthView } from '
 import type { StyleCertificate, StyleProbeResult } from '../shared/style-certificate.js';
 import { WorkStore } from './store.js';
 export declare class StudioRemote extends TypertRemoteService {
+    private readonly transfers;
     readonly store: WorkStore;
     readonly profileDir: string | undefined;
     /** Where whole-article version snapshots live. Empty when there is no profile. */
@@ -24,6 +26,53 @@ export declare class StudioRemote extends TypertRemoteService {
     /** The Kingsoft browser login currently in progress, if the page started one. */
     private readonly wpsAuth;
     constructor(ctx: Context, config?: unknown);
+    rebindDocSession(workId: string, oldId: string, newId: string): Promise<Work>;
+    getDocAsset(workId: string, assetId: string): Promise<DocAsset>;
+    listDocFormats(): Promise<{
+        id: DocFormat;
+        available: boolean;
+        disabledReasonKey: string;
+    }[]>;
+    createDocWork(opId: string, format: DocFormat, title: string, sessionId: string): Promise<{
+        work: Work;
+        document: DocDocument;
+    }>;
+    readDoc(workId: string): Promise<DocDocument>;
+    saveDocBlocks(workId: string, edit: DocEdit): Promise<CommitResult>;
+    saveDocStructure(workId: string, opId: string, epoch: number, baseDocRevision: number, blocks: DocBlock[]): Promise<CommitResult>;
+    prepareDocTurn(turn: TurnContext): Promise<{
+        requestId: string;
+        expiresAt: string;
+    }>;
+    cancelDocTurn(workId: string, requestId: string): Promise<boolean>;
+    uploadDocChunk(workId: string, handle: string, chunk: string): Promise<string>;
+    importDocImage(workId: string, uploadHandle: string): Promise<DocAsset>;
+    getDocThumbnail(workId: string, assetId: string): Promise<string>;
+    prepareDocImages(workId: string, requestId: string): Promise<{
+        refId: string;
+        ordinal: number;
+        handle: string;
+    }[]>;
+    takeDocImage(workId: string, requestId: string, handle: string): Promise<string>;
+    applyDocPatch(workId: string, opId: string, requestId: string, proposal: Proposal): Promise<CommitResult>;
+    adoptDoc(workId: string, opId: string, requestId: string, proposal: Proposal): Promise<CommitResult>;
+    /**
+     * Write one assistant answer into the body.
+     *
+     * The document column sends blocks it already sanitized — either parsed from
+     * the proposal's HTML or converted from the answer's Markdown — together with
+     * the revision it wrote them against. Nothing is written when the document
+     * moved on in the meantime, so a chat answer never overwrites typing it did
+     * not see.
+     */
+    writeDocBodies(workId: string, opId: string, expectedRevision: number, bodies: Body[], replace: boolean): Promise<CommitResult>;
+    listDocVersions(workId: string, cursor: number): Promise<DocVersion[]>;
+    getDocVersion(workId: string, n: number): Promise<DocDocument>;
+    restoreDocVersion(workId: string, n: number, baseDocRevision: number, opId: string): Promise<CommitResult>;
+    exportDoc(workId: string, revision: number): Promise<{
+        filename: string;
+        html: string;
+    }>;
     listWorks(): Promise<WorkList>;
     createWork(channel: string, accountId: string, sessionId: string): Promise<Work>;
     /** Migrate a version 1 official-account pair before the roster is read. */

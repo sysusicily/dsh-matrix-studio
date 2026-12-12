@@ -13,7 +13,8 @@ src/modules/
   media/channels/wx               公众号
   media/channels/xhs              小红书
   stock/module.ts                 股票，目前只有登记
-  office/module.ts                办公，目前只有登记
+  office/module.ts                办公登记
+  office/channels/doc             写文档格式与能力
   commerce/module.ts              电商，目前只有登记
   index.ts                        汇总四个模块
 src/host/                         把请求分给渠道适配器
@@ -46,7 +47,7 @@ src/shared/                       领域、作品、补丁、渠道能力这些�
 
 渠道实现放在所属模块的 `channels/` 下。公众号和小红书属于多媒体运营，路径是 `src/modules/media/channels/wx` 和 `src/modules/media/channels/xhs`。不要恢复顶层的 `src/channels/`。
 
-股票、办公、电商在有真实功能之前保持只有 `module.ts`。站名继续写在该模块的 `stages` 里。
+股票、电商在有真实功能之前保持只有 `module.ts`。站名继续写在该模块的 `stages` 里。
 
 壳可以读取模块登记，用来画目录和作品表。壳不导入渠道适配器，也不导入 `src/host/`。宿主从 `src/modules/<id>/channels/` 引用适配器。领域之间不互相导入。
 

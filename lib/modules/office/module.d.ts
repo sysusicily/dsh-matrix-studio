@@ -1,8 +1,8 @@
-/** 办公. Station names stay on the module. Creating a work stays closed. */
+/** 办公 */
 export declare const officeModule: {
     readonly id: "office";
-    readonly enabled: false;
-    readonly stages: readonly ["stageOfficeInbox", "stageOfficePoints", "stageOfficeDraft", "stageOfficeDeck", "stageOfficeExport"];
-    readonly channels: readonly [];
+    readonly enabled: true;
+    readonly stages: readonly [];
+    readonly channels: readonly ["doc"];
 };
 //# sourceMappingURL=module.d.ts.map

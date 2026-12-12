@@ -1,10 +1,11 @@
 /** Domain contract. Each level-1 module registers a descriptor; this file keeps the shared types. */
 export type DomainId = 'media' | 'commerce' | 'office' | 'stock';
-export type ChannelId = 'xhs' | 'wx';
+export type MediaChannelId = 'xhs' | 'wx';
+export type ChannelId = MediaChannelId | 'doc';
 export type PageId = 'config' | 'create' | 'board' | 'sources';
 export declare const PAGES: readonly PageId[];
 /**
- * 公众号 has a data board and a sources page; other channels stay on config and create.
+ * 公众号 has a data board and a sources page; documents have no account configuration.
  * `sources` was added with the creation pipeline: it lists the material tools and
  * belongs to the channel, not to one account or one work.
  */

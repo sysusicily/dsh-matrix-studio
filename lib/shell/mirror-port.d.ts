@@ -7,12 +7,20 @@
  * path rather than breaking the studio.
  */
 import type { MirrorWindow } from './session-mirror.js';
+/** One content block of a prompt, as the host composer submits it. */
+export type PromptBlock = {
+    type: 'text';
+    text: string;
+} | {
+    type: 'image';
+    mediaType: string;
+    data: string;
+    name?: string;
+};
 /** The slice of one Client Session the mirror uses. */
 export interface SessionFaceLike {
-    prompt(content: ReadonlyArray<{
-        type: 'text';
-        text: string;
-    }>, mode: 'queue' | 'steer', signal?: AbortSignal, requestId?: string): Promise<{
+    canSendImages?(): boolean | Promise<boolean>;
+    prompt(content: readonly PromptBlock[], mode: 'queue' | 'steer', signal?: AbortSignal, requestId?: string): Promise<{
         ok: boolean;
     }>;
     cancel?(): Promise<{
@@ -48,8 +56,12 @@ export interface MirrorPort {
     window(sessionId: string): MirrorWindow | undefined;
     /** Observe window changes. Returns a disposer. */
     subscribe(sessionId: string, listener: () => void): () => void;
-    /** Append one text turn. `requestId` makes a retry idempotent. */
-    prompt(sessionId: string, text: string, requestId: string): Promise<void>;
+    /**
+     * Append one turn through the host session, the same call the conversation
+     * composer uses. A string is one text block. An array is that composer's
+     * content: image blocks, then the text block.
+     */
+    prompt(sessionId: string, content: string | readonly PromptBlock[], requestId: string): Promise<void>;
     /** Stop the running turn, keeping what already streamed. */
     cancel(sessionId: string): Promise<void>;
     /** Load one older page of history. */

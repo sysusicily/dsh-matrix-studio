@@ -1,4 +1,5 @@
 /** What the centre panel asks the host to do. The web client does not touch the filesystem. */
+import type { DocFormat, DocDocument, DocEdit, DocBlock, Body, CommitResult, TurnContext, DocAsset, Proposal, DocVersion } from '../shared/doc.js';
 import type { AdapterMethod, AdapterOutcome } from '../shared/adapter.js';
 import type { ChannelId } from '../shared/domain.js';
 import type { AcceptOutcome, Selection, TurnResult } from '../shared/patch.js';
@@ -9,6 +10,47 @@ import type { OfficeEngine, OfficeSettings, TencentParserInput, WpsAuthView } fr
 import type { Evidence, BriefInput, Patch, Work, WorkList } from '../shared/work.js';
 import type { StyleCertificate, StyleProbeResult } from '../shared/style-certificate.js';
 export interface StudioApi {
+    rebindDocSession(workId: string, oldId: string, newId: string): Promise<Work>;
+    getDocAsset(workId: string, assetId: string): Promise<DocAsset>;
+    listDocFormats(): Promise<{
+        id: DocFormat;
+        available: boolean;
+        disabledReasonKey: string;
+    }[]>;
+    createDocWork(opId: string, format: DocFormat, title: string, sessionId?: string): Promise<{
+        work: Work;
+        document: DocDocument;
+    }>;
+    readDoc(workId: string): Promise<DocDocument>;
+    saveDocBlocks(workId: string, edit: DocEdit): Promise<CommitResult>;
+    saveDocStructure(workId: string, opId: string, epoch: number, baseDocRevision: number, blocks: DocBlock[]): Promise<CommitResult>;
+    prepareDocTurn(turn: TurnContext): Promise<{
+        requestId: string;
+        expiresAt: string;
+    }>;
+    cancelDocTurn(workId: string, requestId: string): Promise<boolean>;
+    importDocImage(workId: string, dataUrl: string): Promise<DocAsset>;
+    getDocThumbnail(workId: string, assetId: string): Promise<string>;
+    prepareDocImages(workId: string, requestId: string): Promise<{
+        refId: string;
+        ordinal: number;
+        handle: string;
+    }[]>;
+    applyDocPatch(workId: string, opId: string, requestId: string, proposal: Proposal): Promise<CommitResult>;
+    adoptDoc(workId: string, opId: string, requestId: string, proposal: Proposal): Promise<CommitResult>;
+    /**
+     * Write assistant-produced bodies into the body, as the user asked for them.
+     * The revision the answer was written against decides whether it lands: a
+     * document that moved on returns `stale` instead of losing the newer words.
+     */
+    writeDocBodies(workId: string, opId: string, expectedRevision: number, bodies: Body[], replace: boolean): Promise<CommitResult>;
+    listDocVersions(workId: string, cursor?: number): Promise<DocVersion[]>;
+    getDocVersion(workId: string, n: number): Promise<DocDocument>;
+    restoreDocVersion(workId: string, n: number, baseDocRevision: number, opId: string): Promise<CommitResult>;
+    exportDoc(workId: string, revision: number): Promise<{
+        filename: string;
+        html: string;
+    }>;
     listWorks(): Promise<WorkList>;
     /**
      * The host session bridge, when one exists. Read through a getter in the

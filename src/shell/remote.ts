@@ -3,6 +3,7 @@
  * The web profile does not pre-mount third-party namespaces, so this contribution
  * is what creates `remote.studio`.
  */
+import type { DocFormat, DocDocument, DocEdit, DocBlock, CommitResult, TurnContext, DocAsset, Proposal, DocVersion } from '../shared/doc.js'
 import type { RemoteResult, TypertRemoteContribution, TypertRemoteNamespace } from '@deepseek-ai/dsh-typert-protocol'
 import type { AdapterOutcome } from '../shared/adapter.js'
 import type { AcceptOutcome, Selection, TurnResult } from '../shared/patch.js'
@@ -31,6 +32,34 @@ function strictCodec(typeSymbol: string, parse: (value: unknown) => unknown): Ty
 
 declare module '@deepseek-ai/dsh-typert-protocol' {
   interface TypertRemoteMap {
+    'studio/rebindDocSession'(workId: string, oldId: string, newId: string, signal?: AbortSignal): Promise<RemoteResult<Work>>
+    'studio/getDocAsset'(workId: string, assetId: string, signal?: AbortSignal): Promise<RemoteResult<DocAsset>>
+    'studio/listDocFormats'(signal?: AbortSignal): Promise<RemoteResult<{ id: DocFormat; available: boolean; disabledReasonKey: string }[]>>
+    'studio/createDocWork'(opId: string, format: DocFormat, title: string, sessionId: string, signal?: AbortSignal): Promise<RemoteResult<{ work: Work; document: DocDocument }>>
+    'studio/readDoc'(workId: string, signal?: AbortSignal): Promise<RemoteResult<DocDocument>>
+    'studio/saveDocBlocks'(workId: string, edit: DocEdit, signal?: AbortSignal): Promise<RemoteResult<CommitResult>>
+    'studio/saveDocStructure'(workId: string, opId: string, epoch: number, baseDocRevision: number, blocks: DocBlock[], signal?: AbortSignal): Promise<RemoteResult<CommitResult>>
+    'studio/prepareDocTurn'(turn: TurnContext, signal?: AbortSignal): Promise<RemoteResult<{ requestId: string; expiresAt: string }>>
+    'studio/cancelDocTurn'(workId: string, requestId: string, signal?: AbortSignal): Promise<RemoteResult<boolean>>
+    'studio/uploadDocChunk'(workId: string, handle: string, chunk: string, signal?: AbortSignal): Promise<RemoteResult<string>>
+    'studio/takeDocImage'(workId: string, requestId: string, handle: string, signal?: AbortSignal): Promise<RemoteResult<string>>
+    'studio/importDocImage'(workId: string, uploadHandle: string, signal?: AbortSignal): Promise<RemoteResult<DocAsset>>
+    'studio/getDocThumbnail'(workId: string, assetId: string, signal?: AbortSignal): Promise<RemoteResult<string>>
+    'studio/prepareDocImages'(workId: string, requestId: string, signal?: AbortSignal): Promise<RemoteResult<{ refId: string; ordinal: number; handle: string }[]>>
+    'studio/applyDocPatch'(workId: string, opId: string, requestId: string, proposal: Proposal, signal?: AbortSignal): Promise<RemoteResult<CommitResult>>
+    'studio/adoptDoc'(workId: string, opId: string, requestId: string, proposal: Proposal, signal?: AbortSignal): Promise<RemoteResult<CommitResult>>
+    'studio/writeDocBodies'(
+      workId: string,
+      opId: string,
+      expectedRevision: number,
+      bodies: unknown[],
+      replace: boolean,
+      signal?: AbortSignal,
+    ): Promise<RemoteResult<CommitResult>>
+    'studio/listDocVersions'(workId: string, cursor: number, signal?: AbortSignal): Promise<RemoteResult<DocVersion[]>>
+    'studio/getDocVersion'(workId: string, n: number, signal?: AbortSignal): Promise<RemoteResult<DocDocument>>
+    'studio/restoreDocVersion'(workId: string, n: number, baseDocRevision: number, opId: string, signal?: AbortSignal): Promise<RemoteResult<CommitResult>>
+    'studio/exportDoc'(workId: string, revision: number, signal?: AbortSignal): Promise<RemoteResult<{ filename: string; html: string }>>
     'studio/listWorks'(signal?: AbortSignal): Promise<RemoteResult<WorkList>>
     'studio/createWork'(channel: string, accountId: string, sessionId: string, signal?: AbortSignal): Promise<RemoteResult<Work>>
     'studio/ensureSession'(workId: string, sessionId: string, signal?: AbortSignal): Promise<RemoteResult<Work>>
@@ -196,9 +225,15 @@ const materialRequestCodec = strictCodec('dsh-matrix-studio#MaterialRequest', (v
   }
 })
 
-const numberCodec = strictCodec('number', value => {  if (typeof value !== 'number' || !Number.isInteger(value) || value < 1) {
+const numberCodec = strictCodec('number', value => {
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 1) {
     throw new Error('dsh-matrix-studio: a version number must be a positive integer')
   }
+  return value
+})
+
+const booleanCodec = strictCodec('boolean', value => {
+  if (typeof value !== 'boolean') throw new Error('dsh-matrix-studio: a flag must be a boolean')
   return value
 })
 
@@ -207,10 +242,280 @@ const emptyCodec = strictCodec('string', value => {
   return value
 })
 
+// Transport checks the envelope. The store checks nested fields against the
+// current snapshot while holding the work lock.
+const docObjectCodec = strictCodec('dsh-matrix-studio#DocRequest', value => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('invalid')
+  return value
+})
+const docBlocksCodec = strictCodec('dsh-matrix-studio#DocBlock[]', value => {
+  if (!Array.isArray(value)) throw new Error('invalid')
+  return value
+})
 /** Mount this before reading `ctx.remote.studio`. Nothing else publishes the namespace. */
 export const studioRemote: TypertRemoteContribution = {
   package: 'dsh-matrix-studio',
   descriptors: [{
+    id: 'dsh-matrix-studio#studio/listDocFormats',
+    service: 'studio',
+    namespace: 'studio',
+    method: 'listDocFormats',
+    invocation: { kind: 'direct' },
+    parameters: [],
+    cancellation: { parameter: 'signal' },
+    result: identity('dsh-matrix-studio#listDocFormatsResult'),
+  }, {
+    id: 'dsh-matrix-studio#studio/createDocWork',
+    service: 'studio',
+    namespace: 'studio',
+    method: 'createDocWork',
+    invocation: { kind: 'direct' },
+    parameters: [
+      { name: 'opId', wire: 'opId', source: 'json', codec: stringCodec },
+      { name: 'format', wire: 'format', source: 'json', codec: stringCodec },
+      { name: 'title', wire: 'title', source: 'json', codec: stringCodec },
+      { name: 'sessionId', wire: 'sessionId', source: 'json', codec: stringCodec },
+    ],
+    cancellation: { parameter: 'signal' },
+    result: identity('dsh-matrix-studio#createDocWorkResult'),
+  }, {
+    id: 'dsh-matrix-studio#studio/readDoc',
+    service: 'studio',
+    namespace: 'studio',
+    method: 'readDoc',
+    invocation: { kind: 'direct' },
+    parameters: [
+      { name: 'workId', wire: 'workId', source: 'json', codec: stringCodec },
+    ],
+    cancellation: { parameter: 'signal' },
+    result: identity('dsh-matrix-studio#readDocResult'),
+  }, {
+    id: 'dsh-matrix-studio#studio/saveDocBlocks',
+    service: 'studio',
+    namespace: 'studio',
+    method: 'saveDocBlocks',
+    invocation: { kind: 'direct' },
+    parameters: [
+      { name: 'workId', wire: 'workId', source: 'json', codec: stringCodec },
+      { name: 'edit', wire: 'edit', source: 'json', codec: docObjectCodec },
+    ],
+    cancellation: { parameter: 'signal' },
+    result: identity('dsh-matrix-studio#saveDocBlocksResult'),
+  }, {
+    id: 'dsh-matrix-studio#studio/saveDocStructure',
+    service: 'studio',
+    namespace: 'studio',
+    method: 'saveDocStructure',
+    invocation: { kind: 'direct' },
+    parameters: [
+      { name: 'workId', wire: 'workId', source: 'json', codec: stringCodec },
+      { name: 'opId', wire: 'opId', source: 'json', codec: stringCodec },
+      { name: 'epoch', wire: 'epoch', source: 'json', codec: numberCodec },
+      { name: 'baseDocRevision', wire: 'baseDocRevision', source: 'json', codec: numberCodec },
+      { name: 'blocks', wire: 'blocks', source: 'json', codec: docBlocksCodec },
+    ],
+    cancellation: { parameter: 'signal' },
+    result: identity('dsh-matrix-studio#saveDocStructureResult'),
+  }, {
+    id: 'dsh-matrix-studio#studio/prepareDocTurn',
+    service: 'studio',
+    namespace: 'studio',
+    method: 'prepareDocTurn',
+    invocation: { kind: 'direct' },
+    parameters: [
+      { name: 'turn', wire: 'turn', source: 'json', codec: docObjectCodec },
+    ],
+    cancellation: { parameter: 'signal' },
+    result: identity('dsh-matrix-studio#prepareDocTurnResult'),
+  }, {
+    id: 'dsh-matrix-studio#studio/cancelDocTurn',
+    service: 'studio',
+    namespace: 'studio',
+    method: 'cancelDocTurn',
+    invocation: { kind: 'direct' },
+    parameters: [
+      { name: 'workId', wire: 'workId', source: 'json', codec: stringCodec },
+      { name: 'requestId', wire: 'requestId', source: 'json', codec: stringCodec },
+    ],
+    cancellation: { parameter: 'signal' },
+    result: identity('dsh-matrix-studio#cancelDocTurnResult'),
+  }, {
+    id: 'dsh-matrix-studio#studio/uploadDocChunk',
+    service: 'studio', namespace: 'studio', method: 'uploadDocChunk',
+    invocation: { kind: 'direct' },
+    parameters: [
+      { name: 'workId', wire: 'workId', source: 'json', codec: stringCodec },
+      { name: 'handle', wire: 'handle', source: 'json', codec: stringCodec },
+      { name: 'chunk', wire: 'chunk', source: 'json', codec: stringCodec },
+    ],
+    cancellation: { parameter: 'signal' },
+    result: stringCodec,
+  }, {
+    id: 'dsh-matrix-studio#studio/takeDocImage',
+    service: 'studio', namespace: 'studio', method: 'takeDocImage',
+    invocation: { kind: 'direct' },
+    parameters: [
+      { name: 'workId', wire: 'workId', source: 'json', codec: stringCodec },
+      { name: 'requestId', wire: 'requestId', source: 'json', codec: stringCodec },
+      { name: 'handle', wire: 'handle', source: 'json', codec: stringCodec },
+    ],
+    cancellation: { parameter: 'signal' },
+    result: stringCodec,
+  }, {
+    id: 'dsh-matrix-studio#studio/importDocImage',
+    service: 'studio',
+    namespace: 'studio',
+    method: 'importDocImage',
+    invocation: { kind: 'direct' },
+    parameters: [
+      { name: 'workId', wire: 'workId', source: 'json', codec: stringCodec },
+      { name: 'uploadHandle', wire: 'uploadHandle', source: 'json', codec: stringCodec },
+    ],
+    cancellation: { parameter: 'signal' },
+    result: identity('dsh-matrix-studio#importDocImageResult'),
+  }, {
+    id: 'dsh-matrix-studio#studio/getDocThumbnail',
+    service: 'studio',
+    namespace: 'studio',
+    method: 'getDocThumbnail',
+    invocation: { kind: 'direct' },
+    parameters: [
+      { name: 'workId', wire: 'workId', source: 'json', codec: stringCodec },
+      { name: 'assetId', wire: 'assetId', source: 'json', codec: stringCodec },
+    ],
+    cancellation: { parameter: 'signal' },
+    result: identity('dsh-matrix-studio#getDocThumbnailResult'),
+  }, {
+    id: 'dsh-matrix-studio#studio/prepareDocImages',
+    service: 'studio',
+    namespace: 'studio',
+    method: 'prepareDocImages',
+    invocation: { kind: 'direct' },
+    parameters: [
+      { name: 'workId', wire: 'workId', source: 'json', codec: stringCodec },
+      { name: 'requestId', wire: 'requestId', source: 'json', codec: stringCodec },
+    ],
+    cancellation: { parameter: 'signal' },
+    result: identity('dsh-matrix-studio#prepareDocImagesResult'),
+  }, {
+    id: 'dsh-matrix-studio#studio/applyDocPatch',
+    service: 'studio',
+    namespace: 'studio',
+    method: 'applyDocPatch',
+    invocation: { kind: 'direct' },
+    parameters: [
+      { name: 'workId', wire: 'workId', source: 'json', codec: stringCodec },
+      { name: 'opId', wire: 'opId', source: 'json', codec: stringCodec },
+      { name: 'requestId', wire: 'requestId', source: 'json', codec: stringCodec },
+      { name: 'proposal', wire: 'proposal', source: 'json', codec: docObjectCodec },
+    ],
+    cancellation: { parameter: 'signal' },
+    result: identity('dsh-matrix-studio#applyDocPatchResult'),
+  }, {
+    id: 'dsh-matrix-studio#studio/adoptDoc',
+    service: 'studio',
+    namespace: 'studio',
+    method: 'adoptDoc',
+    invocation: { kind: 'direct' },
+    parameters: [
+      { name: 'workId', wire: 'workId', source: 'json', codec: stringCodec },
+      { name: 'opId', wire: 'opId', source: 'json', codec: stringCodec },
+      { name: 'requestId', wire: 'requestId', source: 'json', codec: stringCodec },
+      { name: 'proposal', wire: 'proposal', source: 'json', codec: docObjectCodec },
+    ],
+    cancellation: { parameter: 'signal' },
+    result: identity('dsh-matrix-studio#adoptDocResult'),
+  }, {
+    id: 'dsh-matrix-studio#studio/writeDocBodies',
+    service: 'studio',
+    namespace: 'studio',
+    method: 'writeDocBodies',
+    invocation: { kind: 'direct' },
+    parameters: [
+      { name: 'workId', wire: 'workId', source: 'json', codec: stringCodec },
+      { name: 'opId', wire: 'opId', source: 'json', codec: stringCodec },
+      { name: 'expectedRevision', wire: 'expectedRevision', source: 'json', codec: numberCodec },
+      { name: 'bodies', wire: 'bodies', source: 'json', codec: docBlocksCodec },
+      { name: 'replace', wire: 'replace', source: 'json', codec: booleanCodec },
+    ],
+    cancellation: { parameter: 'signal' },
+    result: identity('dsh-matrix-studio#writeDocBodiesResult'),
+  }, {
+    id: 'dsh-matrix-studio#studio/listDocVersions',
+    service: 'studio',
+    namespace: 'studio',
+    method: 'listDocVersions',
+    invocation: { kind: 'direct' },
+    parameters: [
+      { name: 'workId', wire: 'workId', source: 'json', codec: stringCodec },
+      { name: 'cursor', wire: 'cursor', source: 'json', codec: numberCodec },
+    ],
+    cancellation: { parameter: 'signal' },
+    result: identity('dsh-matrix-studio#listDocVersionsResult'),
+  }, {
+    id: 'dsh-matrix-studio#studio/getDocVersion',
+    service: 'studio',
+    namespace: 'studio',
+    method: 'getDocVersion',
+    invocation: { kind: 'direct' },
+    parameters: [
+      { name: 'workId', wire: 'workId', source: 'json', codec: stringCodec },
+      { name: 'n', wire: 'n', source: 'json', codec: numberCodec },
+    ],
+    cancellation: { parameter: 'signal' },
+    result: identity('dsh-matrix-studio#getDocVersionResult'),
+  }, {
+    id: 'dsh-matrix-studio#studio/restoreDocVersion',
+    service: 'studio',
+    namespace: 'studio',
+    method: 'restoreDocVersion',
+    invocation: { kind: 'direct' },
+    parameters: [
+      { name: 'workId', wire: 'workId', source: 'json', codec: stringCodec },
+      { name: 'n', wire: 'n', source: 'json', codec: numberCodec },
+      { name: 'baseDocRevision', wire: 'baseDocRevision', source: 'json', codec: numberCodec },
+      { name: 'opId', wire: 'opId', source: 'json', codec: stringCodec },
+    ],
+    cancellation: { parameter: 'signal' },
+    result: identity('dsh-matrix-studio#restoreDocVersionResult'),
+  }, {
+    id: 'dsh-matrix-studio#studio/exportDoc',
+    service: 'studio',
+    namespace: 'studio',
+    method: 'exportDoc',
+    invocation: { kind: 'direct' },
+    parameters: [
+      { name: 'workId', wire: 'workId', source: 'json', codec: stringCodec },
+      { name: 'revision', wire: 'revision', source: 'json', codec: numberCodec },
+    ],
+    cancellation: { parameter: 'signal' },
+    result: identity('dsh-matrix-studio#exportDocResult'),
+  }, {
+    id: 'dsh-matrix-studio#studio/rebindDocSession',
+    service: 'studio',
+    namespace: 'studio',
+    method: 'rebindDocSession',
+    invocation: { kind: 'direct' },
+    parameters: [
+      { name: 'workId', wire: 'workId', source: 'json', codec: stringCodec },
+      { name: 'oldId', wire: 'oldId', source: 'json', codec: stringCodec },
+      { name: 'newId', wire: 'newId', source: 'json', codec: stringCodec },
+    ],
+    cancellation: { parameter: 'signal' },
+    result: identity('dsh-matrix-studio#rebindDocSessionResult'),
+  }, {
+    id: 'dsh-matrix-studio#studio/getDocAsset',
+    service: 'studio',
+    namespace: 'studio',
+    method: 'getDocAsset',
+    invocation: { kind: 'direct' },
+    parameters: [
+      { name: 'workId', wire: 'workId', source: 'json', codec: stringCodec },
+      { name: 'assetId', wire: 'assetId', source: 'json', codec: stringCodec },
+    ],
+    cancellation: { parameter: 'signal' },
+    result: identity('dsh-matrix-studio#getDocAssetResult'),
+  }, {
     id: 'dsh-matrix-studio#studio/listWorks',
     service: 'studio',
     namespace: 'studio',

@@ -6,7 +6,7 @@
  */
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import type { AdapterFailure, AdapterOutcome, WxAccountSummary } from '../shared/adapter.js'
-import { pagesFor, type ChannelId, type Domain, type DomainId, type PageId } from '../shared/domain.js'
+import { pagesFor, type ChannelId, type MediaChannelId, type Domain, type DomainId, type PageId } from '../shared/domain.js'
 import { domains } from '../modules/index.js'
 import type { AcceptOutcome } from '../shared/patch.js'
 import { WORK_TITLE_MAX, type BriefInput, type Patch, type Work, type WorkStatus } from '../shared/work.js'
@@ -18,6 +18,8 @@ import { budgetMaterials, estimatePromptChars, type MaterialExcerpt, type Materi
 import type { ToolStatusReport } from '../shared/tool-status.js'
 import type { StudioApi } from './api.js'
 import { BoardPage } from './board.js'
+import { DocCanvas } from './doc-canvas.js'
+import { DocList, NewDocDialog } from './doc-list.js'
 import { BriefCard, turnPrompt } from './brief.js'
 import { SourcesPage } from './sources.js'
 import { CreationCanvas, type CoverUpload, type PublishControls } from './canvas.js'
@@ -42,6 +44,7 @@ const DOMAIN_LABEL: Record<DomainId, StudioKey> = {
 const CHANNEL_LABEL: Record<ChannelId, StudioKey> = {
   xhs: 'channelXhs',
   wx: 'channelWx',
+  doc: 'channelDoc',
 }
 
 const PAGE_LABEL: Record<PageId, StudioKey> = {
@@ -61,6 +64,7 @@ const DOMAIN_GLYPH: Record<DomainId, GlyphName> = {
 const CHANNEL_GLYPH: Record<ChannelId, GlyphName> = {
   xhs: 'xhs',
   wx: 'wx',
+  doc: 'file',
 }
 
 const PAGE_GLYPH: Record<PageId, GlyphName> = {
@@ -107,9 +111,17 @@ export interface StudioProps {
   width?: number
   /** Level-1 entries to draw. Tests pass another table; the build reads `modules.config`. */
   entries?: ModuleEntries
+  /**
+   * The document canvas' chat column: the host's own Conversation, mounted for
+   * one work by the studio's registered seat. Absent on a host without one.
+   */
+  renderChat?: (owner: { workId: string; sessionId: string; zh: boolean }) => ReactNode
 }
 
-type StudioInjected = { t: Translate } & StudioApi
+type StudioInjected = { t: Translate } & StudioApi & {
+  /** Declared child seat for the document chat column. */
+  renderSlot?: (key: 'dsh-matrix-studio.doc-chat', owner: { workId: string; sessionId: string; zh: boolean }) => ReactNode
+}
 
 /** Centre page. The slot passes locale `t` and the remote methods; a session id is not required. */
 export function StudioMain(injected: StudioInjected): ReactNode {
@@ -117,33 +129,39 @@ export function StudioMain(injected: StudioInjected): ReactNode {
     t, listWorks, createWork, createSession, ensureSession, addEvidence, saveBrief, adoptVersion, listVersions, getVersion, copyWork,
     cachedToolStatus, restoreVersion,
     addMaterial, removeMaterial, listMaterials, resolveLink, toolStatus, renameWork, deleteWork, acceptPatch, completeTurn, callAdapter,
+    renderSlot,
   } = injected
   const latest = useRef(injected)
   latest.current = injected
   const api = useMemo<StudioApi>(
     () => ({
+      ...injected,
       // The mirror and the plugin opener are read through the latest injected
       // object: both are optional and settle after the panel mounts, so a
       // snapshot taken here would freeze them at their first, empty answer.
       get mirror() { return latest.current.mirror },
       get openPlugins() { return latest.current.openPlugins },
-      listWorks, createWork, createSession, ensureSession, addEvidence, saveBrief, adoptVersion, listVersions, getVersion, copyWork,
-      cachedToolStatus, restoreVersion,
-      addMaterial, removeMaterial, listMaterials, resolveLink, toolStatus, renameWork, deleteWork, acceptPatch, completeTurn, callAdapter,
     }),
     [
+      injected.rebindDocSession, injected.listDocFormats, injected.createDocWork, injected.readDoc, injected.saveDocBlocks, injected.saveDocStructure,
+      injected.prepareDocTurn, injected.cancelDocTurn, injected.importDocImage, injected.getDocAsset, injected.getDocThumbnail, injected.prepareDocImages,
+      injected.applyDocPatch, injected.adoptDoc, injected.listDocVersions, injected.getDocVersion, injected.restoreDocVersion, injected.exportDoc,
       listWorks, createWork, createSession, ensureSession, addEvidence, saveBrief, adoptVersion, listVersions, getVersion, copyWork,
       cachedToolStatus, restoreVersion,
       addMaterial, removeMaterial, listMaterials, resolveLink, toolStatus, renameWork, deleteWork, acceptPatch, completeTurn, callAdapter,
     ],
   )
-  return <Studio t={t} api={api} host="main" />
+  return <Studio t={t} api={api} host="main" {...(renderSlot === undefined ? {} : {
+    renderChat: (owner: { workId: string; sessionId: string; zh: boolean }) =>
+      renderSlot('dsh-matrix-studio.doc-chat', owner),
+  })} />
 }
 
-export function Studio({ t, api, host, width, entries }: StudioProps): ReactNode {
+export function Studio({ t, api, host, width, entries, renderChat }: StudioProps): ReactNode {
   ensureStyles()
   const shown = entries ?? moduleEntries
   const rootRef = useRef<HTMLDivElement>(null)
+  const beforeLeaveDoc = useRef<(() => Promise<boolean>) | undefined>()
   const measured = useWidth(rootRef, width)
   const layout: StudioLayout = layoutForWidth(width ?? measured)
   const rootClass = host === 'main' ? 'dsh-matrix-studio dsh-matrix-studio-main' : 'dsh-matrix-studio'
@@ -165,6 +183,10 @@ export function Studio({ t, api, host, width, entries }: StudioProps): ReactNode
   const [works, setWorks] = useState<Work[]>([])
   const [errors, setErrors] = useState<{ id: string; message: string }[]>([])
   const [loading, setLoading] = useState(true)
+  const [loadFailed, setLoadFailed] = useState(false)
+  const [reload, setReload] = useState(0)
+  const [newDoc, setNewDoc] = useState(false)
+  const [freshDocId, setFreshDocId] = useState<string>()
   const [selectedId, setSelectedId] = useState<string | undefined>(restored.selectedId)
   const [notice, setNotice] = useState<string | undefined>(undefined)
   const [editingId, setEditingId] = useState<string | undefined>(undefined)
@@ -209,7 +231,8 @@ export function Studio({ t, api, host, width, entries }: StudioProps): ReactNode
   const listed = statusFilter === undefined ? visible : visible.filter(work => work.status === statusFilter)
   const restoringCanvas = canvasOpen && page === 'create' && selected === undefined && selectedId !== undefined && loading
   const canvas = canvasOpen && page === 'create' && selected !== undefined
-  const unboundId = canvas && selected !== undefined && selected.sessionId === undefined
+  // Document creation attempts binding once; DocTalk offers explicit binding or recovery afterwards.
+  const unboundId = canvas && selected !== undefined && selected.channel !== 'doc' && selected.sessionId === undefined
     ? selected.id
     : undefined
 
@@ -241,16 +264,18 @@ export function Studio({ t, api, host, width, entries }: StudioProps): ReactNode
     let cancel = false
     void api.listWorks().then(list => {
       if (cancel) return
+      setLoadFailed(false)
       setWorks(list.works)
       setErrors(list.errors)
       setLoading(false)
     }, () => {
       if (cancel) return
+      setLoadFailed(true)
       setLoading(false)
       setNotice(t('noProfile'))
     })
     return () => { cancel = true }
-  }, [api, t])
+  }, [api, t, reload])
 
   useEffect(() => {
     writeStudioView({
@@ -359,6 +384,11 @@ export function Studio({ t, api, host, width, entries }: StudioProps): ReactNode
 
   async function create(): Promise<void> {
     if (!activeDomain.enabled || channel === undefined || busy.current) return
+    if (channel === 'doc') {
+      setNotice(undefined)
+      setNewDoc(true)
+      return
+    }
     busy.current = true
     setCreating(true)
     setNotice(undefined)
@@ -423,6 +453,7 @@ export function Studio({ t, api, host, width, entries }: StudioProps): ReactNode
       page: lastPage[next] ?? 'create',
     }))
     setOpenChannels(current => withItem(current, next))
+    if (next !== channel) setNotice(undefined)
     setEditingId(undefined)
     setConfirmId(undefined)
     setStatusFilter(undefined)
@@ -467,6 +498,12 @@ export function Studio({ t, api, host, width, entries }: StudioProps): ReactNode
   }
 
   function openPage(nextChannel: ChannelId, next: PageId): void {
+    if (nextChannel !== channel) {
+      setStatusFilter(undefined)
+      setSelectedId(undefined)
+      setCanvasOpen(false)
+      setNotice(undefined)
+    }
     const nextDomain = domainOfChannel(nextChannel)
     setSpace(current => ({
       domain: nextDomain ?? current.domain,
@@ -486,11 +523,21 @@ export function Studio({ t, api, host, width, entries }: StudioProps): ReactNode
 
   /** Opening a work replaces the table with its canvas; the catalog stays where it is. */
   function openCanvas(id: string): void {
+    setFreshDocId(undefined)
     selectWork(id)
     setCanvasOpen(true)
   }
 
   function closeCanvas(): void {
+    if (selected?.channel === 'doc') {
+      // The editor commits body changes independently of title and session changes.
+      void api.listDocVersions(selected.id).then(([latest]) => {
+        if (!latest) return
+        setWorks(current => current.map(item => item.id === selected.id && (!item.updatedAt || item.updatedAt < latest.updatedAt)
+          ? { ...item, updatedAt: latest.updatedAt } : item))
+      }, () => { /* Keep the last known timestamp while offline. */ })
+    }
+    setFreshDocId(undefined)
     setCanvasOpen(false)
   }
 
@@ -517,7 +564,8 @@ export function Studio({ t, api, host, width, entries }: StudioProps): ReactNode
     busy.current = true
     setNotice(undefined)
     try {
-      const work = await api.renameWork(editingId, draftTitle)
+      const title = channel === 'doc' ? draftTitle.trim() || t('docUntitled') : draftTitle
+      const work = await api.renameWork(editingId, title)
       setWorks(current => current.map(item => item.id === work.id ? work : item))
       setEditingId(undefined)
       setDraftTitle('')
@@ -731,6 +779,12 @@ export function Studio({ t, api, host, width, entries }: StudioProps): ReactNode
     onCancelDelete: cancelDelete,
   }
 
+  function navigate(change: () => void) {
+    const guard = beforeLeaveDoc.current
+    if (!guard) change()
+    else void guard().then(ok => { if (ok && guard === beforeLeaveDoc.current) change() })
+  }
+
   const path = spacePath(t, space, activeDomain)
   return (
     <div
@@ -750,23 +804,23 @@ export function Studio({ t, api, host, width, entries }: StudioProps): ReactNode
           openDomains={openDomains}
           openChannels={openChannels}
           domainsInOrder={domainsInOrder}
-          onDomain={chooseDomain}
+          onDomain={(domain, id) => navigate(() => chooseDomain(domain, id))}
           onToggleDomain={toggleDomain}
-          onChannel={openChannelOf}
+          onChannel={next => navigate(() => openChannelOf(next))}
           onToggleChannel={toggleChannel}
-          onStage={openStage}
-          onPage={openPage}
+          onStage={(next, stage) => navigate(() => openStage(next, stage))}
+          onPage={(next, page) => navigate(() => openPage(next, page))}
         />
         <div className="dsh-matrix-studio-desk">
-          <WorkspaceHeader
+          {channel === 'doc' && canvas ? null : <WorkspaceHeader
             t={t}
             path={path}
             page={page}
             canvas={canvas || restoringCanvas}
-            enabled={activeDomain.enabled && channel !== undefined}
+            enabled={activeDomain.enabled && channel !== undefined && !(channel === 'doc' && (loading || loadFailed))}
             onBack={closeCanvas}
             onCreate={() => { void create() }}
-            createLabel={channel === 'wx' && rosterReady && wxAccounts.length === 0 ? t('addAccount') : undefined}
+            createLabel={channel === 'doc' ? t('docNew') : channel === 'wx' && rosterReady && wxAccounts.length === 0 ? t('addAccount') : undefined}
             createBusy={creating}
             accounts={channel === 'wx' ? wxAccounts : undefined}
             accountId={wxAccountId}
@@ -775,7 +829,16 @@ export function Studio({ t, api, host, width, entries }: StudioProps): ReactNode
             onAccount={chooseAccount}
             onAddAccount={() => { setAccountMenu(false); setAddingAccount(true) }}
             offerAdd={channel === 'wx' && rosterReady && wxAccounts.length === 0 && (page !== 'create' || canvas || restoringCanvas)}
-          />
+          />}
+          {channel === 'doc' && newDoc ? (
+            <NewDocDialog t={t} api={api} works={visible} onCancel={() => setNewDoc(false)}
+              onCreated={work => {
+                setNewDoc(false)
+                setWorks(current => [work, ...current.filter(item => item.id !== work.id)])
+                openCanvas(work.id)
+                setFreshDocId(work.id)
+              }} />
+          ) : null}
           {addingAccount ? (
             <AddAccountDialog
               t={t}
@@ -788,6 +851,18 @@ export function Studio({ t, api, host, width, entries }: StudioProps): ReactNode
             <section className="dsh-matrix-studio-page" data-page="create" data-restoring="canvas">
               <p className="dsh-matrix-studio-muted">{t('loading')}</p>
             </section>
+          ) : channel === 'doc' ? (
+            <>
+              <DocList t={t} works={visible} controls={workControls} canvas={canvas} selectedId={selectedId}
+                loading={loading} failed={loadFailed || errors.length > 0} notice={loadFailed ? undefined : notice}
+                onReload={() => { setNotice(undefined); setLoading(true); setReload(n => n + 1) }}
+                onOpen={openCanvas} onCopy={copyWork} status={work => t(STATUS_LABEL[work.status])} />
+              {canvas && selected ? (
+                <DocCanvas key={selected.id} api={api} work={selected} zh={t('channelDoc') === '写文档'}
+                  {...(renderChat === undefined ? {} : { renderChat })}
+                  onBack={closeCanvas} beforeLeave={beforeLeaveDoc} autoFocus={selected.id === freshDocId} onWork={replaceWork} />
+              ) : null}
+            </>
           ) : activeDomain.enabled ? (
             <EnabledDomain
               t={t}
@@ -1218,7 +1293,7 @@ function AddAccountDialog({
   )
 }
 
-interface WorkControls {
+export interface WorkControls {
   editingId: string | undefined
   draftTitle: string
   confirmId: string | undefined
@@ -1234,7 +1309,7 @@ interface WorkControls {
 interface EnabledProps {
   t: Translate
   api: StudioApi
-  channel: ChannelId | undefined
+  channel: MediaChannelId | undefined
   page: PageId | undefined
   canvas: boolean
   listed: Work[]
@@ -1434,7 +1509,7 @@ function PageBody({
 }: {
   t: Translate
   api: StudioApi
-  channel: ChannelId
+  channel: MediaChannelId
   page: PageId
   selected: Work | undefined
   controls: WorkControls
@@ -1673,7 +1748,7 @@ function ConfigPage({
 }: {
   t: Translate
   api: StudioApi
-  channel: ChannelId
+  channel: MediaChannelId
   onLogin: (result: AdapterOutcome) => void
   activeAccountId?: string
   activeLabel?: string
@@ -2319,7 +2394,7 @@ function CreatePage({
 }: {
   t: Translate
   api: StudioApi
-  channel: ChannelId
+  channel: MediaChannelId
   selected: Work | undefined
   controls: WorkControls
   login: AdapterOutcome | undefined

@@ -1,0 +1,736 @@
+import { defaultTreeAdapter, parseFragment, serializeOuter, type DefaultTreeAdapterTypes as Tree } from 'parse5'
+import {
+  BLOCK_BYTES, DOC_BYTES, MAX_RANGES, docId, exact, fits, isDocId, isRevision, leaves, leafText, parseProposal,
+  type Anchor, type Body, type DocDocument, type DocEdit, type DocSelection, type Leaf, type Mark, type Proposal, type Run,
+} from './doc.js'
+
+export { leaves, leafText }
+
+const encoder = new TextEncoder()
+/**
+ * The XHTML namespace every element in a stored fragment belongs to.
+ * parse5's `NS` enum is not re-exported from its root entry, so the value is
+ * spelled here and given the parameter's own type.
+ */
+const NS = 'http://www.w3.org/1999/xhtml' as unknown as Parameters<typeof defaultTreeAdapter.createElement>[1]
+
+function check(condition: unknown, error = 'invalid'): asserts condition {
+  if (!condition) throw Error(error)
+}
+
+function string(value: unknown): asserts value is string {
+  check(typeof value === 'string' && !/[\0\p{Cs}]/u.test(value))
+  check(fits(value, BLOCK_BYTES), 'too-large')
+}
+
+function safeHref(raw: string): string | undefined {
+  if (/[\u0000-\u0020\u007f]/.test(raw)) return
+  try {
+    const url = new URL(raw)
+    if (url.protocol === 'http:' || url.protocol === 'https:' || url.protocol === 'mailto:') return url.href
+  } catch { /* Invalid links are unwrapped during HTML import. */ }
+}
+
+function same(a: Mark, b: Mark): boolean {
+  return a.type === b.type && (a.type !== 'link' || (b.type === 'link' && a.href === b.href && a.title === b.title))
+}
+
+function append(runs: Run[], text: string, marks: Mark[]) {
+  if (!text) return
+  const last = runs.at(-1)
+  if (last && 'text' in last && last.marks.length === marks.length
+    && marks.every(m => last.marks.some(other => same(m, other)))) last.text += text
+  else runs.push({ text, marks })
+}
+
+function mark(value: unknown): Mark {
+  if (exact(value, ['type'])) {
+    const { type } = value
+    check(type === 'strong' || type === 'em' || type === 'underline' || type === 'strike' || type === 'code')
+    return { type }
+  }
+  check(exact(value, ['type', 'href']) || exact(value, ['type', 'href', 'title']))
+  check(value.type === 'link')
+  string(value.href)
+  const href = safeHref(value.href)
+  check(href)
+  if (!Object.hasOwn(value, 'title')) return { type: 'link', href }
+  string(value.title)
+  return { type: 'link', href, title: value.title }
+}
+
+/** Rebuild a detached body, never persist client-supplied block metadata. */
+export function validateBody(value: unknown): Body {
+  check(value && typeof value === 'object' && 'kind' in value)
+  const ids = new Set<string>()
+  let nodes = 0
+  // Bound expansion before materializing HTML (one long link may cover many runs).
+  let units = 0
+  function leaf(raw: unknown): Leaf {
+    check(exact(raw, ['id', 'runs']) && isDocId(raw.id) && !ids.has(raw.id) && Array.isArray(raw.runs))
+    ids.add(raw.id)
+    nodes += raw.runs.length + 1
+    check(nodes <= 50000, 'too-large')
+    const runs: Run[] = []
+    for (const run of raw.runs) {
+      if (exact(run, ['break']) && run.break === true) runs.push({ break: true })
+      else {
+        check(exact(run, ['text', 'marks']) && Array.isArray(run.marks) && run.marks.length <= 6)
+        string(run.text)
+        const marks = Array.from(run.marks, mark)
+        check(new Set(marks.map(m => m.type)).size === marks.length)
+        const previous = runs.length
+        append(runs, run.text, marks)
+        units += run.text.length
+        if (runs.length > previous) {
+          for (const m of marks) if (m.type === 'link') units += m.href.length + (m.title?.length ?? 0)
+        }
+        check(units <= BLOCK_BYTES, 'too-large')
+      }
+    }
+    return { id: raw.id, runs }
+  }
+  function fields(...names: string[]) {
+    const keys = ['kind', ...names]
+    check(exact(value, keys) || exact(value, [...keys, 'id', 'revision', 'author', 'updatedAt']))
+    return value
+  }
+  const { kind } = value
+  let body: Body
+  switch (kind) {
+    case 'paragraph': case 'quote': case 'code':
+      body = { kind, leaf: leaf(fields('leaf').leaf) }
+      break
+    case 'heading': {
+      const { level, leaf: raw } = fields('level', 'leaf')
+      check(level === 1 || level === 2 || level === 3 || level === 4 || level === 5 || level === 6)
+      body = { kind, level, leaf: leaf(raw) }
+      break
+    }
+    case 'list': {
+      const { ordered, items } = fields('ordered', 'items')
+      check(typeof ordered === 'boolean' && Array.isArray(items) && items.length)
+      body = { kind, ordered, items: Array.from(items, leaf) }
+      break
+    }
+    case 'table': {
+      const { headers, rows } = fields('headers', 'rows')
+      check(typeof headers === 'boolean' && Array.isArray(rows) && rows.length)
+      const width = rows[0]?.length
+      body = { kind, headers, rows: Array.from(rows, row => {
+        check(Array.isArray(row) && width && row.length === width)
+        return Array.from(row, leaf)
+      }) }
+      break
+    }
+    case 'image': {
+      const { assetId, alt, caption } = fields('assetId', 'alt', 'caption')
+      check(isDocId(assetId))
+      string(alt)
+      body = { kind, assetId, alt, caption: leaf(caption) }
+      break
+    }
+    case 'html': {
+      const { html: raw } = fields('html')
+      // A stored fragment is re-validated on every read, so a hand-edited file
+      // cannot smuggle markup past the whitelist the writer never saw.
+      check(typeof raw === 'string')
+      checkFragment(raw)
+      body = { kind, html: raw }
+      break
+    }
+    case 'hr': fields(); body = { kind }; break
+    default: throw Error('invalid')
+  }
+  check(fits(canonical(body), BLOCK_BYTES), 'too-large')
+  return body
+}
+
+function escape(text: string): string {
+  return text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;')
+}
+
+const tags = { strong: 'strong', em: 'em', underline: 'u', strike: 's', code: 'code' }
+function inline(leaf: Leaf): string {
+  return leaf.runs.map(run => {
+    if ('break' in run) return '<br>'
+    return run.marks.reduceRight((text, m) => {
+      if (m.type === 'link') {
+        const title = m.title === undefined ? '' : ` title="${escape(m.title)}"`
+        return `<a href="${escape(m.href)}"${title} rel="noopener noreferrer">${text}</a>`
+      }
+      return `<${tags[m.type]}>${text}</${tags[m.type]}>`
+    }, escape(run.text))
+  }).join('')
+}
+
+type AssetUrl = (id: string) => string
+function figure(body: Extract<Body, { kind: 'image' }>, src: string) {
+  return `<figure><img src="${escape(src)}" alt="${escape(body.alt)}"><figcaption>${inline(body.caption)}</figcaption></figure>`
+}
+
+function canonical(body: Body): string {
+  // Account for both alt and caption even when no image bytes are being exported.
+  return body.kind === 'image' ? figure(body, '') : serialize(body)
+}
+
+function serialize(body: Body, assetUrl?: AssetUrl): string {
+  switch (body.kind) {
+    case 'hr': return '<hr>'
+    case 'html': return body.html
+    case 'paragraph': return `<p>${inline(body.leaf)}</p>`
+    case 'heading': return `<h${body.level}>${inline(body.leaf)}</h${body.level}>`
+    case 'quote': return `<blockquote>${inline(body.leaf)}</blockquote>`
+    case 'code': return `<pre><code>${inline(body.leaf)}</code></pre>`
+    case 'list': {
+      const tag = body.ordered ? 'ol' : 'ul'
+      return `<${tag}>${body.items.map(item => `<li>${inline(item)}</li>`).join('')}</${tag}>`
+    }
+    case 'table':
+      return '<table>' + body.rows.map((row, i) => {
+        const tag = body.headers && !i ? 'th' : 'td'
+        return `<tr>${row.map(cell => `<${tag}>${inline(cell)}</${tag}>`).join('')}</tr>`
+      }).join('') + '</table>'
+    case 'image': {
+      const src = assetUrl?.(body.assetId)
+      if (!src || !/^(?:data:image\/(?:png|jpeg|webp);base64,|blob:)/i.test(src)) {
+        return `<p>${inline(body.caption) || escape(body.alt)}</p>`
+      }
+      return figure(body, src)
+    }
+  }
+}
+
+export function renderBody(body: Body, assetUrl?: AssetUrl): string {
+  return serialize(validateBody(body), assetUrl)
+}
+
+const css = 'body{max-width:44em;margin:auto;padding:2em;font:16px/1.85 system-ui;overflow-wrap:anywhere}img{max-width:100%}pre{white-space:pre-wrap}table{border-collapse:collapse}th,td{border:1px solid #ccc;padding:.4em}'
+export function renderDocument(doc: DocDocument, title: string, assetUrl?: AssetUrl): string {
+  check(doc.blocks.length <= 2000, 'too-large')
+  let bytes = 0
+  let total = 0
+  const html = doc.blocks.map(block => {
+    const body = validateBody(block)
+    const base = canonical(body)
+    bytes += encoder.encode(base).length
+    check(bytes <= DOC_BYTES, 'too-large')
+    const output = body.kind === 'image' ? serialize(body, assetUrl) : base
+    total += encoder.encode(output).length
+    check(total <= 48 * 1024 * 1024, 'too-large')
+    return output
+  }).join('')
+  const result = `<!doctype html><html lang="${escape(doc.lang)}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escape(title)}</title><style>${css}</style></head><body>${html}</body></html>`
+  check(fits(result, 48 * 1024 * 1024), 'too-large')
+  return result
+}
+
+type Node = Tree.ChildNode
+
+/**
+ * Tags that are dropped with their whole subtree.
+ *
+ * This is the *only* denylist, and it holds nothing but executable or
+ * embedding content: scripts, stylesheets, frames, plugin hosts, media players,
+ * foreign-namespace subtrees, and the document wrapper tags that have no
+ * meaning inside a body. Every other standard tag — including form controls —
+ * is stored. Their behaviour is removed instead of their markup, by dropping
+ * every `on*` handler, `formaction`, `action`, `ping`, and non-http URL, which
+ * leaves an inert element that renders exactly as the author drew it.
+ */
+const blocked = new Set(('script style iframe frame frameset object embed applet param noscript template '
+  + 'svg math video audio canvas source track head title link meta base html body').split(' '))
+
+const containers = new Set('div article section main header footer aside address nav hgroup'.split(' '))
+const structures = new Set('p h1 h2 h3 h4 h5 h6 blockquote pre ul ol table hr'.split(' '))
+const formats = new Map<string, Mark['type']>([
+  ['b', 'strong'], ['strong', 'strong'], ['i', 'em'], ['em', 'em'], ['u', 'underline'], ['ins', 'underline'],
+  ['s', 'strike'], ['strike', 'strike'], ['del', 'strike'], ['code', 'code'], ['a', 'link'],
+])
+
+/**
+ * Tags the structured block model cannot express, but a document may hold.
+ *
+ * The block kinds cover what a writer reaches for most; this set is the rest of
+ * the standard vocabulary. A subtree containing any of them is kept whole as an
+ * `html` block instead of being flattened, which is what makes "any standard
+ * tag" true without pretending the structured model can address character
+ * offsets inside, say, a definition list or a set of form controls.
+ */
+const richInline = new Set(('mark sub sup kbd samp var abbr cite q dfn time small big bdi bdo ruby rt rp '
+  + 'wbr span label output meter progress data').split(' '))
+const richBlock = new Set(('dl dt dd figure figcaption details summary dialog fieldset legend '
+  + 'form input button select option optgroup textarea datalist dialog menu').split(' '))
+
+/**
+ * Attributes a stored fragment may carry, per tag plus the global set.
+ *
+ * Deliberately absent everywhere: `style`, `class`, `id`, `data-*`, and every
+ * `on*` handler. Markup that reaches a document comes from a model or a
+ * clipboard, so presentation is the stylesheet's business and identity is the
+ * editor's — neither is a claim an author's HTML may make.
+ */
+const globalAttrs = new Set('lang dir title role aria-label aria-hidden'.split(' '))
+const tagAttrs = new Map<string, Set<string>>([
+  ['a', new Set('href rel target hreflang type'.split(' '))],
+  ['ol', new Set('start reversed type'.split(' '))],
+  ['ul', new Set(['type'])],
+  ['li', new Set(['value'])],
+  ['td', new Set('colspan rowspan headers abbr scope'.split(' '))],
+  ['th', new Set('colspan rowspan headers abbr scope'.split(' '))],
+  ['col', new Set(['span'])],
+  ['colgroup', new Set(['span'])],
+  ['time', new Set(['datetime'])],
+  ['data', new Set(['value'])],
+  ['blockquote', new Set(['cite'])],
+  ['q', new Set('cite'.split(' '))],
+  ['ins', new Set('cite datetime'.split(' '))],
+  ['del', new Set('cite datetime'.split(' '))],
+  ['details', new Set(['open'])],
+  ['dialog', new Set(['open'])],
+  ['img', new Set('src alt width height loading'.split(' '))],
+  ['input', new Set('type name value placeholder checked disabled readonly required min max step pattern list size'.split(' '))],
+  ['button', new Set('type name value disabled'.split(' '))],
+  ['select', new Set('name multiple disabled required size'.split(' '))],
+  ['option', new Set('value label selected disabled'.split(' '))],
+  ['optgroup', new Set(['label'])],
+  ['textarea', new Set('name placeholder rows cols disabled readonly required maxlength'.split(' '))],
+  ['label', new Set(['for'])],
+  ['output', new Set(['for', 'name'])],
+  ['meter', new Set('value min max low high optimum'.split(' '))],
+  ['progress', new Set('value max'.split(' '))],
+  ['form', new Set('name'.split(' '))],
+  ['fieldset', new Set('name disabled'.split(' '))],
+  ['table', new Set(['summary'])],
+  ['menu', new Set(['type'])],
+])
+
+/** Whether one tag may appear in a stored fragment at all. */
+function isAllowedTag(tag: string): boolean {
+  return !blocked.has(tag) && !tag.includes('-')
+}
+
+/**
+ * Attributes that are never stored, whatever tag they appear on.
+ *
+ * `on*` is handled by pattern; the rest are the ways an inert-looking element
+ * regains behaviour — navigation targets, request bodies, and inline documents.
+ */
+const deniedAttrs = new Set(('style action formaction enctype method ping srcdoc srcset sizes '
+  + 'autofocus formtarget formmethod contenteditable draggable').split(' '))
+
+/** Whether one attribute may appear on one tag, with a value this package accepts. */
+function isAllowedAttr(tag: string, name: string, value: string): boolean {
+  if (name.startsWith('on') || deniedAttrs.has(name)) return false
+  const allowed = tagAttrs.get(tag)
+  if (!globalAttrs.has(name) && !(allowed?.has(name) === true)) return false
+  if (name === 'href' || name === 'cite') return safeHref(value) !== undefined
+  if (name === 'rel') return /^[a-z ]+$/i.test(value)
+  if (name === 'target') return value === '_blank' || value === '_self'
+  if (name === 'for') return /^[\w-]{1,64}$/.test(value)
+  if (name === 'type') return /^[a-z0-9/-]{1,40}$/i.test(value)
+  // A remote image would be fetched the moment the document opens, telling a
+  // third party who is reading what. Only bytes this profile already holds load.
+  if (name === 'src') return /^(?:data:image\/(?:png|jpeg|webp|gif);base64,|blob:)/i.test(value)
+  return !/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(value)
+}
+
+/**
+ * Assert that one HTML string is a single element this package may store.
+ * Walks the parsed tree without rebuilding, so validating a document on read
+ * costs one parse rather than one parse and one serialize per block.
+ * @param html - the fragment as stored.
+ * @throws `invalid` when the fragment is not exactly one safe element.
+ */
+export function checkFragment(html: string): void {
+  check(typeof html === 'string' && fits(html, BLOCK_BYTES), 'too-large')
+  const tree = parseFragment(html)
+  const roots = tree.childNodes.filter(node => 'tagName' in node || node.nodeName === '#text')
+  check(roots.length === 1, 'invalid')
+  const [root] = roots
+  check(root !== undefined && 'tagName' in root && isAllowedTag(root.tagName), 'invalid')
+  let count = 0
+  function visit(node: Node, depth: number) {
+    check(depth <= 48 && ++count <= 20000, 'too-large')
+    if ('value' in node) {
+      check(!/[\0\p{Cs}]/u.test(node.value))
+      return
+    }
+    if (!('tagName' in node)) return
+    const tag = node.tagName
+    check(isAllowedTag(tag))
+    for (const { name, value } of node.attrs) {
+      check(isAllowedAttr(tag, name.toLowerCase(), value), 'invalid')
+    }
+    // A fragment nested inside itself would let one block hide another.
+    check(tag !== 'html' && tag !== 'body', 'invalid')
+    for (const child of node.childNodes) visit(child, depth + 1)
+  }
+  visit(root, 0)
+}
+
+/** Serialize one parsed node back to HTML. */
+function outer(node: Node): string {
+  return 'tagName' in node ? serializeOuter(node) : ('value' in node ? escape(node.value) : '')
+}
+
+/**
+ * Rebuild one HTML fragment against the content whitelist.
+ *
+ * Active subtrees are dropped whole; an unknown wrapper is unwrapped so its
+ * words survive; a disallowed attribute is removed rather than the element. The
+ * result is exactly one element — a `<div>` wrapper when the input had several —
+ * because one stored block renders as one element.
+ * @param html - untrusted fragment.
+ * @returns the sanitized single-element fragment.
+ */
+export function sanitizeFragment(html: string): string {
+  check(typeof html === 'string' && fits(html, BLOCK_BYTES * 2), 'too-large')
+  let elements = 0
+  const tree = parseFragment(html, { treeAdapter: {
+    ...defaultTreeAdapter,
+    createElement(...args: Parameters<typeof defaultTreeAdapter.createElement>) {
+      check(++elements <= 20000, 'too-large')
+      return defaultTreeAdapter.createElement(...args)
+    },
+  } })
+  const out = defaultTreeAdapter.createElement('div', NS, [])
+
+  function copy(nodes: Node[], parent: Tree.Element, depth: number): void {
+    check(depth <= 48, 'too-large')
+    for (const node of nodes) {
+      if ('value' in node) {
+        if (!/[\0\p{Cs}]/u.test(node.value)) {
+          defaultTreeAdapter.appendChild(parent, defaultTreeAdapter.createTextNode(node.value))
+        }
+        continue
+      }
+      if (!('tagName' in node)) continue
+      const tag = node.tagName
+      // An active subtree is dropped whole: its words are not content.
+      if (blocked.has(tag) || tag === 'html' || tag === 'body') continue
+      // An unknown wrapper is unwrapped, so a `<custom-tag>` keeps its text.
+      if (!isAllowedTag(tag)) { copy(node.childNodes, parent, depth + 1); continue }
+      const el = defaultTreeAdapter.createElement(tag, NS, [])
+      let linked = false
+      for (const { name, value } of node.attrs) {
+        const key = name.toLowerCase()
+        if (!isAllowedAttr(tag, key, value)) continue
+        const href = key === 'href' || key === 'cite' ? safeHref(value) : undefined
+        if (href !== undefined) {
+          el.attrs.push({ name: key, value: href })
+          linked = true
+        } else if (key !== 'href' && key !== 'cite') el.attrs.push({ name: key, value })
+      }
+      if (tag === 'a' && linked) el.attrs.push({ name: 'rel', value: 'noopener noreferrer' })
+      defaultTreeAdapter.appendChild(parent, el)
+      copy(node.childNodes, el, depth + 1)
+    }
+  }
+  copy(tree.childNodes, out, 0)
+
+  const children = defaultTreeAdapter.getChildNodes(out)
+  const serialized = children.map(node => outer(node as never)).join('')
+  check(fits(serialized, BLOCK_BYTES), 'too-large')
+  // A single element and nothing else is already the shape a block renders as;
+  // anything more is wrapped so the fragment still counts as one element.
+  const single = children.length === 1 && children[0] !== undefined && 'tagName' in children[0]
+  return single ? serialized : `<div>${serialized}</div>`
+}
+
+function attr(el: Tree.Element, name: string) {
+  return el.attrs.find(a => a.name === name)?.value
+}
+
+function inlineMark(el: Tree.Element): Mark | undefined {
+  const type = formats.get(el.tagName)
+  if (type === 'link') {
+    const href = safeHref(attr(el, 'href') ?? '')
+    const title = attr(el, 'title')
+    if (href) return title === undefined ? { type, href } : { type, href, title }
+  } else if (type) return { type }
+}
+
+function readLeaf(nodes: Node[], pre = false): Leaf {
+  const runs: Run[] = []
+  function visit(node: Node, marks: Mark[]) {
+    if ('value' in node) return append(runs, node.value, marks)
+    if (!('tagName' in node) || blocked.has(node.tagName)) return
+    const tag = node.tagName
+    check(tag !== 'table' && tag !== 'ul' && tag !== 'ol')
+    if (tag === 'br') { runs.push({ break: true }); return }
+    if (tag === 'img') { append(runs, attr(node, 'alt') ?? '', marks); return }
+    if (runs.length && (tag === 'div' || tag === 'p')) runs.push({ break: true })
+    const next = pre && tag === 'code' ? undefined : inlineMark(node)
+    const nested = next && !marks.some(m => m.type === next.type) ? [...marks, next] : marks
+    for (const child of node.childNodes) visit(child, nested)
+  }
+  for (const node of nodes) visit(node, [])
+  return { id: docId(), runs }
+}
+
+/** Inline elements the structured paragraph model can express as marks. */
+const inlineTags = new Set('b strong i em u ins s strike del code a br img span'.split(' '))
+
+function children(el: Tree.Element): Tree.Element[] {
+  return el.childNodes.filter((n): n is Tree.Element => 'tagName' in n && !blocked.has(n.tagName))
+}
+
+/**
+ * Whether a subtree uses markup the structured blocks cannot express.
+ *
+ * Checked before a block is flattened: a paragraph holding `<mark>` or a
+ * definition list would otherwise lose the author's markup on the way in, so
+ * the whole element is kept as one sanitized `html` block instead.
+ */
+function hasRich(nodes: Node[], depth = 0): boolean {
+  if (depth > 48) return true
+  for (const node of nodes) {
+    if (!('tagName' in node)) continue
+    const tag = node.tagName
+    if (blocked.has(tag)) continue
+    if (richInline.has(tag) || richBlock.has(tag)) return true
+    if (!isAllowedTag(tag)) return true
+    if (hasRich(node.childNodes, depth + 1)) return true
+  }
+  return false
+}
+
+/** One element kept whole, because the structured model cannot hold it. */
+function fragment(el: Tree.Element): Body {
+  const html = sanitizeFragment(serializeOuter(el))
+  return validateBody({ kind: 'html', html })
+}
+
+function structure(el: Tree.Element): Body {
+  const tag = el.tagName
+  if (tag === 'hr') return { kind: 'hr' }
+  if (tag === 'ol' || tag === 'ul') {
+    const items = children(el).map(li => {
+      check(li.tagName === 'li')
+      return readLeaf(li.childNodes)
+    })
+    return { kind: 'list', ordered: tag === 'ol', items }
+  }
+  if (tag === 'table') {
+    const rows = children(el).flatMap(section => {
+      if (section.tagName === 'tr') return [section]
+      check(['thead', 'tbody', 'tfoot'].includes(section.tagName))
+      return children(section)
+    })
+    const headers = !!rows.length && children(rows[0])[0]?.tagName === 'th'
+    return { kind: 'table', headers, rows: rows.map((tr, i) => {
+      check(tr.tagName === 'tr')
+      return children(tr).map(cell => {
+        check(cell.tagName === (headers && !i ? 'th' : 'td'))
+        check(['rowspan', 'colspan'].every(k => (attr(cell, k) ?? '1') === '1'))
+        return readLeaf(cell.childNodes)
+      })
+    }) }
+  }
+  const leaf = readLeaf(el.childNodes, tag === 'pre')
+  const heading = /^h([1-6])$/.exec(tag)
+  if (heading !== null) {
+    return { kind: 'heading', level: Number(heading[1]) as 1 | 2 | 3 | 4 | 5 | 6, leaf }
+  }
+  return { kind: tag === 'pre' ? 'code' : tag === 'blockquote' ? 'quote' : 'paragraph', leaf }
+}
+
+/**
+ * One element as a body, structured when the model can hold it and kept whole
+ * when it cannot.
+ *
+ * The structured path is what gives per-block revisions and character-anchored
+ * edits, so it is preferred; a span or table the model cannot represent falls
+ * back to a sanitized fragment rather than losing markup or failing the import.
+ */
+function bodyOf(el: Tree.Element): Body {
+  if (richBlock.has(el.tagName) || hasRich(el.childNodes)) return fragment(el)
+  try {
+    // Validate here, not in the caller: a table the structured model cannot hold
+    // (ragged rows, a nested list) must fall back to a fragment, and its own
+    // validation is what rejects it.
+    return validateBody(structure(el))
+  } catch (error) {
+    // Only a shape the model cannot express falls back. A size limit is the
+    // caller's business: silently re-encoding an oversized table as a fragment
+    // would turn "too large" into "stored anyway".
+    if (!(error instanceof Error) || error.message !== 'invalid') throw error
+    return fragment(el)
+  }
+}
+
+/** Untrusted HTML cannot mint asset references or import persistent IDs. */
+export function parseHtml(html: string): Body[] {
+  check(typeof html === 'string')
+  check(fits(html, DOC_BYTES), 'too-large')
+  let elements = 0
+  const tree = parseFragment(html, { treeAdapter: {
+    ...defaultTreeAdapter,
+    createElement(...args) {
+      check(++elements <= 100000, 'too-large')
+      return defaultTreeAdapter.createElement(...args)
+    },
+    onItemPush(item) {
+      let depth = 0
+      for (let p = item.parentNode; p && 'parentNode' in p; p = p.parentNode) check(++depth <= 64, 'too-large')
+    },
+  } })
+  let count = 0
+  function inspect(nodes: Node[], depth: number) {
+    check(depth <= 64, 'too-large')
+    for (const n of nodes) {
+      check(++count <= 100000, 'too-large')
+      if ('childNodes' in n) inspect(n.childNodes, depth + 1)
+    }
+  }
+  inspect(tree.childNodes, 0)
+  const blocks: Body[] = []
+  let bytes = 0
+  function push(raw: Body) {
+    const body = validateBody(raw)
+    bytes += encoder.encode(canonical(body)).length
+    check(blocks.length < 2000 && bytes <= DOC_BYTES, 'too-large')
+    blocks.push(body)
+  }
+  function walk(nodes: Node[]) {
+    let pending: Node[] = []
+    function flush() {
+      if (!pending.length) return
+      const leaf = readLeaf(pending)
+      if (leafText(leaf).trim() || leaf.runs.some(r => 'break' in r)) push({ kind: 'paragraph', leaf })
+      pending = []
+    }
+    for (const node of nodes) {
+      if ('tagName' in node) {
+        if (blocked.has(node.tagName)) continue
+        // A block-level element becomes one block, whether the model can hold it
+        // structured (`p`, `ul`, `table`) or only as a kept fragment (`dl`).
+        if (structures.has(node.tagName) || richBlock.has(node.tagName)) {
+          flush(); push(bodyOf(node)); continue
+        }
+        if (containers.has(node.tagName)) { flush(); walk(node.childNodes); continue }
+        // A block element the list does not name (a custom tag, a stray `form`
+        // body) keeps its children rather than swallowing them as inline text.
+        if (!inlineTags.has(node.tagName) && !richInline.has(node.tagName)) {
+          flush(); walk(node.childNodes); continue
+        }
+      }
+      pending.push(node)
+    }
+    flush()
+  }
+  walk(tree.childNodes)
+  return blocks
+}
+
+function boundary(text: string, offset: number): boolean {
+  if (offset === 0 || offset === text.length) return true
+  if (typeof Intl.Segmenter !== 'function') return /^[\x20-\x7e]+$/.test(text)
+  return new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(text).containing(offset)?.index === offset
+}
+
+/** The document snapshot is informational: only touched blocks and epoch must still match. */
+export function validateSelection(doc: DocDocument, s: DocSelection): void {
+  check(exact(s, ['id', 'workId', 'epoch', 'revisionSnapshot', 'ranges', 'images', 'createdAt']))
+  check(isDocId(s.id) && isRevision(s.epoch) && isRevision(s.revisionSnapshot) && typeof s.createdAt === 'string')
+  check(s.workId === doc.workId && s.epoch === doc.epoch && s.revisionSnapshot <= doc.revision, 'stale')
+  check(Array.isArray(s.ranges) && Array.isArray(s.images) && (s.ranges.length || s.images.length))
+  check(s.ranges.length <= MAX_RANGES && s.images.length <= 4, 'too-large')
+  const blocks = new Map(doc.blocks.map(block => [block.id, block]))
+  const ids = new Set<string>()
+  const seen: Anchor[] = []
+  let units = 0
+  for (const a of s.ranges) {
+    const keys = ['rangeId', 'blockId', 'leafId', 'baseRevision', 'start', 'end', 'quote']
+    check(exact(a, keys) || exact(a, [...keys, 'html']))
+    check(isDocId(a.rangeId) && !ids.has(a.rangeId) && isDocId(a.blockId) && isDocId(a.leafId)
+      && isRevision(a.baseRevision) && Number.isSafeInteger(a.start) && Number.isSafeInteger(a.end)
+      && a.start >= 0 && a.end > a.start && typeof a.quote === 'string')
+    units += a.quote.length
+    check(units <= 4000, 'too-large')
+    check(a.quote.trim())
+    if (a.html !== undefined) string(a.html)
+    const block = blocks.get(a.blockId)
+    check(block && block.revision === a.baseRevision, 'stale')
+    const leaf = leaves(block).find(l => l.id === a.leafId)
+    check(leaf, 'stale')
+    const text = leafText(leaf)
+    check(a.end <= text.length && text.slice(a.start, a.end) === a.quote, 'stale')
+    check(boundary(text, a.start) && boundary(text, a.end))
+    check(!seen.some(b => a.blockId === b.blockId && a.leafId === b.leafId && a.start < b.end && b.start < a.end))
+    ids.add(a.rangeId)
+    seen.push(a)
+  }
+  const ordinals = new Set<number>()
+  const imageBlocks = new Set<string>()
+  for (const image of s.images) {
+    check(exact(image, ['refId', 'ordinal', 'blockId', 'baseRevision', 'assetId', 'sha256', 'mime', 'width', 'height', 'alt']))
+    check(isDocId(image.refId) && !ids.has(image.refId) && isDocId(image.blockId) && !imageBlocks.has(image.blockId)
+      && isRevision(image.ordinal) && image.ordinal <= 4 && !ordinals.has(image.ordinal)
+      && isRevision(image.baseRevision) && isDocId(image.assetId) && typeof image.sha256 === 'string'
+      && /^[a-f0-9]{64}$/i.test(image.sha256) && ['image/png', 'image/jpeg', 'image/webp'].includes(image.mime)
+      && isRevision(image.width) && isRevision(image.height))
+    check(image.width * image.height <= 24000000, 'too-large')
+    string(image.alt)
+    const block = blocks.get(image.blockId)
+    check(block?.kind === 'image' && block.revision === image.baseRevision && block.assetId === image.assetId
+      && block.alt === image.alt, 'stale')
+    // Content-addressed stores expose the digest as the ID; opaque stores verify bytes in the host.
+    if (/^[a-f0-9]{64}$/.test(block.assetId)) check(block.assetId === image.sha256, 'stale')
+    ids.add(image.refId)
+    imageBlocks.add(image.blockId)
+    ordinals.add(image.ordinal)
+  }
+}
+
+function splice(leaf: Leaf, { start, end }: Anchor, replacement: string) {
+  const before: Run[] = []
+  const after: Run[] = []
+  let common: Mark[] | undefined
+  let offset = 0
+  for (const run of leaf.runs) {
+    const next = offset + ('text' in run ? run.text.length : 1)
+    if (next <= start) before.push(run)
+    else if (offset >= end) after.push(run)
+    else if ('text' in run) {
+      if (offset < start) append(before, run.text.slice(0, start - offset), run.marks)
+      if (next > end) append(after, run.text.slice(end - offset), run.marks)
+      common = common === undefined ? run.marks : common.filter(m => run.marks.some(other => same(m, other)))
+    }
+    offset = next
+  }
+  append(before, replacement, common ?? [])
+  leaf.runs = before.concat(after)
+}
+
+export function applyRanges(doc: DocDocument, s: DocSelection, p: Extract<Proposal, { kind: 'ranges' }>): DocEdit['changes'] {
+  validateSelection(doc, s)
+  const proposal = parseProposal(p)
+  check(proposal?.kind === 'ranges' && proposal.edits.length === s.ranges.length)
+  const edits = new Map(proposal.edits.map(e => [e.rangeId, e]))
+  const changes = new Map<string, DocEdit['changes'][number]>()
+  // Across leaves the order is immaterial. Descending offsets keep earlier anchors stable.
+  for (const a of [...s.ranges].sort((a, b) => b.start - a.start)) {
+    const edit = edits.get(a.rangeId)
+    check(edit)
+    check(edit.baseRevision === a.baseRevision, 'stale')
+    let change = changes.get(a.blockId)
+    if (!change) {
+      const block = doc.blocks.find(b => b.id === a.blockId)!
+      change = { blockId: block.id, baseRevision: block.revision, body: validateBody(block) }
+      changes.set(a.blockId, change)
+    }
+    const leaf = leaves(change.body).find(l => l.id === a.leafId)!
+    splice(leaf, a, edit.replacementText)
+  }
+  const result: DocEdit['changes'] = []
+  let bytes = 0
+  for (const block of doc.blocks) {
+    const change = changes.get(block.id)
+    if (change) result.push({ ...change, body: validateBody(change.body) })
+    bytes += encoder.encode(canonical(change?.body ?? block)).length
+    check(bytes <= DOC_BYTES, 'too-large')
+  }
+  return result
+}

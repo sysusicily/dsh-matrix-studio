@@ -12,9 +12,9 @@ export declare const domainModules: readonly [{
     readonly channels: readonly [];
 }, {
     readonly id: "office";
-    readonly enabled: false;
-    readonly stages: readonly ["stageOfficeInbox", "stageOfficePoints", "stageOfficeDraft", "stageOfficeDeck", "stageOfficeExport"];
-    readonly channels: readonly [];
+    readonly enabled: true;
+    readonly stages: readonly [];
+    readonly channels: readonly ["doc"];
 }, {
     readonly id: "stock";
     readonly enabled: false;

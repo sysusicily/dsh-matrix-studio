@@ -9,6 +9,13 @@ import { type ChannelId, type DomainId, type PageId } from '../shared/domain.js'
 import { type WorkStatus } from '../shared/work.js';
 import { type ModuleEntries } from './entries.js';
 export declare const STUDIO_VIEW_KEY = "dsh-matrix-studio:view";
+/** Keep layout independent of navigation writes. No document data or editor mode here. */
+export interface DocView {
+    split: number;
+    zoom: number;
+}
+export declare function readDocView(): DocView;
+export declare function writeDocView(view: DocView): void;
 /** Where the workspace is. A channel node carries a page; a stage node does not. */
 export interface StudioSpace {
     domain: DomainId;

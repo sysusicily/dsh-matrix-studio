@@ -11,6 +11,28 @@ import { WORK_STATUSES, type WorkStatus } from '../shared/work.js'
 import { DOMAIN_ORDER, moduleEntries, visibleDomainIds, type ModuleEntries } from './entries.js'
 
 export const STUDIO_VIEW_KEY = 'dsh-matrix-studio:view'
+const DOC_VIEW_KEY = `${STUDIO_VIEW_KEY}:doc`
+
+/** Keep layout independent of navigation writes. No document data or editor mode here. */
+export interface DocView { split: number; zoom: number }
+
+function docView(value: unknown): DocView {
+  const { split, zoom } = isRecord(value) ? value : {}
+  return {
+    split: typeof split === 'number' && split >= 28 && split <= 46 ? split : 36,
+    zoom: typeof zoom === 'number' && zoom >= 80 && zoom <= 150 ? zoom : 100,
+  }
+}
+
+export function readDocView(): DocView {
+  try { return docView(JSON.parse(studioStorage().getItem(DOC_VIEW_KEY) ?? '{}')) }
+  catch { return docView({}) }
+}
+
+export function writeDocView(view: DocView): void {
+  try { studioStorage().setItem(DOC_VIEW_KEY, JSON.stringify(docView(view))) }
+  catch { /* Layout still works without storage. */ }
+}
 
 const VIEW_VERSION = 1
 
@@ -72,6 +94,10 @@ function withVisibleDomain(view: StudioView, entries: ModuleEntries): StudioView
 
 /** Later notice for a domain other than 自媒体. A domain with children starts open. */
 function closedLanding(domain: DomainId): StudioView {
+  if (domain === 'office') return {
+    space: { domain, channel: 'doc', page: 'create' },
+    openDomains: [domain], openChannels: ['doc'], lastPage: { doc: 'create' }, canvasOpen: false,
+  }
   const registered = domains.find(item => item.id === domain)
   const hasChildren = registered !== undefined && (registered.channels.length > 0 || registered.stages.length > 0)
   return {
@@ -161,6 +187,7 @@ function parseStudioView(value: unknown): StudioView | undefined {
   if (!isRecord(value) || value.version !== VIEW_VERSION) return undefined
   const space = parseSpace(value.space)
   if (space === undefined) return undefined
+  if (space.domain === 'office' && space.channel === undefined) return closedLanding('office')
   const openDomains = idList(value.openDomains, isDomainId) ?? [space.domain]
   const openChannels = idList(value.openChannels, isChannelId) ?? (space.channel !== undefined ? [space.channel] : [])
   const lastPage = withCurrentPage(parseLastPage(value.lastPage), space)
@@ -194,6 +221,7 @@ function parseSpace(value: unknown): StudioSpace | undefined {
   }
   if (channel !== undefined) return undefined
   if (typeof stage === 'string') {
+    if (domain.id === 'office' && stage.startsWith('stageOffice') && page === undefined) return { domain: 'office' }
     if (!domain.stages.includes(stage) || page !== undefined) return undefined
     return { domain: domain.id, stage }
   }
@@ -204,7 +232,7 @@ function parseSpace(value: unknown): StudioSpace | undefined {
 function parseLastPage(value: unknown): Partial<Record<ChannelId, PageId>> {
   if (!isRecord(value)) return {}
   const pages: Partial<Record<ChannelId, PageId>> = {}
-  for (const channel of ['wx', 'xhs'] as const) {
+  for (const channel of ['wx', 'xhs', 'doc'] as const) {
     const page = value[channel]
     if (!isPageId(page) || !pagesFor(channel).includes(page)) continue
     pages[channel] = page
@@ -236,7 +264,7 @@ function isDomainId(value: unknown): value is DomainId {
 }
 
 function isChannelId(value: unknown): value is ChannelId {
-  return value === 'xhs' || value === 'wx'
+  return value === 'xhs' || value === 'wx' || value === 'doc'
 }
 
 /**

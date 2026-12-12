@@ -104,7 +104,7 @@
     nav.toc a[aria-current], nav.toc a.jump { background:var(--pick); color:var(--accent); }
     nav.toc a.jump { margin-bottom:8px; }
     nav.toc a[aria-current] { border-color:var(--accent); }
-    .line,.actions,.doc-head,.demo-title,.tools,.talk-head,.suggest,.file-row { display:flex; gap:10px; align-items:center; }
+    .line,.actions,.doc-head,.demo-title,.tools,.talk-head,.file-row { display:flex; gap:10px; align-items:center; }
     .line { justify-content:space-between; flex-wrap:wrap; }
     .hero .line:first-child { border-bottom:1px solid var(--line); padding:0 0 14px; }
     .eyebrow { font:650 11px/1.6 ui-monospace,monospace; letter-spacing:.1em; }
@@ -180,8 +180,6 @@
     .reply b { display:block; color:var(--accent); font-size:12px; margin-bottom:4px; }
     .reply { padding-right:5px; line-height:1.85; }
     #compose { padding:6px 14px 14px; }
-    .suggest { gap:6px; margin:0 0 8px; flex-wrap:wrap; }
-    .suggest button { border-radius:99px; font-size:12px; border-color:var(--line); color:var(--accent); background:#fff; }
     .input-box { border:1px solid #c9d9d2; border-radius:14px; padding:10px; background:white; box-shadow:0 3px 12px #16362308; }
     .input-box:focus-within { border-color:var(--accent); box-shadow:0 0 0 3px var(--pick); }
     #prompt { display:block; outline:none; width:100%; border:none; resize:none; padding:2px; margin:0 0 8px; font-size:13px; }
@@ -325,7 +323,7 @@
     @media print {
       body,body.expanded { background:white; overflow:visible; }
       .layout { display:block; padding:0; }
-      nav.toc,.quick,.demo-title button,#bar,#toast,dialog,.suggest,#divider { display:none !important; }
+      nav.toc,.quick,.demo-title button,#bar,#toast,dialog,#divider { display:none !important; }
       .expanded #ui-demo { position:static; }
       .frame,.card,.step,tr,.diagram { break-inside:avoid; box-shadow:none; }
       h2,h3,h4 { break-after:avoid; }
@@ -409,7 +407,6 @@
               <div class="reply"><b>Agent</b>初稿在右边。你可以点选西湖插画，追加到对话问我画了什么；也可以再选一句，让我参考图片改写。</div>
             </div>
             <form id="compose">
-              <div class="suggest"><button type="button" id="example">✧ 试改第一句</button><button type="button" id="outline">生成新稿</button></div>
               <div class="input-box">
                 <div id="chips"></div>
                 <textarea id="prompt" rows="2" aria-label="发送给写作助手的消息" placeholder="描述想法，或从右侧引用原文…"></textarea>
@@ -478,8 +475,8 @@
         </dialog>
         <dialog id="history" aria-label="版本历史"><h4>版本历史</h4><div id="history-list"></div><pre id="before"></pre><div class="actions"><button data-close>关闭</button><button id="restore" class="primary">恢复为新版本</button></div></dialog>
       </div>
-      <p class="frame-note">试一试：选中一句 → 追加到对话 → 输入「精简」或「改成：新文字」→ 预览并采用。也可先点「试改第一句」。多处引用可用 Shift + Enter 分行指定替换文字，每处一行。未追加的选区不会发送。</p>
-      <p class="frame-note">问图：点西湖插画 →「追加到对话」→「图中有什么？」→ 发送。再试同时引用图片与文字，点「结合图片改写」。新建 HTML 可用「插入示例图」。原型只用内置插画和预设回复，不上传图片、不调用模型；操作存于内存，可导出带图 HTML。</p>
+      <p class="frame-note">试一试：选中一句 → 追加到对话 → 输入「精简」或「改成：新文字」→ 预览并采用。多处引用可用 Shift + Enter 分行指定替换文字，每处一行。未追加的选区不会发送。</p>
+      <p class="frame-note">问图：点西湖插画 →「追加到对话」→ 输入问题，例如「图中有什么？」→ 发送。再试同时引用图片与文字，自己输入改写要求。新建 HTML 可用「插入示例图」。原型只用内置插画和预设回复，不上传图片、不调用模型；操作存于内存，可导出带图 HTML。</p>
     </section>
 
     <section id="screens" aria-labelledby="screens-title">
@@ -641,7 +638,7 @@
       <h4>新建文档 · 从作品表到第一笔</h4>
       <div class="grid2">
         <div class="card"><h4>选择格式</h4><p>模态框宽 520px，距视口边缘至少 16px；标题输入、两列三行单选卡、取消与「创建 HTML」。窄于 400px 单列，主按钮贴底。默认选 HTML，✓ 与边框同时标明；另五项完整显示名称与原因，不触发授权。Esc 或取消不创建作品、文件或会话。</p></div>
-        <div class="card"><h4>输入与反馈</h4><p>标题可空，去首尾空白，空值用「未命名文档」，重名追加序号；不超过 80 个用户可见字符，拒绝控制符。输入法确认不提交。提交中按钮变「正在创建…」，防重复点击；失败留在弹窗保留输入并可重试。成功后定位首段，左侧「写初稿 / 列提纲 / 整理要点」只填提示词。</p></div>
+        <div class="card"><h4>输入与反馈</h4><p>标题可空，去首尾空白，空值用「未命名文档」，重名追加序号；不超过 80 个用户可见字符，拒绝控制符。输入法确认不提交。提交中按钮变「正在创建…」，防重复点击；失败留在弹窗保留输入并可重试。成功后定位首段。对话输入框不提供预设提示按钮，由用户自己描述写作需求。</p></div>
       </div>
       <p class="frame-note">产品创建后会保留其他作品；页首原型仅维护一篇样例。正式版格式工具、重试、真实会话和跨刷新持久化是设计要求，不以样例功能代替验收。</p>
 
@@ -650,7 +647,7 @@
         <thead><tr><th>区域</th><th>内容与控件</th><th>行为细节</th></tr></thead>
         <tbody>
           <tr><td>画布顶栏</td><td>返回作品表 · 标题（点击重命名）· 格式徽标 · 保存状态 · 版本条 · 「查看源码」 · 「导出」 · 更多</td><td>版本条默认折叠，点开展示最近 20 个版本；点旧版只读查看，提供「恢复为当前」</td></tr>
-          <tr><td>左栏 · 对话</td><td>状态头（已绑定会话 / 流式中 / 会话丢失）· 消息记录 · 工具行 · 补丁卡片 · 选区引用卡 · 输入框 · 停止按钮 · 快捷提示</td><td>滚到顶部加载更早消息；距底部 ≤ 48px 时跟随；否则显示「回到最新」；Enter 发送且输入法组合中不触发</td></tr>
+          <tr><td>左栏 · 对话</td><td>状态头（已绑定会话 / 流式中 / 会话丢失）· 消息记录 · 工具行 · 补丁卡片 · 选区引用卡 · 输入框 · 停止按钮</td><td>滚到顶部加载更早消息；距底部 ≤ 48px 时跟随；否则显示「回到最新」；Enter 发送且输入法组合中不触发。任何范围都不提供填入提示词的快捷按钮。</td></tr>
           <tr><td>右栏 · 文档</td><td>渲染纸面（连续长页，最大宽 816px）· 工具栏（加粗 / 斜体 / 链接 / 列表 / 标题 / 撤销）· 缩放 · 块归属标记</td><td>渲染视图就是编辑视图；块 hover 显示归属与 revision；不出现"编辑按钮"这种二次切换</td></tr>
           <tr><td>选区浮动条</td><td>追加到对话 / 复制选区 / 取消</td><td>跟随选区右上角，不遮挡选中文本；点击后选区不清空直到入对话或显式取消</td></tr>
           <tr><td>图片与缩略图</td><td>选图描边 2px、外偏移 3px；选中标识、追加到对话、查看大图、取消。引用卡缩略图 60×36px，完整预览等比适应窗口</td><td>点图先选中，不直接跳转链接；双击或点「查看大图」进入预览。图注使用独立文字选区。缩略图可回看或移除；不以裁切后的缩略图作为模型输入。</td></tr>
@@ -724,7 +721,7 @@
 
       <h3 id="flow-write">4.1 对话写文档</h3>
       <div class="step"><span class="n">1</span><div>新建文档 → 选格式（HTML）→ 填标题 → 创建作品，尝试通过客户端会话服务绑定；不可用时仍可手写。</div></div>
-      <div class="step"><span class="n">2</span><div>空文档初始化一个段落块，光标预置；对话列显示快捷提示（先写结论 / 收窄口径 / 换语气）。</div></div>
+      <div class="step"><span class="n">2</span><div>空文档初始化一个段落块，光标预置。对话列只有输入框，空白、选中文字或附带图片时都不提供预设提示按钮。</div></div>
       <div class="step"><span class="n">3</span><div>用户发送需求。只有明确追加的引用卡才随指令发送；未追加的临时划选不改变本轮范围。背景信息按 §6.3 的预算组装。</div></div>
       <div class="step"><span class="n">4</span><div>左侧流式回复，右侧同步预览草稿，不修改编辑树。正常结束并校验后出现「采用为全文」按钮（整篇改写时）或补丁卡片（局部改写时）。</div></div>
       <div class="step"><span class="n">5</span><div>用户采用 → 宿主校验 baseRevision → 清洗替换内容 → 写入块/正文 → revision +1 → 追加版本快照 → 正文刷新，对话卡片标记为已采用。</div></div>
@@ -786,7 +783,7 @@
         <thead><tr><th>本轮附件</th><th>输入框与操作</th><th>允许结果</th></tr></thead>
         <tbody>
           <tr><td>未追加</td><td>「全文 · 确认后写入」。右侧临时划选、图片悬停、历史消息都不算本轮附件。</td><td>问答或完整草稿。替换非空正文时再确认，明确列出将删除的图片。</td></tr>
-          <tr><td>只有图片</td><td>「仅提问 · 不改文档」，提供「图中有什么 / 提取图中文字 / 建议图注」。发送前说明将传送选中的图片副本。</td><td>纯回答，可复制。若要求改文件，提示「再选一段文字作为修改目标」，不得自行挑选段落或替换图片。</td></tr>
+          <tr><td>只有图片</td><td>「仅提问 · 不改文档」。用户自己输入问题，不提供预设提问按钮。发送前说明将传送选中的图片副本。</td><td>纯回答，可复制。若要求改文件，提示「再选一段文字作为修改目标」，不得自行挑选段落或替换图片。</td></tr>
           <tr><td>只有文字</td><td>默认局部修改，可切「仅提问」。显示 N 处引用、逐条移除和定位入口。</td><td>问答模式绝不产生写入；修改模式仅接受本轮范围的建议。只询问信息时即使处于修改模式也可仅回复。</td></tr>
           <tr><td>图片 + 文字</td><td>图片区显示「参考图 · 只读」，文字区显示「写入目标」。追加顺序不影响权限，图号与文字编号分开。</td><td>允许对照图片回答，或据图改正文、选中的图注。图片字节、位置、未选图注和其他文字不改；本期不生成或替换像素。</td></tr>
         </tbody>
@@ -1082,7 +1079,7 @@ acceptRanges(opId, requestId, edits):            <span class="c">// Host，在�
       </table></div>
       <h4>边聊边更新，预览和正文分离</h4>
       <p>右侧用独立的 <code>DraftOverlay</code> 承接生成内容，正文编辑器不卸载。先渲染「正在起草」，有正文片段后按消息 ID 合并、每帧至多刷新一次；流式阶段只显示纯文本，不解析半截 HTML 或 JSON。仅有工具状态时显示进度，不虚构草稿。成功结束后清洗成候选树，局部对照锚点，全文提供「预览 / 当前正文」与差异摘要。读者已滚离时不强制跟随。</p>
-      <p>默认显式采用。作品内选项「自动采用局部建议」默认关，开启后也仅对正常结束、完整结构化、范围完全匹配、无删除、无脏块且目标不在编辑中的纯文字局部提案生效，失败转人工审阅。图文混合、全文、降级文本和恢复永远要确认。自动或手动成功均提供 5 秒撤销条与长期版本入口。提案生命周期：生成中 → 待审阅 → 已采用 / 已放弃 / 已过期；保存失败保留待审阅，重试复用 opId。</p>
+      <p>默认显式采用。作品内选项「选区改写自动写入」默认关，开启后也仅对正常结束、完整结构化、范围完全匹配、无删除、无脏块且目标不在编辑中的纯文字局部提案生效，失败转人工审阅。图文混合、全文、降级文本和恢复永远要确认。自动或手动成功均提供 5 秒撤销条与长期版本入口。提案生命周期：生成中 → 待审阅 → 已采用 / 已放弃 / 已过期；保存失败保留待审阅，重试复用 opId。</p>
       <h4 id="tech-image">6.4.1 图片如何进入模型，局部修改如何进入文件</h4>
       <div class="callout warn"><b>工程差距：</b><code>src/shell/mirror-port.ts</code> 目前提交的是 <code>[{type:'text', text}]</code>，<code>session-mirror.ts</code> 的 textOf 只取文字。只把图片名、alt 或 HTML 标签拼进字符串，模型并没有看到图片。必须验证当前宿主会话支持附件、当前模型支持视觉输入，并让镜像能够展示图片引用。</div>
       <ol>
@@ -1637,13 +1634,9 @@ interface DocVisionPort {
     $('scope').textContent = proposal ? (timer?'生成中 · 可停止':'请先处理建议') :
       asking ? '仅提问 · 不改文档' : attached.length ? `${imageRef?'参考图 · ':''}只改 ${attached.length} 处` :
       confirmScopeChange ? '引用已移除 · 请确认范围' : '全文 · 确认后写入';
-    $('example').textContent = asking ? (imageRef?'图中有什么？':'这句话是什么意思？') :
-      imageRef ? '结合图片改写' : attached.length ? '✧ 精简选文' : '✧ 试改第一句';
-    $('outline').hidden=imageRef || !!attached.length;
     prompt.placeholder = asking ? '输入关于引用内容的问题…' : attached.length>1 ? `改成：每处一行，共 ${attached.length} 行` :
       attached.length ? '输入「精简」或「改成：新文字」' : '描述想法，或从右侧引用原文…';
     $('send').disabled = !timer && (!!proposal || !prompt.value.trim() || ranges.length!==attached.length);
-    $('example').disabled = $('outline').disabled = !!proposal;
   }
   function attach(parts) {
     if (!parts.length) return toast('请先选中渲染正文中的文字');
@@ -1658,28 +1651,6 @@ interface DocVisionPort {
     updateAttachments();
     prompt.focus();
   }
-  $('example').onclick = () => {
-    if (imageRef || intent.value==='ask') {
-      prompt.value=$('example').textContent;
-      updateAttachments();
-      prompt.focus();
-      return;
-    }
-    if (attached.length) { prompt.value='精简'; updateAttachments(); prompt.focus(); return; }
-    switchView(false);
-    const block = blocks().find(b=>b.tagName==='P' && b.textContent.trim()) || blocks()[0];
-    if (!block) return toast('先写一句正文，或选择「生成新稿」');
-    const text = block.textContent.match(/^[^。！？]*[。！？]?/)[0] || block.textContent;
-    attach([{block,text,start:0,end:text.length,base:stamp(block)}]);
-    prompt.value='精简这句话';
-    updateAttachments();
-  };
-  $('outline').onclick = () => {
-    if (attached.length) return toast('请先移除引用，再生成全文');
-    prompt.value='起草一份半日漫游计划';
-    updateAttachments();
-    prompt.focus();
-  };
   prompt.oninput = updateAttachments;
   prompt.onkeydown = e => {
     if (e.key==='Enter' && !e.shiftKey && !e.isComposing && e.keyCode!==229) {
@@ -1865,7 +1836,7 @@ interface DocVisionPort {
     if (sample) {
       edit.append(clean(initial));
       log.append(...initialLog.cloneNode(true).childNodes);
-    } else message('可以先在右侧直接输入，也可以点「生成新稿」体验模拟起草。');
+    } else message('可以先在右侧直接输入，或在左侧描述写作需求。');
     prompt.value='';
     switchView(false);
     commit(sample?'初始样例':'新建');
@@ -1933,7 +1904,7 @@ interface DocVisionPort {
   const scenes = [
     ['文档列表','办公 / 写文档 / 创作','进入办公后只展示当前作品。标题打开正文，右上角新建；返回时保留搜索条件和列表位置。'],
     ['选择格式','新建文档 · 六种格式','先选格式、填标题，再创建。HTML 默认选中，其他五项展示完整名称与开放状态；取消不创建作品或会话。'],
-    ['空白起稿','第一次打开 · 直接写或让助手起草','正文先获得光标，用户不必启动对话。左栏三个建议只填入提示词；右栏可直接打字或插入配图。'],
+    ['空白起稿','第一次打开 · 直接写或让助手起草','正文先获得光标，用户不必启动对话。左栏直接输入写作需求，不提供预设提示按钮；右栏可直接打字或插入配图。'],
     ['双写工作台','左侧对话 · 右侧渲染编辑','工具栏紧靠纸面，文档标题、保存、历史和导出在顶栏。输入框保持可见，正文与对话独立滚动。'],
     ['选择图片','选择一张图 · 尚未发送','单击插画显示选框，悬浮条靠近图片上沿。点击「追加到对话」才附加；查看大图和取消都不改变上下文。'],
     ['图片入框','仅提问 · 发送前确认','缩略图、图号与只读范围同时可见。点缩略图回到图片，× 仅移除引用。首次发送说明会传递图片副本。'],
@@ -2005,7 +1976,6 @@ interface DocVisionPort {
         +t(1250,107,'100%  ⌄',15,sub,500,'end');
       if(blank) {
         svg+=t(32,210,'想写点什么？',24,ink,650)+lines(32,250,['告诉我主题、读者和语气，','或直接在右侧开始写作。'],17,sub)
-          +btn(32,322,112,'写初稿')+btn(154,322,112,'列提纲')+btn(276,322,112,'整理要点')
           +r(474,158,772,642,white,10,edge)+r(528,214,2,36,jade)+t(540,241,'开始写作，或请左侧助手起草…',22,'#748881');
       } else {
         svg+=r(86,159,326,94,mint,14)+lines(105,194,['帮我写一份西湖半日漫游手册，','适合第一次到杭州的朋友。'])

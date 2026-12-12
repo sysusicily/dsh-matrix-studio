@@ -3,6 +3,7 @@
  * The web profile does not pre-mount third-party namespaces, so this contribution
  * is what creates `remote.studio`.
  */
+import type { DocFormat, DocDocument, DocEdit, DocBlock, CommitResult, TurnContext, DocAsset, Proposal, DocVersion } from '../shared/doc.js';
 import type { RemoteResult, TypertRemoteContribution, TypertRemoteNamespace } from '@deepseek-ai/dsh-typert-protocol';
 import type { AdapterOutcome } from '../shared/adapter.js';
 import type { AcceptOutcome, Selection, TurnResult } from '../shared/patch.js';
@@ -19,6 +20,44 @@ export interface LinkResolution {
 import type { Evidence, BriefInput, Patch, Work, WorkList } from '../shared/work.js';
 declare module '@deepseek-ai/dsh-typert-protocol' {
     interface TypertRemoteMap {
+        'studio/rebindDocSession'(workId: string, oldId: string, newId: string, signal?: AbortSignal): Promise<RemoteResult<Work>>;
+        'studio/getDocAsset'(workId: string, assetId: string, signal?: AbortSignal): Promise<RemoteResult<DocAsset>>;
+        'studio/listDocFormats'(signal?: AbortSignal): Promise<RemoteResult<{
+            id: DocFormat;
+            available: boolean;
+            disabledReasonKey: string;
+        }[]>>;
+        'studio/createDocWork'(opId: string, format: DocFormat, title: string, sessionId: string, signal?: AbortSignal): Promise<RemoteResult<{
+            work: Work;
+            document: DocDocument;
+        }>>;
+        'studio/readDoc'(workId: string, signal?: AbortSignal): Promise<RemoteResult<DocDocument>>;
+        'studio/saveDocBlocks'(workId: string, edit: DocEdit, signal?: AbortSignal): Promise<RemoteResult<CommitResult>>;
+        'studio/saveDocStructure'(workId: string, opId: string, epoch: number, baseDocRevision: number, blocks: DocBlock[], signal?: AbortSignal): Promise<RemoteResult<CommitResult>>;
+        'studio/prepareDocTurn'(turn: TurnContext, signal?: AbortSignal): Promise<RemoteResult<{
+            requestId: string;
+            expiresAt: string;
+        }>>;
+        'studio/cancelDocTurn'(workId: string, requestId: string, signal?: AbortSignal): Promise<RemoteResult<boolean>>;
+        'studio/uploadDocChunk'(workId: string, handle: string, chunk: string, signal?: AbortSignal): Promise<RemoteResult<string>>;
+        'studio/takeDocImage'(workId: string, requestId: string, handle: string, signal?: AbortSignal): Promise<RemoteResult<string>>;
+        'studio/importDocImage'(workId: string, uploadHandle: string, signal?: AbortSignal): Promise<RemoteResult<DocAsset>>;
+        'studio/getDocThumbnail'(workId: string, assetId: string, signal?: AbortSignal): Promise<RemoteResult<string>>;
+        'studio/prepareDocImages'(workId: string, requestId: string, signal?: AbortSignal): Promise<RemoteResult<{
+            refId: string;
+            ordinal: number;
+            handle: string;
+        }[]>>;
+        'studio/applyDocPatch'(workId: string, opId: string, requestId: string, proposal: Proposal, signal?: AbortSignal): Promise<RemoteResult<CommitResult>>;
+        'studio/adoptDoc'(workId: string, opId: string, requestId: string, proposal: Proposal, signal?: AbortSignal): Promise<RemoteResult<CommitResult>>;
+        'studio/writeDocBodies'(workId: string, opId: string, expectedRevision: number, bodies: unknown[], replace: boolean, signal?: AbortSignal): Promise<RemoteResult<CommitResult>>;
+        'studio/listDocVersions'(workId: string, cursor: number, signal?: AbortSignal): Promise<RemoteResult<DocVersion[]>>;
+        'studio/getDocVersion'(workId: string, n: number, signal?: AbortSignal): Promise<RemoteResult<DocDocument>>;
+        'studio/restoreDocVersion'(workId: string, n: number, baseDocRevision: number, opId: string, signal?: AbortSignal): Promise<RemoteResult<CommitResult>>;
+        'studio/exportDoc'(workId: string, revision: number, signal?: AbortSignal): Promise<RemoteResult<{
+            filename: string;
+            html: string;
+        }>>;
         'studio/listWorks'(signal?: AbortSignal): Promise<RemoteResult<WorkList>>;
         'studio/createWork'(channel: string, accountId: string, sessionId: string, signal?: AbortSignal): Promise<RemoteResult<Work>>;
         'studio/ensureSession'(workId: string, sessionId: string, signal?: AbortSignal): Promise<RemoteResult<Work>>;

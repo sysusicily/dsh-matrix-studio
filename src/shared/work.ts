@@ -105,6 +105,8 @@ export interface Work {
   channel: ChannelId
   status: WorkStatus
   title: string
+  /** Last edit reported by the document store; never inferred from the session. */
+  updatedAt?: string
   blocks: Block[]
   evidence: Evidence[]
   /**
@@ -257,10 +259,21 @@ export function withFidelity(
   }
 }
 
+const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+
+export function validDocTitle(title: string): boolean {
+  if (/\p{Cc}/u.test(title)) return false
+  let count = 0
+  for (const _ of graphemes.segment(title.trim())) {
+    if (++count > WORK_TITLE_MAX) return false
+  }
+  return true
+}
+
 /** Replace the title. Block text, revision, status, and evidence stay as they were. */
 export function withTitle(work: Work, title: string): Work {
   const next = title.trim()
-  if (next.length > WORK_TITLE_MAX) throw new WorkStoreError('invalid title')
+  if (work.channel === 'doc' ? !validDocTitle(title) : next.length > WORK_TITLE_MAX) throw new WorkStoreError('invalid title')
   return {
     ...work,
     title: next,
@@ -387,6 +400,7 @@ export function withReceiptVersion(work: Work, draftId: string, version: number)
  * a patch cannot be applied by accident.
  */
 export function withBlocks(work: Work, blocks: readonly Block[]): Work {
+  if (work.channel === 'doc') throw new WorkStoreError('documents have no media blocks')
   return {
     ...work,
     blocks: blocks.map(copyBlock),
@@ -404,6 +418,7 @@ export function parseWork(input: unknown): Work {
   const channel = readChannel(raw.channel)
   const status = readStatus(raw.status)
   if (typeof raw.title !== 'string') throw new WorkStoreError('invalid title')
+  if (channel === 'doc' && !validDocTitle(raw.title)) throw new WorkStoreError('invalid title')
   if (raw.accountId !== undefined && channel !== 'wx') throw new WorkStoreError('invalid account')
   const accountId = raw.accountId === undefined ? undefined : readId(raw.accountId, 'account id')
   return {
@@ -412,6 +427,8 @@ export function parseWork(input: unknown): Work {
     channel,
     status,
     title: raw.title,
+    ...(channel === 'doc' && typeof raw.updatedAt === 'string' && Number.isFinite(Date.parse(raw.updatedAt))
+      ? { updatedAt: raw.updatedAt } : {}),
     blocks: parseBlocks(raw.blocks, channel),
     evidence: parseEvidence(raw.evidence),
     ...(raw.sessionId === undefined ? {} : { sessionId: assertSessionId(raw.sessionId) }),
@@ -504,7 +521,7 @@ function readId(value: unknown, label: string): string {
 }
 
 function readChannel(value: unknown): ChannelId {
-  if (value === 'xhs' || value === 'wx') return value
+  if (value === 'xhs' || value === 'wx' || value === 'doc') return value
   throw new WorkStoreError('invalid channel')
 }
 
@@ -515,6 +532,10 @@ function readStatus(value: unknown): WorkStatus {
 
 function parseBlocks(value: unknown, channel: ChannelId): Block[] {
   if (!Array.isArray(value)) throw new WorkStoreError('blocks must be a list')
+  if (channel === 'doc') {
+    if (value.length !== 0) throw new WorkStoreError('documents have no media blocks')
+    return []
+  }
   const kinds = channel === 'xhs' ? new Set<string>(XHS_KINDS) : new Set<string>(WX_KINDS)
   const seen = new Set<string>()
   return value.map(item => {

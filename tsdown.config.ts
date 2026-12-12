@@ -25,6 +25,7 @@ export default defineConfig({
   clean: false,
   checks: { legacyCjs: false },
   deps: {
+    alwaysBundle: ['parse5', 'entities'],
     neverBundle: ['react', 'react/jsx-runtime', 'react-dom', 'react-dom/client'],
   },
   outputOptions: {

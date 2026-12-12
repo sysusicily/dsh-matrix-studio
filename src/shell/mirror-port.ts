@@ -9,10 +9,14 @@
 
 import type { MirrorWindow } from './session-mirror.js'
 
+/** One content block of a prompt, as the host composer submits it. */
+export type PromptBlock = { type: 'text'; text: string } | { type: 'image'; mediaType: string; data: string; name?: string }
+
 /** The slice of one Client Session the mirror uses. */
 export interface SessionFaceLike {
+  canSendImages?(): boolean | Promise<boolean>
   prompt(
-    content: ReadonlyArray<{ type: 'text'; text: string }>,
+    content: readonly PromptBlock[],
     mode: 'queue' | 'steer',
     signal?: AbortSignal,
     requestId?: string,
@@ -49,8 +53,12 @@ export interface MirrorPort {
   window(sessionId: string): MirrorWindow | undefined
   /** Observe window changes. Returns a disposer. */
   subscribe(sessionId: string, listener: () => void): () => void
-  /** Append one text turn. `requestId` makes a retry idempotent. */
-  prompt(sessionId: string, text: string, requestId: string): Promise<void>
+  /**
+   * Append one turn through the host session, the same call the conversation
+   * composer uses. A string is one text block. An array is that composer's
+   * content: image blocks, then the text block.
+   */
+  prompt(sessionId: string, content: string | readonly PromptBlock[], requestId: string): Promise<void>
   /** Stop the running turn, keeping what already streamed. */
   cancel(sessionId: string): Promise<void>
   /** Load one older page of history. */
@@ -100,10 +108,11 @@ export function createMirrorPort(sessions: SessionsLike | undefined): MirrorPort
         return () => undefined
       }
     },
-    async prompt(sessionId, text, requestId) {
+    async prompt(sessionId, content, requestId) {
       const binding = bindingOf(sessions, sessionId)
       if (binding === undefined) throw new Error('dsh-matrix-studio: session is not bound')
-      const result = await binding.session.prompt([{ type: 'text', text }], 'queue', undefined, requestId)
+      const blocks = typeof content === 'string' ? [{ type: 'text' as const, text: content }] : content
+      const result = await binding.session.prompt(blocks, 'queue', undefined, requestId)
       if (result.ok !== true) throw new Error('dsh-matrix-studio: the turn was not accepted')
     },
     async cancel(sessionId) {
@@ -127,7 +136,10 @@ export function createMirrorPort(sessions: SessionsLike | undefined): MirrorPort
         sessions,
         sessionId,
         { source: 'matrixStudio' },
-        () => new Promise<void>(resolve => { release = resolve }),
+        () => new Promise<void>(resolve => {
+          if (released) resolve()
+          else release = resolve
+        }),
       ).catch(() => undefined)
       return () => {
         if (released) return

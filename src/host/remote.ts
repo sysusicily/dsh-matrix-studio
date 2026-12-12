@@ -2,6 +2,7 @@
  * Host remote for the studio shell. Works are read from the active profile.
  * A harness session is bound when the host provides `ctx.sessions`. Listing works does not require one.
  */
+import type { DocFormat, DocDocument, DocEdit, DocBlock, Body, CommitResult, TurnContext, DocAsset, Proposal, DocVersion } from '../shared/doc.js'
 import type { Context } from '@deepseek-ai/cordis'
 import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import type { ChannelId } from '../shared/domain.js'
@@ -37,7 +38,9 @@ import { createFetchHttp } from '../modules/media/channels/wx/http.js'
 import { accountDirectoryFor } from './wx-directory.js'
 import { registerPatchTool, tryOpenSession } from './session.js'
 import { readWork, saveWork, WorkStore } from './store.js'
+import { DocTransfer } from './doc-transfer.js'
 import { turnFromPayload, unavailableTurn } from './turn.js'
+import { installDocContext } from './doc-context.js'
 
 /** The Office kit as this plugin uses it: convert one document to text or CSV. */
 interface OfficeKitLike {
@@ -129,7 +132,7 @@ function decodePayload(payload: string): unknown {
 }
 
 function asChannel(value: string): ChannelId {
-  if (value === 'xhs' || value === 'wx') return value
+  if (value === 'xhs' || value === 'wx' || value === 'doc') return value
   throw new WorkStoreError('invalid channel')
 }
 
@@ -149,6 +152,7 @@ function usableSessionId(value: string): string | undefined {
 }
 
 export class StudioRemote extends TypertRemoteService {
+  private readonly transfers = new DocTransfer()
   readonly store: WorkStore
   readonly profileDir: string | undefined
   /** Where whole-article version snapshots live. Empty when there is no profile. */
@@ -164,9 +168,138 @@ export class StudioRemote extends TypertRemoteService {
     this.store = new WorkStore(this.profileDir === undefined ? undefined : worksDirectory(this.profileDir))
     this.versionsRoot = this.profileDir === undefined ? '' : versionsDirectory(this.profileDir)
     this.patchToolRegistered = registerPatchTool(ctx)
+    // Every turn of a document's conversation carries that document, so the
+    // model writes into it instead of answering beside it. A host without agent
+    // events keeps the canvas's own context path.
+    installDocContext(ctx, this.store.docs)
     if (this.profileDir !== undefined) {
       void ensureSecretStore(this.profileDir).catch(() => undefined)
     }
+  }
+
+  @Remote
+  async rebindDocSession(workId: string, oldId: string, newId: string): Promise<Work> {
+    const updated = await this.store.docs.updateWork(workId, work => {
+      if (!oldId || work.sessionId !== oldId || oldId === newId) throw new WorkStoreError('stale')
+      return withSession(work, newId)
+    })
+    this.transfers.cancel(workId)
+    return updated
+  }
+
+  @Remote
+  async getDocAsset(workId: string, assetId: string): Promise<DocAsset> {
+    return this.store.docs.getDocAsset(workId, assetId)
+  }
+
+  @Remote
+  async listDocFormats(): Promise<{ id: DocFormat; available: boolean; disabledReasonKey: string }[]> {
+    return this.store.docs.listDocFormats()
+  }
+
+  @Remote
+  async createDocWork(opId: string, format: DocFormat, title: string, sessionId: string): Promise<{ work: Work; document: DocDocument }> {
+    return this.store.docs.createDocWork(opId, format, title, usableSessionId(sessionId))
+  }
+
+  @Remote
+  async readDoc(workId: string): Promise<DocDocument> {
+    return this.store.docs.readDoc(workId)
+  }
+
+  @Remote
+  async saveDocBlocks(workId: string, edit: DocEdit): Promise<CommitResult> {
+    return this.store.docs.saveDocBlocks(workId, edit)
+  }
+
+  @Remote
+  async saveDocStructure(workId: string, opId: string, epoch: number, baseDocRevision: number, blocks: DocBlock[]): Promise<CommitResult> {
+    return this.store.docs.saveDocStructure(workId, opId, epoch, baseDocRevision, blocks)
+  }
+
+  @Remote
+  async prepareDocTurn(turn: TurnContext): Promise<{ requestId: string; expiresAt: string }> {
+    return this.store.docs.prepareDocTurn(turn)
+  }
+
+  @Remote
+  async cancelDocTurn(workId: string, requestId: string): Promise<boolean> {
+    if (requestId) this.transfers.cancel(workId, requestId)
+    return this.store.docs.cancelDocTurn(workId, requestId)
+  }
+
+  @Remote
+  async uploadDocChunk(workId: string, handle: string, chunk: string): Promise<string> {
+    if (!handle) await this.store.docs.readDoc(workId)
+    return this.transfers.upload(workId, handle, chunk)
+  }
+
+  @Remote
+  async importDocImage(workId: string, uploadHandle: string): Promise<DocAsset> {
+    return this.store.docs.importDocImage(workId, this.transfers.take(workId, uploadHandle))
+  }
+
+  @Remote
+  async getDocThumbnail(workId: string, assetId: string): Promise<string> {
+    return this.store.docs.getDocThumbnail(workId, assetId)
+  }
+
+  @Remote
+  async prepareDocImages(workId: string, requestId: string): Promise<{ refId: string; ordinal: number; handle: string }[]> {
+    return this.transfers.publish(workId, requestId, await this.store.docs.prepareDocImages(workId, requestId))
+  }
+
+  @Remote
+  async takeDocImage(workId: string, requestId: string, handle: string): Promise<string> {
+    if (!requestId) throw new WorkStoreError('invalid')
+    await this.store.docs.checkDocTurn(workId, requestId)
+    return this.transfers.take(workId, handle, requestId)
+  }
+
+  @Remote
+  async applyDocPatch(workId: string, opId: string, requestId: string, proposal: Proposal): Promise<CommitResult> {
+    return this.store.docs.applyDocPatch(workId, opId, requestId, proposal)
+  }
+
+  @Remote
+  async adoptDoc(workId: string, opId: string, requestId: string, proposal: Proposal): Promise<CommitResult> {
+    return this.store.docs.adoptDoc(workId, opId, requestId, proposal)
+  }
+
+  /**
+   * Write one assistant answer into the body.
+   *
+   * The document column sends blocks it already sanitized — either parsed from
+   * the proposal's HTML or converted from the answer's Markdown — together with
+   * the revision it wrote them against. Nothing is written when the document
+   * moved on in the meantime, so a chat answer never overwrites typing it did
+   * not see.
+   */
+  @Remote
+  async writeDocBodies(workId: string, opId: string, expectedRevision: number, bodies: Body[], replace: boolean): Promise<CommitResult> {
+    const input = Array.isArray(bodies) ? bodies : []
+    if (input.length === 0) return { status: 'invalid', ids: [] }
+    return this.store.docs.writeAnswer(workId, opId, expectedRevision, input, replace === true)
+  }
+
+  @Remote
+  async listDocVersions(workId: string, cursor: number): Promise<DocVersion[]> {
+    return this.store.docs.listDocVersions(workId, cursor)
+  }
+
+  @Remote
+  async getDocVersion(workId: string, n: number): Promise<DocDocument> {
+    return this.store.docs.getDocVersion(workId, n)
+  }
+
+  @Remote
+  async restoreDocVersion(workId: string, n: number, baseDocRevision: number, opId: string): Promise<CommitResult> {
+    return this.store.docs.restoreDocVersion(workId, n, baseDocRevision, opId)
+  }
+
+  @Remote
+  async exportDoc(workId: string, revision: number): Promise<{ filename: string; html: string }> {
+    return this.store.docs.exportDoc(workId, revision)
   }
 
   @Remote
@@ -189,6 +322,7 @@ export class StudioRemote extends TypertRemoteService {
 
   @Remote
   async createWork(channel: string, accountId: string, sessionId: string): Promise<Work> {
+    if (channel === 'doc') throw new WorkStoreError('invalid channel')
     // The typert gateway parses the source signature, so these parameters cannot
     // carry defaults. The client sends '' when no account or session is chosen.
     const id = typeof accountId === 'string' ? accountId.trim() : ''
@@ -264,6 +398,7 @@ export class StudioRemote extends TypertRemoteService {
     const dir = this.store.worksDir
     if (dir === undefined) throw new WorkStoreError('no-profile')
     const current = await readWork(dir, workId)
+    if (current.channel === 'doc') throw new WorkStoreError('invalid channel')
     if (current.status === '已交付') throw new WorkStoreError('work already delivered')
     // Same gateway rule as createWork: the signature cannot carry a default,
     // so an empty label arrives as ''.
@@ -510,6 +645,7 @@ export class StudioRemote extends TypertRemoteService {
     const stored = await readVersion(this.versionsRoot, workId, n)
     if (stored === undefined) throw new WorkStoreError('missing version')
     const current = await readWork(dir, workId)
+    if (current.channel === 'doc') throw new WorkStoreError('invalid channel')
     if (current.status === '已交付') throw new WorkStoreError('work already delivered')
     const saved = await saveWork(dir, withBlocks(current, stored.blocks))
     const receiptVersion = saved.receipt?.version
@@ -534,6 +670,7 @@ export class StudioRemote extends TypertRemoteService {
   @Remote
   async deleteWork(workId: string): Promise<string> {
     await this.store.remove(workId)
+    this.transfers.cancel(workId)
     // Snapshots and versions are keyed by work id and are useless without it.
     // A failure here is logged and does not undo the delete.
     if (this.profileDir !== undefined) {
@@ -556,6 +693,7 @@ export class StudioRemote extends TypertRemoteService {
     const dir = this.store.worksDir
     if (dir === undefined) throw new WorkStoreError('no-profile')
     const current = await readWork(dir, workId)
+    if (current.channel === 'doc') return this.store.docs.copyDocWork(workId, usableSessionId(sessionId))
     const copy = newWork(current.channel, createWorkId(), current.title)
     const withBody = withBlocks(copy, current.blocks)
     const withSourcesCopy = current.sources === undefined ? withBody : withSources(withBody, current.sources)

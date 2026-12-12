@@ -28,6 +28,7 @@ import {
   type WorkList,
 } from '../shared/work.js'
 import { readRoster } from './wx-accounts.js'
+import { DocStore } from './doc-store.js'
 
 export type { WorkList }
 
@@ -40,8 +41,10 @@ export async function saveWork(worksDir: string, input: unknown, options?: SaveO
   const secret = findSecret(input)
   if (secret !== undefined) throw new SecretFieldError(secret)
   const work = parseWork(input)
+  // Only DocStore may publish a document (and only after committing its HEAD).
+  if (work.channel === 'doc') throw new WorkStoreError('invalid')
   await assertAssignedAccount(worksDir, work)
-  if (options?.acceptRevision !== true) await assertRevisionsHeld(worksDir, work)
+  await assertRevisionsHeld(worksDir, work, options?.acceptRevision === true)
   await mkdir(worksDir, { recursive: true })
   const target = join(worksDir, `${work.id}.json`)
   const temp = join(worksDir, `.${work.id}.${process.pid}.${Date.now()}.tmp`)
@@ -69,13 +72,15 @@ async function assertAssignedAccount(worksDir: string, work: Work): Promise<void
 }
 
 /** A later save cannot change a block revision that is already on disk. */
-async function assertRevisionsHeld(worksDir: string, next: Work): Promise<void> {
+async function assertRevisionsHeld(worksDir: string, next: Work, accepted: boolean): Promise<void> {
   let previous: Work
   try {
     previous = await readWork(worksDir, next.id)
   } catch {
     return
   }
+  if (previous.channel === 'doc') throw new WorkStoreError('invalid')
+  if (accepted) return
   for (const block of next.blocks) {
     const prior = previous.blocks.find(item => item.id === block.id)
     if (prior !== undefined && prior.revision !== block.revision) {
@@ -85,6 +90,7 @@ async function assertRevisionsHeld(worksDir: string, next: Work): Promise<void> 
 }
 
 export async function readWork(worksDir: string, id: string): Promise<Work> {
+  assertWorkId(id)
   const text = await readFile(join(worksDir, `${id}.json`), 'utf8')
   const work = parseWork(JSON.parse(text) as unknown)
   if (work.id !== id) throw new WorkStoreError('id does not match file')
@@ -114,11 +120,18 @@ export async function listWorks(worksDir: string): Promise<WorkList> {
 }
 
 export class WorkStore {
-  constructor(readonly worksDir: string | undefined) {}
+  readonly docs: DocStore
+
+  constructor(readonly worksDir: string | undefined) {
+    this.docs = new DocStore(worksDir, readWork)
+  }
 
   async list(): Promise<WorkList> {
     if (this.worksDir === undefined) return { works: [], errors: [] }
-    return listWorks(this.worksDir)
+    const errors = await this.docs.recover()
+    const result = await listWorks(this.worksDir)
+    result.errors.push(...errors)
+    return result
   }
 
   /**
@@ -126,6 +139,7 @@ export class WorkStore {
    * still keeps the work, and the conversation is bound later.
    */
   async create(channel: ChannelId, accountId?: string, sessionId?: string): Promise<Work> {
+    if (channel === 'doc') throw new WorkStoreError('invalid')
     if (!channelCreatable(channel)) throw new WorkStoreError('domain-disabled')
     if (this.worksDir === undefined) throw new WorkStoreError('no-profile')
     const work = newWork(channel)
@@ -156,6 +170,7 @@ export class WorkStore {
   async accept(workId: string, patch: Patch): Promise<AcceptOutcome> {
     if (this.worksDir === undefined) throw new WorkStoreError('no-profile')
     const current = await readWork(this.worksDir, assertWorkId(workId))
+    if (current.channel === 'doc') throw new WorkStoreError('invalid')
     const outcome = acceptPatch(current, patch)
     if (outcome.status !== 'accepted') return outcome
     return { status: 'accepted', work: await saveWork(this.worksDir, outcome.work, { acceptRevision: true }) }
@@ -165,6 +180,7 @@ export class WorkStore {
   async attachSession(workId: string, sessionId: string): Promise<Work> {
     if (this.worksDir === undefined) throw new WorkStoreError('no-profile')
     const current = await readWork(this.worksDir, assertWorkId(workId))
+    if (current.channel === 'doc') return this.docs.updateWork(workId, work => withSession(work, sessionId))
     if (current.sessionId !== undefined) return current
     return saveWork(this.worksDir, withSession(current, sessionId))
   }
@@ -173,6 +189,7 @@ export class WorkStore {
   async setStatus(workId: string, status: WorkStatus): Promise<Work> {
     if (this.worksDir === undefined) throw new WorkStoreError('no-profile')
     const current = await readWork(this.worksDir, assertWorkId(workId))
+    if (current.channel === 'doc') return this.docs.updateWork(workId, work => withStatus(work, status))
     return saveWork(this.worksDir, withStatus(current, status))
   }
 
@@ -180,13 +197,15 @@ export class WorkStore {
   async rename(workId: string, title: string): Promise<Work> {
     if (this.worksDir === undefined) throw new WorkStoreError('no-profile')
     const current = await readWork(this.worksDir, assertWorkId(workId))
+    if (current.channel === 'doc') return this.docs.updateWork(workId, work => withTitle(work, title))
     return saveWork(this.worksDir, withTitle(current, title))
   }
 
   async remove(workId: string): Promise<void> {
     if (this.worksDir === undefined) throw new WorkStoreError('no-profile')
     const id = assertWorkId(workId)
-    await readWork(this.worksDir, id)
+    const current = await readWork(this.worksDir, id)
+    if (current.channel === 'doc') return this.docs.remove(id)
     await rm(join(this.worksDir, `${id}.json`))
   }
 }

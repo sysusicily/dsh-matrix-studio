@@ -1,16 +1,10 @@
-/** 办公. Station names stay on the module. Creating a work stays closed. */
+/** 办公 */
 
 import type { Domain } from '../../shared/domain.js'
 
 export const officeModule = {
   id: 'office',
-  enabled: false,
-  stages: [
-    'stageOfficeInbox',
-    'stageOfficePoints',
-    'stageOfficeDraft',
-    'stageOfficeDeck',
-    'stageOfficeExport',
-  ],
-  channels: [],
+  enabled: true,
+  stages: [],
+  channels: ['doc'],
 } as const satisfies Domain

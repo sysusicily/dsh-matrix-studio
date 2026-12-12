@@ -1,0 +1,741 @@
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type CSSProperties, type MutableRefObject, type ReactNode } from 'react'
+import { docId, leaves, leafText, type Anchor, type Body, type DocBlock, type DocDocument, type DocPatch, type DocVersion, type ImageRef, type Proposal, type TurnContext } from '../shared/doc.js'
+import { markdownToBodies } from '../shared/doc-markdown.js'
+import { parseHtml, renderBody, renderDocument, validateBody, validateSelection } from '../shared/doc-sanitize.js'
+import type { Work } from '../shared/work.js'
+import type { StudioApi } from './api.js'
+import { lastTurnScope, latestWrite, type LatestWrite } from './chat-proposals.js'
+import { chatFor } from './doc-chat-bridge.js'
+import { selectionContext, selectionTurn } from './doc-context.js'
+import { committed, DocDraft } from './doc-draft.js'
+import { DocPaper, type DocPaperHandle } from './doc-paper.js'
+import { docStyles } from './styles-doc.js'
+import { readDocView, writeDocView } from './view-state.js'
+
+interface Props {
+  api: StudioApi
+  work: Work
+  zh: boolean
+  onBack: () => void
+  autoFocus: boolean
+  onWork: (work: Work) => void
+  beforeLeave?: MutableRefObject<(() => Promise<boolean>) | undefined>
+  /**
+   * The chat column. The host renders its own Conversation here, so the
+   * transcript and composer are the ones the rest of the app uses.
+   */
+  renderChat?: (owner: { workId: string; sessionId: string; zh: boolean }) => ReactNode
+}
+
+function download({ filename, html }: { filename: string; html: string }) {
+  const link = document.createElement('a')
+  link.download = filename
+  link.href = URL.createObjectURL(new Blob([html], { type: 'text/html;charset=utf-8' }))
+  link.click()
+  setTimeout(() => URL.revokeObjectURL(link.href), 30000)
+}
+
+export function DocCanvas(props: Props) {
+  return <Workspace key={props.work.id} {...props} />
+}
+
+/** The words of one body, for a review preview that shows text rather than markup. */
+function plainTextOf(body: Body): string {
+  // A kept fragment has no runs to join, so its markup is shown as-is; the
+  // preview is a sanity check, not a renderer.
+  if (body.kind === 'html') return body.html
+  return leaves(body).map(leafText).join(' ')
+}
+
+/**
+ * Whether a document holds nothing a reader would miss — the test for
+ * "write, don't append". A picture counts as content even with an empty
+ * caption, and so does a kept fragment: replacing the body would drop both.
+ */
+function isBlank(doc: DocDocument): boolean {
+  return doc.blocks.every(block => block.kind !== 'image' && block.kind !== 'html'
+    && leaves(block).every(leaf => leafText(leaf).trim().length === 0))
+}
+
+/** The words of one block, trimmed, for comparing an answer with what is stored. */
+function textOf(body: { kind: string } & Record<string, unknown>): string {
+  // A kept fragment has no runs; its markup is its content, and comparing the
+  // HTML is what distinguishes one fragment from another.
+  if (body.kind === 'html') return String(body.html ?? '').trim()
+  return leaves(body as unknown as Parameters<typeof leaves>[0])
+    .map(leaf => leafText(leaf).trim()).join('|')
+}
+
+/**
+ * Whether these bodies already sit in the document.
+ *
+ * This is what stops a reopened document from writing the same answer again: a
+ * conversation is read whole, so yesterday's reply is always in the window.
+ * @param doc - the stored document.
+ * @param bodies - the blocks the answer would write.
+ * @param replace - compare the whole body when it would be replaced, else its tail.
+ */
+function alreadyLanded(
+  doc: DocDocument,
+  bodies: readonly ({ kind: string } & Record<string, unknown>)[],
+  replace: boolean,
+): boolean {
+  if (bodies.length === 0 || doc.blocks.length < bodies.length) return false
+  if (replace && doc.blocks.length !== bodies.length) return false
+  const tail = doc.blocks.slice(-bodies.length)
+  return tail.every((block, index) => block.kind === bodies[index]!.kind && textOf(block as never) === textOf(bodies[index]!))
+}
+
+function Workspace({ api, work, onBack, onWork, zh, autoFocus, beforeLeave, renderChat }: Props) {
+  const t = (cn: string, en: string) => zh ? cn : en
+  const id = work.id
+  const [, redraw] = useReducer(n => n + 1, 0)
+  const [draft, setDraft] = useState<DocDraft>()
+  const [attempt, retry] = useReducer(n => n + 1, 0)
+  const [notice, setNotice] = useState('')
+  const [view, setView] = useState(readDocView)
+  const [source, setSource] = useState(false)
+  const [title, setTitle] = useState<string>()
+  const [versions, setVersions] = useState<DocVersion[]>([])
+  const [snapshot, setSnapshot] = useState<DocDocument>()
+  const [busy, setBusy] = useState(false)
+  const [ranges, setRanges] = useState<Anchor[]>([])
+  const [images, setImages] = useState<ImageRef[]>([])
+  const [patch, setPatch] = useState<DocPatch>()
+  const [context, setContext] = useState<{ turn: TurnContext; text: string }>()
+  const [expired, setExpired] = useState(false)
+  const [undoAt, setUndoAt] = useState<number>()
+  /**
+   * An answer the document did not take automatically, with the reason.
+   * `take` is present when the words can still be written, which is what makes
+   * the banner a one-click path instead of lost text.
+   */
+  const [pending, setPending] = useState<{ text: string; note: string; take?: () => void }>()
+  const paper = useRef<DocPaperHandle>(null)
+  /** Turns whose selection context is sitting in the composer, keyed by request id. */
+  const turns = useRef(new Map<string, TurnContext>())
+  const history = useRef<HTMLDialogElement>(null)
+  const lock = useRef(false)
+  /** The live draft, so a subscription callback never reads a stale render. */
+  const live = useRef<DocDraft>()
+  const proposed = useMemo(() => {
+    if (patch?.proposal.kind !== 'document') return
+    try { return parseHtml(patch.proposal.html) } catch { return [] }
+  }, [patch])
+  useEffect(() => {
+    if (!undoAt) return
+    const timer = setTimeout(() => setUndoAt(undefined), 5000)
+    return () => clearTimeout(timer)
+  }, [undoAt])
+  const fail = useCallback((error: unknown) => {
+    const reason = error instanceof Error ? error.message : String(error)
+    setNotice(reason.includes('stale') ? (zh ? '原文已变化，请重新核对' : 'The original has changed')
+      : reason.includes('too-large') ? (zh ? '超出大小限制，请拆分文档或压缩图片' : 'Too large. Split the document or compress images.')
+      : reason.includes('missing') ? (zh ? '文档或段落已删除' : 'Document or paragraph missing')
+      : reason.includes('invalid') ? (zh ? '内容无效，请重新检查' : 'Invalid content')
+      : (zh ? '操作失败，请重试' : 'Operation failed. Please retry.'))
+  }, [zh])
+
+  useEffect(() => {
+    let alive = true
+    setNotice('')
+    api.readDoc(id).then(doc => {
+      if (alive) setDraft(new DocDraft(doc, api, redraw))
+    }, err => { if (alive) fail(err) })
+    return () => { alive = false }
+  }, [api, id, attempt, fail])
+  live.current = draft
+  useEffect(() => { writeDocView(view) }, [view])
+  useEffect(() => {
+    if (draft === undefined) return
+    let alive = true
+    const refresh = async () => {
+      if (draft.dirty || lock.current) return
+      const latest = await api.readDoc(id)
+      if (alive && !draft.dirty && !lock.current && latest.revision > draft.saved.revision) {
+        draft.undo.length = draft.redo.length = 0
+        draft.reset(latest)
+      }
+    }
+    const focus = () => { void refresh().catch(fail) }
+    const protect = (event: BeforeUnloadEvent) => {
+      if (draft.dirty || lock.current) { event.preventDefault(); event.returnValue = true }
+    }
+    window.addEventListener('focus', focus)
+    window.addEventListener('beforeunload', protect)
+    return () => {
+      alive = false
+      window.removeEventListener('focus', focus)
+      window.removeEventListener('beforeunload', protect)
+      if (draft.dirty) void draft.flush().catch(() => {})
+    }
+  }, [api, draft, fail, id])
+
+  const flush = useCallback(async () => {
+    const current = live.current
+    if (current === undefined) throw new Error('missing')
+    paper.current?.flush()
+    return current.flush()
+  }, [])
+
+  /**
+   * A write arrives in the native conversation, not in a request this component
+   * issued: the model answers, and its answer — a `提出文档编辑` call, a fenced
+   * fallback, or plain prose — lands in the session window.
+   *
+   * A tool call is unambiguous: the model was asked to write and said what to
+   * write, so its result is committed to the body and the version history plus a
+   * one-click undo is the safety net rather than a review step.
+   *
+   * Prose is ambiguous, because a question and a draft read the same. It is
+   * written on its own only where nothing can be overwritten — the first draft
+   * into an empty document — and offered as one click everywhere else. Anything
+   * that cannot be located safely (a local rewrite with no anchor in this window,
+   * a proposal the document has moved past, a full rewrite offered for one
+   * passage) becomes a card instead of a write.
+   *
+   * The subscription is created once per session and reads everything else
+   * through refs, so it can never resubscribe on its own output.
+   */
+  const seenWrites = useRef(new Set<string>())
+  /** Re-run the scan when the document stops being dirty, so a held-back answer lands. */
+  const scanWrites = useRef<() => void>(() => {})
+  useEffect(() => {
+    const port = api.mirror
+    const sessionId = work.sessionId
+    if (!port || !sessionId) return
+    let alive = true
+
+    /**
+     * Put a write in front of the reader as a card, for the cases where writing
+     * it silently would be wrong.
+     *
+     * A local rewrite is applicable only when this window opened the selection
+     * it names: without that anchor there is no passage to replace. A stale
+     * whole-document proposal is shown against the revision it was written for,
+     * so the canvas marks it expired and offers only the copy action — the text
+     * is not lost, and nobody's newer words are replaced.
+     */
+    const review = async (proposal: Proposal, current: DocDocument) => {
+      const known = turns.current.get(proposal.requestId)
+      if (known !== undefined) {
+        setPatch({ turn: known, proposal, opId: docId() })
+        setExpired(false)
+        return
+      }
+      if (proposal.kind !== 'document' || !work.sessionId) {
+        setNotice(t('这条局部改动没有对应的选区，请选中文字后再说一次。', 'That rewrite has no selection to land on. Select the text and ask again.'))
+        return
+      }
+      const outdated = proposal.baseDocRevision !== current.revision
+      // A current proposal is re-pinned to the words on screen; an outdated one
+      // keeps the revision it named, which is what makes the card read as expired.
+      const turn: TurnContext = {
+        workId: id, sessionId: work.sessionId, requestId: proposal.requestId,
+        scope: {
+          mode: 'document', epoch: current.epoch,
+          baseDocRevision: outdated ? proposal.baseDocRevision : current.revision,
+        },
+      }
+      if (!outdated) {
+        try {
+          await api.prepareDocTurn(turn)
+        } catch {
+          setNotice(t('这条建议已经过期，请重新提问。', 'That suggestion has expired. Please ask again.'))
+          return
+        }
+      }
+      if (!alive) return
+      turns.current.set(turn.requestId, turn)
+      setPatch({ turn, proposal, opId: docId() })
+      setExpired(outdated)
+    }
+
+    /** Commit bodies and re-point the draft at the new revision. */
+    const commit = (result: Awaited<ReturnType<StudioApi['writeDocBodies']>>): boolean => {
+      if (result.status === 'stale') {
+        setNotice(t('正文已改动，这条回答没有写入。', 'The document changed, so this answer was not written.'))
+        return false
+      }
+      if (result.status !== 'accepted' && result.status !== 'unchanged') {
+        setNotice(t('回答未能写入正文。', 'The answer could not be written into the document.'))
+        return false
+      }
+      const next = committed(result)
+      const liveDraft = live.current
+      if (liveDraft === undefined) return true
+      liveDraft.remember(next)
+      liveDraft.reset(next)
+      if (result.status === 'accepted') {
+        setUndoAt(next.revision)
+        setNotice(t('已写入正文', 'Written into the document'))
+      }
+      return true
+    }
+
+    /**
+     * Offer an answer the document did not take on its own.
+     *
+     * The words are not lost: the banner keeps them and offers both writing them
+     * in and copying them out, so the reader decides instead of the heuristic.
+     */
+    const offerAnswer = (text: string, opId: string, note: string) => {
+      setPending({
+        text,
+        note,
+        take: () => {
+          const liveDraft = live.current
+          if (liveDraft === undefined) return
+          const bodies = markdownToBodies(text)
+          if (bodies.length === 0) return
+          // Read the revision after flushing: the reader may have typed since the
+          // banner appeared, and writing against the old revision would be refused.
+          void (async () => {
+            const saved = await liveDraft.flush()
+            if (commit(await api.writeDocBodies(id, opId, saved.revision, bodies, isBlank(saved)))) setPending(undefined)
+          })().catch(fail)
+        },
+      })
+    }
+
+    /** Apply a local rewrite this window anchored itself. */
+    const applyRanges = async (proposal: Extract<Proposal, { kind: 'ranges' }>, current: DocDocument) => {
+      // The op key comes from the turn, so the same rewrite offered again after a
+      // remount returns the first receipt instead of editing twice.
+      const opId = `rng_${proposal.requestId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 120)}`
+      const result = await api.applyDocPatch(id, opId, proposal.requestId, proposal)
+      if (result.status === 'accepted' || result.status === 'unchanged') {
+        commit(result)
+        return
+      }
+      // The words it targeted changed under it. Keep it reviewable.
+      await review(proposal, current)
+    }
+
+    const write = async (found: LatestWrite, opId: string, current: DocDocument) => {
+      if (found.kind === 'proposal') {
+        // A tool call is not ambiguous: the model was asked to write and said
+        // what to write, so it lands with the version history as the safety net.
+        if (found.proposal.kind === 'ranges') {
+          if (turns.current.has(found.proposal.requestId)) await applyRanges(found.proposal, current)
+          else await review(found.proposal, current)
+          return
+        }
+        const bodies = parseHtml(found.proposal.html)
+        if (bodies.length === 0 || alreadyLanded(current, bodies, true)) return
+        if (found.proposal.baseDocRevision !== current.revision) {
+          // Written against words that have since changed: never replace blind.
+          await review(found.proposal, current)
+          return
+        }
+        // A replacement drops every block it does not name, so a document holding
+        // pictures the answer did not reproduce must not be replaced silently.
+        if (current.blocks.some(block => block.kind === 'image')) {
+          await review(found.proposal, current)
+          return
+        }
+        commit(await api.writeDocBodies(id, opId, current.revision, bodies, true))
+        return
+      }
+      // Prose is the ambiguous case: a question and a draft read the same. So it
+      // is written on its own only where there is nothing to overwrite — the
+      // first draft into an empty document. Anything else is one click away,
+      // because replacing words the user wrote is not a guess worth taking.
+      const bodies = markdownToBodies(found.text)
+      if (bodies.length === 0) return
+      if (alreadyLanded(current, bodies, isBlank(current))) return
+      if (!isBlank(current)) {
+        offerAnswer(found.text, opId,
+          t('这条回答留在对话里。要写进正文就点「写入正文」。', 'This answer stayed in the chat. Use “Write into the document” to keep it.'))
+        return
+      }
+      commit(await api.writeDocBodies(id, opId, current.revision, bodies, true))
+    }
+
+    const read = () => {
+      const current = live.current
+      if (!alive || lock.current || current === undefined) return
+      const entries = port.window(sessionId)?.entries ?? []
+      const found = latestWrite(entries, sessionId)
+      if (found === undefined || seenWrites.current.has(found.key)) return
+      // A dirty document means the user is typing: writing under them would move
+      // the caret and lose the words they are in the middle of. The scan runs
+      // again once the document settles.
+      if (current.dirty) return
+      seenWrites.current.add(found.key)
+      const turnScope = lastTurnScope(entries, sessionId)
+      // A turn that only asked about a picture was told to answer, not to write.
+      if (turnScope === 'ask') return
+      const opId = `ans_${found.key.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 120)}`
+      if (turnScope === 'ranges' && found.kind === 'answer') {
+        // The user pointed at a passage; the model answered in prose instead of
+        // naming the range to replace. There is no range to patch, so the words
+        // are offered rather than written.
+        offerAnswer(found.text, opId,
+          t('这条回答没有指明要改哪一段。可以放进正文，或选中文字再说一次。',
+            'That answer did not name a passage. Keep it in the document, or select the text and ask again.'))
+        return
+      }
+      if (turnScope === 'ranges' && found.kind === 'proposal' && found.proposal.kind === 'document') {
+        // A full rewrite in answer to a one-passage request is a change the user
+        // did not ask for by pointing at a sentence. Let them look first.
+        void review(found.proposal, current.current).catch(fail)
+        return
+      }
+      void write(found, opId, current.current).catch(fail)
+    }
+    const stop = port.subscribe(sessionId, read)
+    scanWrites.current = read
+    read()
+    return () => { alive = false; stop(); scanWrites.current = () => {} }
+  }, [api, fail, id, t, work.sessionId])
+  /**
+   * An answer that arrived while the user was typing was held back, not dropped:
+   * once the document stops being dirty it is written. The same scan runs when
+   * the draft first loads, so a turn that closed before the page finished
+   * opening is not missed. The write is keyed by the turn, so nothing that
+   * already landed is written again.
+   */
+  const dirty = draft?.dirty === true
+  useEffect(() => {
+    if (draft === undefined || dirty) return
+    const timer = setTimeout(() => { scanWrites.current() }, 0)
+    return () => clearTimeout(timer)
+  }, [dirty, draft])
+
+  useEffect(() => {
+    if (!beforeLeave || !draft) return
+    beforeLeave.current = async () => {
+      if (lock.current) return false
+      try {
+        await flush()
+        return !draft.dirty && !lock.current
+      } catch (error) {
+        fail(error)
+        return false
+      }
+    }
+    return () => { beforeLeave.current = undefined }
+  }, [beforeLeave, draft, flush, fail])
+  if (!draft) return <div role="status">
+    <button onClick={onBack}>← {t('作品表', 'Works')}</button> {notice || t('正在打开…', 'Opening…')}
+    {notice && <button onClick={retry}>{t('重试', 'Retry')}</button>}
+  </div>
+
+  const doc = draft.current
+  const clear = () => { setRanges([]); setImages([]) }
+  const discard = () => {
+    const requestId = patch?.turn.requestId
+    if (requestId) void api.cancelDocTurn(id, requestId).catch(() => undefined)
+    setPatch(undefined)
+    setExpired(false)
+  }
+  const run = async (task: (current: DocDocument) => Promise<void>) => {
+    if (lock.current) return
+    lock.current = true
+    setBusy(true)
+    setNotice('')
+    try { await task(await flush()) } catch (error) { fail(error) }
+    finally { lock.current = false; setBusy(false) }
+  }
+  const restore = (action: 'undo' | 'redo' | 'history') => run(async current => {
+    const stack = action === 'undo' ? draft.undo : draft.redo
+    const n = action === 'history' ? snapshot?.revision : stack.at(-1)
+    if (!n || (action === 'history' && !window.confirm(t(`将 v${n} 恢复为新版本？`, `Restore v${n} as a new version?`)))) return
+    const next = committed(await api.restoreDocVersion(id, n, current.revision, docId()))
+    if (action === 'history') draft.remember(next)
+    else {
+      stack.pop()
+      ;(action === 'undo' ? draft.redo : draft.undo).push(current.revision)
+    }
+    discard()
+    clear()
+    draft.reset(next)
+    history.current?.close()
+  })
+  /**
+   * Put the current selection in front of the model, in the composer the user
+   * sends from. The conversation itself stays the native one: this only adds
+   * message context, never a parallel request.
+   */
+  const publish = async (next: { ranges: Anchor[]; images: ImageRef[] }) => {
+    const chat = chatFor(id)
+    if (!work.sessionId) {
+      setNotice(t('这篇文档还没有绑定会话', 'This document has no linked conversation'))
+      return
+    }
+    try {
+      const saved = await flush()
+      validateSelection(saved, {
+        id: docId(), workId: id, epoch: saved.epoch, revisionSnapshot: saved.revision,
+        ranges: next.ranges, images: next.images, createdAt: new Date().toISOString(),
+      })
+      const turn = selectionTurn(saved, id, work.sessionId, next.ranges, next.images)
+      await api.prepareDocTurn(turn)
+      turns.current.set(turn.requestId, turn)
+      const text = selectionContext(turn, saved)
+      const swapped = context ? chat.replace(context.text, text) : false
+      if (!swapped && !chat.append(text)) throw Error('no-chat')
+      setContext({ turn, text })
+      if (next.images.length) await attachImages(chat, next.images)
+      setNotice('')
+      chat.focus()
+    } catch (error) { fail(error) }
+  }
+  /**
+   * A picture the user pointed at is a real attachment, not just a number: the
+   * model sees the same pixels the composer would send from anywhere else.
+   */
+  const attachImages = async (chat: ReturnType<typeof chatFor>, pictures: readonly ImageRef[]) => {
+    const files: File[] = []
+    for (const picture of pictures) {
+      const data = await api.getDocThumbnail(id, picture.assetId).catch(() => '')
+      const match = /^data:(image\/(?:png|jpeg|webp));base64,(.+)$/.exec(data)
+      if (!match) continue
+      const bytes = Uint8Array.from(atob(match[2]), char => char.charCodeAt(0))
+      files.push(new File([bytes], `image-${picture.ordinal}.${match[1] === 'image/png' ? 'png' : match[1].split('/')[1]}`, { type: match[1] }))
+    }
+    if (files.length) chat.attach(files)
+  }
+  const removeRef = async (key: string) => {
+    const next = { ranges: ranges.filter(item => item.rangeId !== key), images: images.filter(item => item.refId !== key) }
+    setRanges(next.ranges)
+    setImages(next.images)
+    if (!next.ranges.length && !next.images.length) {
+      if (context && chatFor(id).replace(context.text, '')) setContext(undefined)
+      setNotice(t('已移除最后一项，范围回到全文', 'Scope reset to the entire document'))
+      return
+    }
+    await publish(next)
+  }
+  const append = async (added: Anchor[], pictures: ImageRef[]) => {
+    const combined = [...ranges, ...added]
+    if (added.some(a => ranges.some(b => a.leafId === b.leafId && a.start < b.end && b.start < a.end))
+      || pictures.some(a => images.some(b => a.blockId === b.blockId))) {
+      setNotice(t('已引用或选区重叠，请重新选择', 'Duplicate or overlapping reference'))
+      return
+    }
+    if (combined.length > 12 || combined.reduce((sum, a) => sum + a.quote.length, 0) > 4000 || images.length + pictures.length > 4) {
+      setNotice(t('最多 12 处、4000 字符、4 张图，请缩小范围', 'Limit: 12 ranges, 4000 characters and 4 images'))
+      return
+    }
+    try {
+      const captured = draft.current
+      const saved = await flush()
+      const revision = (blockId: string) => {
+        const before = captured.blocks.find(b => b.id === blockId)
+        const after = saved.blocks.find(b => b.id === blockId)
+        if (!before || !after || captured.epoch !== saved.epoch ||
+          JSON.stringify(validateBody(before)) !== JSON.stringify(validateBody(after))) throw Error('stale')
+        return after.revision
+      }
+      const attached = added.map(a => ({ ...a, baseRevision: revision(a.blockId) }))
+      const attachedImages = pictures.map(a => ({ ...a, baseRevision: revision(a.blockId) }))
+      await publish({ ranges: [...ranges, ...attached], images: [...images, ...attachedImages] })
+      setRanges(list => [...list, ...attached])
+      setImages(list => [...list, ...attachedImages])
+    } catch (error) { fail(error) }
+  }
+  const scope = patch?.turn.scope
+  const refs = scope && scope.mode !== 'document' ? scope.selection : undefined
+  const stale = expired || (scope?.mode === 'document'
+    ? scope.epoch !== doc.epoch || scope.baseDocRevision !== doc.revision || draft.dirty
+    : refs && (refs.epoch !== doc.epoch || [...refs.ranges, ...refs.images].some(a =>
+      doc.blocks.find(b => b.id === a.blockId)?.revision !== a.baseRevision)))
+  const adopt = (candidate: DocPatch) => run(async current => {
+    const { opId, proposal, turn } = candidate
+    if (turn.scope.mode === 'ranges') {
+      try { validateSelection(current, turn.scope.selection) }
+      catch (error) { setExpired(true); throw error }
+    }
+    const full = proposal.kind === 'document'
+    const removed = doc.blocks.flatMap((b, i) => b.kind === 'image' ? [`#${i + 1} ${b.alt}`] : [])
+    const warning = removed.length ? t('将移除以下图片：', 'Images to be removed: ') + removed.join('、') : ''
+    if (full && !window.confirm(t('替换全文并保留旧版？', 'Replace the entire document and keep the previous version?') + '\n' + warning)) return
+    if (!full && proposal.edits.some(edit => !edit.replacementText)
+      && !window.confirm(t('建议中包含删除，确认采用？', 'This proposal deletes text. Apply?'))) return
+    const result = full ? await api.adoptDoc(id, opId, proposal.requestId, proposal)
+      : await api.applyDocPatch(id, opId, proposal.requestId, proposal)
+    if (result.status === 'stale' || result.status === 'missing') setExpired(true)
+    const next = committed(result)
+    draft.remember(next)
+    draft.reset(next)
+    clear()
+    discard()
+    if (result.status === 'accepted' && draft.undo.length) setUndoAt(next.revision)
+  })
+  const resize = (split: number) => setView({ ...view, split: Math.max(28, Math.min(46, Math.round(split))) })
+  const saveCopy = async () => {
+    const urls = new Map<string, string>()
+    for (const b of doc.blocks) {
+      if (b.kind === 'image') urls.set(b.assetId, await api.getDocThumbnail(id, b.assetId).catch(() => ''))
+    }
+    download({ filename: `${work.title}.html`, html: renderDocument(doc, work.title, key => urls.get(key) ?? '') })
+    if ([...urls.values()].includes('')) setNotice(t('副本中有图片不可用', 'Some images were unavailable in the copy'))
+  }
+  const loadVersions = async (cursor?: number) => {
+    const page = await api.listDocVersions(id, cursor)
+    setVersions(cursor ? versions.concat(page) : page)
+    if (!cursor) {
+      setSnapshot(draft.saved)
+      history.current?.showModal()
+    }
+  }
+  return <div className="ms-doc" style={{ '--doc-split': `${view.split}%` } as CSSProperties}>
+    <style>{docStyles}</style>
+    <div className="ms-doc-head">
+      <button disabled={busy} onClick={() => void run(async () => onBack())}>← {t('作品表', 'Works')}</button>
+      {title === undefined
+        ? <button className="ms-doc-title" title={work.title} onClick={() => setTitle(work.title)}>{work.title}</button>
+        : <input autoFocus aria-label={t('标题', 'Title')} value={title} onChange={e => setTitle(e.target.value)}
+          onKeyDown={e => {
+            if (e.nativeEvent.isComposing) return
+            if (e.key === 'Escape') setTitle(undefined)
+            if (e.key === 'Enter') e.currentTarget.blur()
+          }} onBlur={() => {
+            if (title.trim() && title.trim() !== work.title) void api.renameWork(id, title.trim()).then(onWork, fail)
+            setTitle(undefined)
+          }} />}
+      <span className="ms-doc-format">HTML</span>
+      <span className="ms-doc-status" role="status">{draft.error ? t('未保存', 'Unsaved') : draft.dirty
+        ? t('正在保存…', 'Saving…') : t('已保存', 'Saved')}</span>
+      <button disabled={busy} onClick={() => void run(() => loadVersions())}>v{doc.revision} · {t('历史', 'History')}</button>
+      <select aria-label={t('缩放', 'Zoom')} value={view.zoom} onChange={e => setView({ ...view, zoom: Number(e.target.value) })}>
+        {[80, 90, 100, 110, 125, 150].map(n => <option key={n} value={n}>{n}%</option>)}
+      </select>
+      <button onClick={() => setSource(!source)}>{source ? t('返回正文', 'Paper') : t('查看源码', 'Source')}</button>
+      <button disabled={busy} onClick={() => void run(async current => download(await api.exportDoc(id, current.revision)))}>{t('导出', 'Export')}</button>
+      <button className="ms-doc-switch" onClick={() => chatFor(id).focus()}>{t('对话', 'Chat')}</button>
+    </div>
+    {draft.error && <div className="ms-doc-note ms-doc-error" role="alert">
+      {draft.error === 'stale' ? t('原文已变化，请先下载副本', 'Conflict. Download your copy first.') : t('保存失败', 'Save failed')}
+      <button onClick={() => void run(async () => {})}>{t('重试', 'Retry')}</button>
+      <button onClick={() => void saveCopy().catch(fail)}>{t('下载副本', 'Download copy')}</button>
+      <button onClick={() => {
+        if (window.confirm(t('舍弃未保存的改动并重新加载？', 'Discard local changes and reload?'))) {
+          void api.readDoc(id).then(latest => {
+            draft.undo.length = draft.redo.length = 0
+            draft.reset(latest); clear(); discard()
+          }, fail)
+        }
+      }}>{t('重新加载', 'Reload')}</button>
+    </div>}
+    {notice && <div className="ms-doc-note" role="status">{notice}
+      <button aria-label={t('关闭', 'Dismiss')} onClick={() => setNotice('')}>×</button>
+    </div>}
+    {pending !== undefined && <div className="ms-doc-note" role="status" data-pending="">
+      <span>{pending.note}</span>
+      {pending.take !== undefined && <button className="ms-doc-accept" onClick={pending.take}>{t('写入正文', 'Write into the document')}</button>}
+      <button onClick={() => { void navigator.clipboard?.writeText(pending.text).catch(fail) }}>{t('复制', 'Copy')}</button>
+      <button aria-label={t('关闭', 'Dismiss')} onClick={() => setPending(undefined)}>×</button>
+      <pre className="ms-doc-source" data-pending-text="">{pending.text}</pre>
+    </div>}
+    {undoAt === doc.revision && !draft.dirty && <div className="ms-doc-note" role="status">
+      {t('已写入正文', 'Written into the document')} <button onClick={() => void restore('undo')}>{t('撤销', 'Undo')}</button>
+    </div>}
+    <div className="ms-doc-body">
+      <div className="ms-doc-chat">
+        {renderChat
+          ? renderChat({ workId: id, sessionId: work.sessionId ?? '', zh })
+          : <p className="ms-doc-chat-note">{t('当前宿主没有会话界面，仍可手写、保存和导出。', 'Chat is unavailable. Editing and export still work.')}</p>}
+        {(ranges.length > 0 || images.length > 0) && <div className="ms-doc-actions">
+          <small>{t(`已附 ${ranges.length + images.length} 处引用给这条消息`, `${ranges.length + images.length} references attached to this message`)}</small>
+          {ranges.map((item, index) => <div key={item.rangeId} className="ms-doc-chip">
+            <button onClick={() => { setSource(false); requestAnimationFrame(() => paper.current?.reveal(item.rangeId)) }}>
+              {index + 1} · {Array.from(item.quote).slice(0, 60).join('')}
+            </button>
+            <button aria-label={t('移除引用', 'Remove reference')} onClick={() => void removeRef(item.rangeId)}>×</button>
+          </div>)}
+          {images.map(image => <div key={image.refId} className="ms-doc-chip">
+            <button onClick={() => { setSource(false); requestAnimationFrame(() => paper.current?.reveal(image.refId)) }}>
+              {t(`图 ${image.ordinal} · 只读`, `Image ${image.ordinal} · read only`)}
+            </button>
+            <button aria-label={t('移除引用', 'Remove reference')} onClick={() => void removeRef(image.refId)}>×</button>
+          </div>)}
+        </div>}
+        {patch && <div className="ms-doc-actions">
+          <span>{stale ? t('原文已变化', 'Original changed') : t('建议待确认', 'Review suggestion')}</span>
+          {stale && <button onClick={() => {
+            const value = patch.proposal.kind === 'document' ? patch.proposal.html : patch.proposal.edits.map(e => e.replacementText).join('\n')
+            void navigator.clipboard?.writeText(value).catch(fail)
+          }}>{t('复制建议', 'Copy')}</button>}
+          <button disabled={busy} onClick={discard}>{t('放弃', 'Discard')}</button>
+          <button disabled={busy || !!stale || proposed?.length === 0} className="ms-doc-accept" onClick={() => void adopt(patch)}>{t('采用', 'Apply')}</button>
+        </div>}
+      </div>
+      <div role="separator" tabIndex={0} aria-orientation="vertical" aria-valuenow={view.split} aria-valuemin={28} aria-valuemax={46}
+        className="ms-doc-split" aria-label={t('调整对话宽度', 'Resize chat')} onDoubleClick={() => resize(36)}
+        onPointerDown={e => e.currentTarget.setPointerCapture(e.pointerId)}
+        onPointerMove={e => {
+          if (!e.currentTarget.hasPointerCapture(e.pointerId)) return
+          const box = e.currentTarget.parentElement!.getBoundingClientRect()
+          resize(100 * (e.clientX - box.left) / box.width)
+        }} onKeyDown={e => {
+          if (e.key === 'ArrowLeft') resize(view.split - 1)
+          if (e.key === 'ArrowRight') resize(view.split + 1)
+          if (e.key === 'Enter') resize(36)
+        }} />
+      <div className="ms-doc-side">
+        {patch && <aside className="ms-doc-preview">
+          <strong>{t('建议 · 尚未写入', 'Suggestion · Not applied')}</strong>
+          {patch.proposal.kind === 'document'
+            ? <p>{proposed?.length ? proposed.map(plainTextOf).join('\n') : t('建议内容无效', 'Invalid proposal')}</p>
+            : patch.proposal.edits.map(edit => {
+              const a = refs?.ranges.find(r => r.rangeId === edit.rangeId)
+              return <p key={edit.rangeId}><button onClick={() => paper.current?.reveal(edit.rangeId)}>
+                #{doc.blocks.findIndex(b => b.id === a?.blockId) + 1} · v{edit.baseRevision}</button> {t('原文', 'Original')} <del>{a?.quote}</del>
+                {' → '}{t('建议', 'Proposed')} <ins>{edit.replacementText || t('删除', 'Delete')}</ins></p>
+            })}
+        </aside>}
+        {source && <Source doc={doc} title={work.title} zh={zh} />}
+        <div style={{ display: source ? 'none' : 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
+          <DocPaper ref={paper} api={api} document={doc} zh={zh} zoom={view.zoom} autoFocus={autoFocus}
+            readOnly={busy} ranges={refs?.ranges ?? ranges} images={refs?.images ?? images}
+            onChange={blocks => draft.change(blocks)} onAppend={append}
+            onSave={() => { void draft.flush().catch(fail) }}
+            onUndo={() => void restore('undo')} onRedo={() => void restore('redo')} />
+        </div>
+      </div>
+    </div>
+    <dialog className="ms-doc-dialog" ref={history} aria-label={t('版本历史', 'History')}>
+      <strong>{t('版本历史', 'History')}</strong>
+      <div className="ms-doc-versions">{versions.map(v =>
+        <button key={v.revision} aria-pressed={v.revision === snapshot?.revision}
+          onClick={() => void api.getDocVersion(id, v.revision).then(setSnapshot, fail)}>
+          v{v.revision} · {v.author}<br />{new Date(v.updatedAt).toLocaleString()}
+        </button>)}
+        {versions.length >= 20 && versions.at(-1)!.revision > 1 &&
+          <button onClick={() => void loadVersions(versions.at(-1)!.revision).catch(fail)}>{t('更早', 'Earlier')}</button>}
+      </div>
+      {snapshot && <HistoryPaper api={api} doc={snapshot} />}
+      <div className="ms-doc-actions">
+        <span role="status">{notice}</span>
+        <button onClick={() => history.current?.close()}>{t('关闭', 'Close')}</button>
+        <button className="ms-doc-accept" disabled={busy || !snapshot || snapshot.revision === doc.revision}
+          onClick={() => void restore('history')}>{t('恢复为新版本', 'Restore as new version')}</button>
+      </div>
+    </dialog>
+  </div>
+}
+
+function Source({ doc, title, zh }: { doc: DocDocument; title: string; zh: boolean }) {
+  try {
+    const html = renderDocument(doc, title, key => `blob:managed/${key}.webp`)
+    return <pre className="ms-doc-source">{html.replaceAll('<img src="blob:managed/', '<img src="../assets/')}</pre>
+  } catch {
+    return <p role="alert">{zh ? '当前内容超限或无效，请缩小后重试' : 'Content is too large or invalid.'}</p>
+  }
+}
+
+function HistoryPaper({ doc, api }: { doc: DocDocument; api: StudioApi }) {
+  const [images, setImages] = useState(new Map<string, string>())
+  useEffect(() => {
+    let alive = true
+    const ids = new Set(doc.blocks.flatMap(b => b.kind === 'image' ? [b.assetId] : []))
+    void Promise.all([...ids].map(async id => [id, await api.getDocThumbnail(doc.workId, id).catch(() => '')] as const))
+      .then(entries => { if (alive) setImages(new Map(entries)) })
+    return () => { alive = false }
+  }, [api, doc])
+  const html = doc.blocks.map(b => renderBody(b, id => images.get(id) ?? '')).join('')
+  return <div className="ms-doc-reading" dangerouslySetInnerHTML={{ __html: html }} />
+}

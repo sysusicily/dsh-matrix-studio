@@ -302,7 +302,7 @@ describe('studio shell', () => {
     const view = mount(<Studio t={translate('zh')} api={api} width={900} entries={allEntries} />)
     roots.push(view.root)
     await flush()
-    for (const [name, stage, node] of [['电商', '候选池', 'commerce'], ['办公', '素材入库', 'office']] as const) {
+    for (const [name, stage, node] of [['电商', '候选池', 'commerce']] as const) {
       const before = view.host.querySelector('[data-path]')?.getAttribute('data-path')
       const newWorkBefore = buttonNamed(view.host, '新作品') !== undefined
       await click(buttonNamed(view.host, name))
@@ -384,13 +384,13 @@ describe('studio shell', () => {
     const channel = pad('[data-node="wx"] > [data-level="2"]')
     const page = pad('[data-node="wx"] > ul [data-level="3"]')
     const office = pad('[data-node="office"] > [data-level="1"]')
-    const officeStage = pad('[data-node="stageOfficeInbox"] > [data-level="2"]')
+    const docChannel = pad('[data-node="doc"] > [data-level="2"]')
     const commerceStage = pad('[data-node="stageCommercePool"] > [data-level="2"]')
     expect(domain).toBe(office)
     expect(channel).toBeGreaterThan(domain + 12)
     expect(page).toBeGreaterThan(channel + 12)
-    expect(officeStage).toBeGreaterThan(channel + 12)
-    expect(commerceStage).toBe(officeStage)
+    expect(commerceStage).toBeGreaterThan(channel + 12)
+    expect(docChannel).toBe(channel)
   })
 
   it('keeps every level-1 domain at one indent and toggles each on its own', async () => {
@@ -476,7 +476,7 @@ describe('studio shell', () => {
     await click(toggleNamed(view.host, '电商'))
     expect(view.host.querySelector('[data-node="office"]')?.getAttribute('aria-expanded')).toBe('true')
     expect(view.host.querySelector('[data-node="commerce"]')?.getAttribute('aria-expanded')).toBe('true')
-    expect(buttonNamed(view.host, '素材入库')).toBeTruthy()
+    expect(buttonNamed(view.host, '写文档')).toBeTruthy()
     expect(buttonNamed(view.host, '候选池')).toBeTruthy()
     // Expanding an empty domain leaves the workspace where it was.
     expect(view.host.querySelector('[data-path]')?.getAttribute('data-path')).toBe('自媒体 / 公众号 / 创作')
@@ -753,7 +753,7 @@ describe('studio shell', () => {
     expect(view.host.querySelector('[data-page-tab="create"]')?.getAttribute('aria-current')).toBe('true')
   })
 
-  it('opens the office later notice when media is hidden and office is on', async () => {
+  it('opens the document list when media is hidden and office is on', async () => {
     studioStorage().setItem(STUDIO_VIEW_KEY, JSON.stringify({
       version: 1,
       space: { domain: 'media', channel: 'wx', page: 'create' },
@@ -771,12 +771,13 @@ describe('studio shell', () => {
     roots.push(view.root)
     await flush()
     expect([...view.host.querySelectorAll('.dsh-matrix-studio-tree > li')].map(node => node.getAttribute('data-node'))).toEqual(['office'])
-    expect(view.host.querySelector('[data-path]')?.getAttribute('data-path')).toBe('办公')
-    expect(view.host.querySelector('[data-domain-state="soon"]')?.textContent?.trim()).toBe('稍后开放')
+    expect(view.host.querySelector('[data-path]')?.getAttribute('data-path')).toBe('办公 / 写文档 / 创作')
+    expect(view.host.querySelector('[data-domain-state="soon"]')).toBeNull()
     expect(view.host.querySelector('[data-node="office"]')?.getAttribute('aria-expanded')).toBe('true')
-    expect(buttonNamed(view.host, '素材入库')).toBeTruthy()
-    expect(view.host.querySelector('[data-page]')).toBeNull()
-    expect(view.host.querySelector('[data-channel]')).toBeNull()
+    expect(buttonNamed(view.host, '写文档')).toBeTruthy()
+    expect(buttonNamed(view.host, '新建文档')).toBeTruthy()
+    expect(view.host.querySelector('[data-page]')?.textContent).toContain('写下第一篇文档')
+    expect(view.host.querySelector('[data-channel]')?.getAttribute('data-channel')).toBe('doc')
     const desk = view.host.querySelector('.dsh-matrix-studio-desk') as HTMLElement
     expect(buttonNamed(desk, '新作品')).toBeUndefined()
     expect(buttonNamed(desk, '配置')).toBeUndefined()

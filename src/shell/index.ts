@@ -10,6 +10,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import type { AdapterOutcome } from '../shared/adapter.js'
 import type { ChannelId } from '../shared/domain.js'
+import type { CommitResult } from '../shared/doc.js'
 import type { AcceptOutcome, Selection, TurnResult } from '../shared/patch.js'
 import type { AdoptOutcome, VersionSummary, VersionView } from '../shared/version.js'
 import type { MaterialOutcome, MaterialRequest, MaterialSnapshot } from '../shared/material.js'
@@ -18,10 +19,12 @@ import type { OfficeEngine, OfficeSettings, TencentParserInput, WpsAuthView } fr
 import type { Evidence, BriefInput, Patch, Work, WorkList } from '../shared/work.js'
 import type { StyleCertificate, StyleProbeResult } from '../shared/style-certificate.js'
 import type { StudioApi } from './api.js'
+import { DocChatBody, DocChatSeat } from './doc-chat.js'
 import { StudioIcon } from './Icon.js'
 import { en, NS, zh } from './locales.js'
 import { createMirrorPort, type MirrorPort, type SessionsLike } from './mirror-port.js'
 import { studioRemote } from './remote.js'
+import type { SessionReference } from './session-source.js'
 import { StudioMain } from './Studio.js'
 import './slots.js'
 
@@ -84,6 +87,26 @@ interface ConversationsLike {
 }
 
 /**
+ * The slice of the Client Session service this panel needs beyond the mirror:
+ * allocating its own reference and reading one binding's composer state.
+ * Described structurally for the same reason as {@link SessionsLike}.
+ */
+interface RetainableSessions {
+  retain(sessionId: string, options: {
+    source: 'matrixStudioDoc'
+    facets: { conversation: true }
+  }): SessionReference
+  binding?(sessionId: string): {
+    readonly session: { getSnapshot?(): { subagent: unknown } }
+  } | undefined
+}
+
+/** The composer's draft factory: the same call the chat composer makes on a paste. */
+interface StagingConversation {
+  createDrafts(sessionId: string, files: readonly File[], uploadImages: boolean): readonly { id: string }[]
+}
+
+/**
  * Register the sidebar row and the centre panel.
  * @param ctx - browser plugin context.
  */
@@ -112,6 +135,39 @@ export async function apply(ctx: Context): Promise<void> {
     const api: StudioApi = {
       get mirror() { return mirror },
       get openPlugins() { return pluginOpener(studioCtx) },
+      rebindDocSession: (workId, oldId, newId) => unwrap(studioCtx.remote.studio.rebindDocSession(workId, oldId, newId)),
+      getDocAsset: (workId, assetId) => unwrap(studioCtx.remote.studio.getDocAsset(workId, assetId)),
+      listDocFormats: () => unwrap(studioCtx.remote.studio.listDocFormats()),
+      createDocWork: (opId, format, title, sessionId) => unwrap(studioCtx.remote.studio.createDocWork(opId, format, title, sessionId ?? '')),
+      readDoc: (workId) => unwrap(studioCtx.remote.studio.readDoc(workId)),
+      saveDocBlocks: (workId, edit) => unwrap(studioCtx.remote.studio.saveDocBlocks(workId, edit)),
+      saveDocStructure: (workId, opId, epoch, baseDocRevision, blocks) => unwrap(studioCtx.remote.studio.saveDocStructure(workId, opId, epoch, baseDocRevision, blocks)),
+      prepareDocTurn: (turn) => unwrap(studioCtx.remote.studio.prepareDocTurn(turn)),
+      cancelDocTurn: (workId, requestId) => unwrap(studioCtx.remote.studio.cancelDocTurn(workId, requestId)),
+      importDocImage: async (workId, dataUrl) => {
+        const size = 256 * 1024
+        let handle = ''
+        for (let i = 0; i < dataUrl.length; i += size) {
+          handle = await unwrap(studioCtx.remote.studio.uploadDocChunk(workId, handle, dataUrl.slice(i, i + size)))
+        }
+        return unwrap(studioCtx.remote.studio.importDocImage(workId, handle))
+      },
+      getDocThumbnail: (workId, assetId) => unwrap(studioCtx.remote.studio.getDocThumbnail(workId, assetId)),
+      prepareDocImages: async (workId, requestId) => {
+        const images = await unwrap(studioCtx.remote.studio.prepareDocImages(workId, requestId))
+        return Promise.all(images.map(async image => ({
+          ...image, handle: await unwrap(studioCtx.remote.studio.takeDocImage(workId, requestId, image.handle)),
+        })))
+      },
+      applyDocPatch: (workId, opId, requestId, proposal) => unwrap(studioCtx.remote.studio.applyDocPatch(workId, opId, requestId, proposal)),
+      adoptDoc: (workId, opId, requestId, proposal) => unwrap(studioCtx.remote.studio.adoptDoc(workId, opId, requestId, proposal)),
+      writeDocBodies: (workId, opId, expectedRevision, bodies, replace) => (
+        unwrap<CommitResult>(studioCtx.remote.studio.writeDocBodies(workId, opId, expectedRevision, bodies, replace))
+      ),
+      listDocVersions: (workId, cursor) => unwrap(studioCtx.remote.studio.listDocVersions(workId, cursor ?? Number.MAX_SAFE_INTEGER)),
+      getDocVersion: (workId, n) => unwrap(studioCtx.remote.studio.getDocVersion(workId, n)),
+      restoreDocVersion: (workId, n, baseDocRevision, opId) => unwrap(studioCtx.remote.studio.restoreDocVersion(workId, n, baseDocRevision, opId)),
+      exportDoc: (workId, revision) => unwrap(studioCtx.remote.studio.exportDoc(workId, revision)),
       listWorks: () => unwrap(studioCtx.remote.studio.listWorks()),
       createWork: (channel: ChannelId, accountId?: string, sessionId?: string) => (
         unwrap<Work>(studioCtx.remote.studio.createWork(channel, accountId ?? '', sessionId ?? ''))
@@ -195,8 +251,43 @@ export async function apply(ctx: Context): Promise<void> {
       name: 'main',
       key: PANEL_ID,
       locale: NS,
+      children: { 'dsh-matrix-studio.doc-chat': { kind: 'single', scope: 'root' } },
       inject: (): StudioApi => api,
-    }, StudioMain))  })
+    }, StudioMain))
+    studioCtx.slots.inject('dsh-matrix-studio.doc-chat', () => studioCtx.slots.register({
+      name: 'dsh-matrix-studio.doc-chat',
+      children: { 'dsh-matrix-studio.doc-chat.body': { kind: 'single', scope: 'session' } },
+      inject: (): { retain: (sessionId: string) => SessionReference | undefined } => ({
+        retain: sessionId => {
+          const sessions = studioCtx.get('sessions', false) as RetainableSessions | undefined
+          if (sessions === undefined || typeof sessions.retain !== 'function') return undefined
+          try {
+            return sessions.retain(sessionId, { source: 'matrixStudioDoc', facets: { conversation: true } })
+          } catch {
+            return undefined
+          }
+        },
+      }),
+    }, DocChatSeat))
+    studioCtx.slots.inject('dsh-matrix-studio.doc-chat.body', () => studioCtx.slots.register({
+      name: 'dsh-matrix-studio.doc-chat.body',
+      inject: (): { stage: (sessionId: string, files: readonly File[]) => readonly string[] } => ({
+        stage: (sessionId, files) => {
+          const conversation = studioCtx.get('conversation', false) as StagingConversation | undefined
+          if (conversation === undefined) return []
+          try {
+            const binding = (studioCtx.get('sessions', false) as RetainableSessions | undefined)?.binding?.(sessionId)
+            const ordinary = binding?.session.getSnapshot?.().subagent == null
+            return conversation.createDrafts(sessionId, files, ordinary).map(draft => draft.id)
+          } catch {
+            // No upload service, or a type that session refuses: the selection
+            // text still reached the composer, so the turn is not lost.
+            return []
+          }
+        },
+      }),
+    }, DocChatBody))
+  })
 }
 
 export type { WorkList }

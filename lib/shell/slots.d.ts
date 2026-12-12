@@ -29,6 +29,31 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
             kind: 'keyed';
             scope: 'root';
         };
+        /**
+         * The document canvas' chat column: the host's own Conversation, bound to
+         * one work's session. Rendered by the studio, never by the host frame.
+         */
+        'dsh-matrix-studio.doc-chat': {
+            kind: 'single';
+            scope: 'root';
+            owner: {
+                workId: string;
+                sessionId: string;
+                zh: boolean;
+            };
+        };
+        /**
+         * The Conversation body inside that binding. A session slot, so the entry
+         * receives the same standard kit the main chat panel uses.
+         */
+        'dsh-matrix-studio.doc-chat.body': {
+            kind: 'single';
+            scope: 'session';
+            owner: {
+                workId: string;
+                zh: boolean;
+            };
+        };
     }
 }
 export {};

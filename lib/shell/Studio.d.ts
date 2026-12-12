@@ -5,6 +5,7 @@
  * Config is page state, not work state.
  */
 import { type ReactNode } from 'react';
+import { type Work } from '../shared/work.js';
 import type { StudioApi } from './api.js';
 import type { StudioKey } from './locales.js';
 import { type ModuleEntries } from './entries.js';
@@ -18,12 +19,40 @@ export interface StudioProps {
     width?: number;
     /** Level-1 entries to draw. Tests pass another table; the build reads `modules.config`. */
     entries?: ModuleEntries;
+    /**
+     * The document canvas' chat column: the host's own Conversation, mounted for
+     * one work by the studio's registered seat. Absent on a host without one.
+     */
+    renderChat?: (owner: {
+        workId: string;
+        sessionId: string;
+        zh: boolean;
+    }) => ReactNode;
 }
 type StudioInjected = {
     t: Translate;
-} & StudioApi;
+} & StudioApi & {
+    /** Declared child seat for the document chat column. */
+    renderSlot?: (key: 'dsh-matrix-studio.doc-chat', owner: {
+        workId: string;
+        sessionId: string;
+        zh: boolean;
+    }) => ReactNode;
+};
 /** Centre page. The slot passes locale `t` and the remote methods; a session id is not required. */
 export declare function StudioMain(injected: StudioInjected): ReactNode;
-export declare function Studio({ t, api, host, width, entries }: StudioProps): ReactNode;
+export declare function Studio({ t, api, host, width, entries, renderChat }: StudioProps): ReactNode;
+export interface WorkControls {
+    editingId: string | undefined;
+    draftTitle: string;
+    confirmId: string | undefined;
+    onDraftTitle: (value: string) => void;
+    onEdit: (work: Work) => void;
+    onSaveTitle: () => void;
+    onCancelEdit: () => void;
+    onAskDelete: (work: Work) => void;
+    onConfirmDelete: (id: string) => void;
+    onCancelDelete: () => void;
+}
 export {};
 //# sourceMappingURL=Studio.d.ts.map

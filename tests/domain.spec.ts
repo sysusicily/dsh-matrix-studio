@@ -1,26 +1,30 @@
 import { describe, expect, it } from 'vitest'
 import { channelCreatable, domainById, domains } from '../src/modules/index.ts'
 import { en, zh } from '../src/shell/locales.ts'
+import { pagesFor } from '../src/shared/domain.ts'
 
 describe('domain registry', () => {
-  it('enables media and keeps commerce, office, and stocks closed', () => {
+  it('enables media and office and keeps commerce and stocks closed', () => {
     expect(domains.map(domain => [domain.id, domain.enabled])).toEqual([
       ['media', true],
       ['commerce', false],
-      ['office', false],
+      ['office', true],
       ['stock', false],
     ])
     expect(domainById('media').channels).toEqual(['wx', 'xhs'])
     expect(domainById('commerce').channels).toEqual([])
-    expect(domainById('office').channels).toEqual([])
+    expect(domainById('office').channels).toEqual(['doc'])
+    expect(domainById('office').stages).toEqual([])
+    expect(pagesFor('doc')).toEqual(['create'])
+    expect(channelCreatable('doc')).toBe(true)
     expect(domainById('stock').channels).toEqual([])
     expect(domainById('stock').stages).toEqual([])
     expect(channelCreatable('xhs')).toBe(true)
     expect(channelCreatable('wx')).toBe(true)
   })
 
-  it('keeps the registered station names for commerce and office', () => {
-    for (const id of ['commerce', 'office'] as const) {
+  it('keeps the registered station names for commerce', () => {
+    for (const id of ['commerce'] as const) {
       const domain = domainById(id)
       expect(domain.enabled).toBe(false)
       expect(domain.stages.length).toBeGreaterThan(0)

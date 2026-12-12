@@ -9,9 +9,14 @@
  * controller package is not a dependency of this plugin, and binding to it
  * would pull the host type graph into the browser bundle.
  */
+import type { MirrorPort } from './mirror-port.js';
+/** Subscribe before reading so a turn cannot disappear in the mount gap. */
+export declare function watchMirror(port: MirrorPort, id: string, read: () => void): () => void;
 /** A durable or client-only event, as far as the mirror cares. */
 export interface MirrorEvent {
     readonly type: string;
+    readonly sessionId?: string;
+    readonly requestId?: string;
     readonly seq?: number;
     readonly data?: unknown;
 }
@@ -53,6 +58,9 @@ export interface MirrorModel {
     rows: MirrorRow[];
     state: MirrorTurnState;
 }
+export declare function asRecord(value: unknown): Record<string, unknown> | undefined;
+/** Join the text blocks of a message; ignore reasoning, images, and tool calls. */
+export declare function messageText(content: unknown): string;
 /**
  * Turn the event window into rows. Unknown event types are skipped, and a
  * message the mirror cannot read becomes no row rather than an error.

@@ -8,7 +8,7 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import type { MirrorPort } from './mirror-port.js'
 import { newRequestId } from './mirror-port.js'
-import { mirrorAvailability, mirrorFrom, type MirrorModel, type MirrorRow } from './session-mirror.js'
+import { mirrorAvailability, mirrorFrom, watchMirror, type MirrorModel, type MirrorRow } from './session-mirror.js'
 import { AdoptButton } from './versions.js'
 import { Glyph } from './glyphs.js'
 import type { Selection } from '../shared/patch.js'
@@ -103,15 +103,9 @@ export function LiveTalk({
   // work or the session changes so a closed canvas keeps no listener.
   useEffect(() => {
     const read = (): void => { setModel(mirrorFrom(port.window(sessionId)?.entries ?? [])) }
-    read()
-    if (sessionId.length === 0) return undefined
-    const release = port.retain?.(sessionId)
-    const unsubscribe = port.subscribe(sessionId, read)
-    return () => {
-      unsubscribe()
-      release?.()
-    }
-  }, [port, sessionId, work.sessionId])
+    if (sessionId.length === 0) return read()
+    return watchMirror(port, sessionId, read)
+  }, [port, sessionId])
 
   // Keep the newest row in view as the answer streams in.
   useEffect(() => {

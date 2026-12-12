@@ -85,6 +85,8 @@ export interface Work {
     channel: ChannelId;
     status: WorkStatus;
     title: string;
+    /** Last edit reported by the document store; never inferred from the session. */
+    updatedAt?: string;
     blocks: Block[];
     evidence: Evidence[];
     /**
@@ -159,6 +161,7 @@ export declare function withFidelity(work: Work, draftId: string, fidelity: Fide
     version?: number;
     differences?: readonly string[];
 }): Work;
+export declare function validDocTitle(title: string): boolean;
 /** Replace the title. Block text, revision, status, and evidence stay as they were. */
 export declare function withTitle(work: Work, title: string): Work;
 /** A patch record. Creating one does not read or write a work. */

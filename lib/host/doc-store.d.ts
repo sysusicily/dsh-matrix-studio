@@ -1,0 +1,104 @@
+import { type Body, type CommitResult, type DocAsset, type DocBlock, type DocDocument, type DocEdit, type DocFormat, type DocVersion, type Proposal, type TurnContext } from '../shared/doc.js';
+import { type Work, type WorkFileError } from '../shared/work.js';
+export declare class DocStore {
+    private readonly worksDir;
+    private readonly readWork;
+    private readonly turns;
+    constructor(worksDir: string | undefined, readWork: (dir: string, id: string) => Promise<Work>);
+    private get works();
+    private get root();
+    private dir;
+    private assets;
+    private workFile;
+    private version;
+    private exclusive;
+    private access;
+    private head;
+    private publish;
+    private snapshot;
+    private project;
+    private append;
+    listDocFormats(): Promise<{
+        id: DocFormat;
+        available: boolean;
+        disabledReasonKey: string;
+    }[]>;
+    createDocWork(opId: string, format: DocFormat, title: string, sessionId?: string): Promise<{
+        work: Work;
+        document: DocDocument;
+    }>;
+    copyDocWork(id: string, sessionId?: string): Promise<Work>;
+    private initialize;
+    recover(): Promise<WorkFileError[]>;
+    updateWork(id: string, update: (work: Work) => Work): Promise<Work>;
+    remove(id: string): Promise<void>;
+    private finishRemoval;
+    readDoc(id: string, _knownRevision?: number): Promise<DocDocument>;
+    private touch;
+    listDocVersions(id: string, cursor?: number): Promise<DocVersion[]>;
+    getDocVersion(id: string, revision: number): Promise<DocDocument>;
+    exportDoc(id: string, revision: number): Promise<{
+        filename: string;
+        html: string;
+    }>;
+    private commit;
+    saveDocBlocks(id: string, edit: DocEdit): Promise<CommitResult>;
+    saveDocStructure(id: string, opId: string, epoch: number, revision: number, input: DocBlock[]): Promise<CommitResult>;
+    private discardStaged;
+    restoreDocVersion(id: string, n: number, baseDocRevision: number, opId: string): Promise<CommitResult>;
+    private consume;
+    private invalidate;
+    private validateTurn;
+    prepareDocTurn(input: TurnContext): Promise<{
+        requestId: string;
+        expiresAt: string;
+    }>;
+    cancelDocTurn(workId: string, requestId: string): Promise<boolean>;
+    private frozen;
+    applyDocPatch(id: string, opId: string, requestId: string, input: Proposal): Promise<CommitResult>;
+    adoptDoc(id: string, opId: string, requestId: string, input: Proposal): Promise<CommitResult>;
+    /**
+     * Write one assistant answer into the body as the user asked, without a
+     * proposal object.
+     *
+     * This is the path a plain answer takes: the model wrote the article as prose
+     * instead of calling the tool, so the words themselves are the result. The
+     * commit is an ordinary full-document replace, keyed by `opId`, so a retry
+     * returns the first receipt and a concurrent edit makes it `stale` rather
+     * than overwriting someone's typing.
+     * @param id - the work.
+     * @param opId - idempotency key for this exact write.
+     * @param expectedRevision - the revision the answer was written against.
+     * @param bodies - already-parsed blocks.
+     * @param replace - true replaces the body, false appends to it.
+     */
+    /**
+     * Write assistant-produced bodies into the body.
+     *
+     * This is the path a conversation takes when it is the writing surface: the
+     * answer is already the document the user asked for, so it is committed
+     * instead of parked as a proposal. Replacing the body resets identity and
+     * epoch, like any other whole-document write; appending keeps the epoch so
+     * existing anchors stay comparable.
+     * @param id - the work.
+     * @param opId - idempotency key, so a retry returns the first receipt.
+     * @param expectedRevision - the revision the answer was written against.
+     * @param bodies - blocks the caller already sanitized.
+     * @param replace - true replaces the body, false appends to it.
+     */
+    writeAnswer(id: string, opId: string, expectedRevision: number, bodies: Body[], replace: boolean): Promise<CommitResult>;
+    /** Read one stored work by id, for the session index. */
+    readWorkById(id: string): Promise<Work>;
+    /** Find the doc work that owns one conversation, so a turn can be contextualized. */
+    findDocWorkBySession(sessionId: string): Promise<Work | undefined>;
+    importDocImage(id: string, dataUrl: string): Promise<DocAsset>;
+    getDocAsset(id: string, assetId: string): Promise<DocAsset>;
+    getDocThumbnail(id: string, assetId: string): Promise<string>;
+    checkDocTurn(id: string, requestId: string): Promise<void>;
+    prepareDocImages(id: string, requestId: string): Promise<{
+        refId: string;
+        ordinal: number;
+        handle: string;
+    }[]>;
+}
+//# sourceMappingURL=doc-store.d.ts.map

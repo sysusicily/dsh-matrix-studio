@@ -21,15 +21,18 @@ export class MemorySessions extends Service {
   }
 }
 
-/** In-memory tool registry. Registering 提出块编辑 stores the parser, it does not call a model. */
+/**
+ * In-memory tool registry. It keeps the definition it was given, the way the
+ * host's registry does, so a test can call the tool the model would call.
+ */
 export class PatchTools extends Service {
-  readonly handlers = new Map<string, (input: unknown) => unknown>()
+  readonly handlers = new Map<string, { execute: (input: unknown, exec: unknown) => Promise<unknown> }>()
 
   constructor(ctx: Context) {
     super(ctx, 'tools')
   }
 
-  register(name: string, run: (input: unknown) => unknown): void {
-    this.handlers.set(name, run)
+  register(tool: { name: string; execute: (input: unknown, exec: unknown) => Promise<unknown> }): void {
+    this.handlers.set(tool.name, tool)
   }
 }

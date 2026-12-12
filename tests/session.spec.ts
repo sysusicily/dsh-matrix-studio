@@ -103,7 +103,7 @@ describe('patch tool and payload', () => {
       name: PATCH_TOOL_NAME,
       input: createPatch('p1', 1, '先看水槽塞不塞得下。'),
     }
-    const fromTool = tools.handlers.get(PATCH_TOOL_NAME)?.(payload)
+    const fromTool = await tools.handlers.get(PATCH_TOOL_NAME)?.execute(payload, {})
     const fromParse = await registered.interpretTurn(JSON.stringify(payload))
     expect(fromTool).toEqual(fromParse)
     expect(fromParse).toEqual({
