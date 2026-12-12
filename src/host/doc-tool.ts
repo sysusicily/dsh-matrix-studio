@@ -18,6 +18,7 @@
  * `output` that can render one value — the shape below.
  */
 import { DOC_TOOL_NAME, parseProposal, type Proposal } from '../shared/doc.js'
+import { validateDocHtml } from '../shared/doc-sanitize.js'
 import { DOC_STYLE_GUIDE } from '../shared/doc-theme.js'
 
 /** The model-facing name of the HTML document tool. */
@@ -83,6 +84,10 @@ const REFUSAL = `${HTML_TOOL_NAME} 需要一条完整提案：kind="document" �
 export function proposeDocEdit(input: unknown): Proposal {
   const proposal = typeof input === 'object' && input !== null ? parseProposal(input) : null
   if (proposal === null) throw new DocProposalError(REFUSAL)
+  if (proposal.kind === 'document') {
+    const check = validateDocHtml(proposal.html)
+    if (!check.ok) throw new DocProposalError(check.reason)
+  }
   return proposal
 }
 
@@ -114,9 +119,10 @@ const editItem: Record<string, unknown> = {
 export const DOC_TOOL_DEFINITION: HostToolDefinition = {
   name: HTML_TOOL_NAME,
   environment: 'independent',
-  description: '把对当前 **HTML 文档** 的写入建议交给工作台。用户要求起草、改写、续写或重写时调用它一次，'
+  description: '把对当前 **HTML 文档** 的写入建议交给工作台。用户要求起草、改写、续写或重写时调用它提交，'
     + '不要在回复正文里复述 HTML。整篇写入用 kind="document"，局部改写用 kind="ranges"。'
-    + 'requestId 与 baseRevision 必须原样取自对话中的【文档编辑上下文】，不要自己编造。\n'
+    + 'requestId 与 baseRevision 必须原样取自对话中的【文档编辑上下文】，不要自己编造。'
+    + '若调用返回【HTML 预校验未通过】错误，必须立即根据报错自动修复 HTML/CSS 并重新调用本工具，直到校验通过后再向用户回复。\n'
     + `html 可以是标准 HTML 的任何内容标签，并支持丰富的视觉样式与排版组件：\n${HTML_VOCABULARY}\n\n${DOC_STYLE_GUIDE}`,
   parameters: {
     type: 'object',

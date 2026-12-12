@@ -7,10 +7,10 @@
  */
 import { describe, expect, it } from 'vitest'
 import {
-  parseHtml, renderBody, renderDocument, sanitizeFragment, validateBody,
+  parseHtml, renderBody, renderDocument, sanitizeFragment, validateBody, validateDocHtml,
 } from '../src/shared/doc-sanitize.ts'
 import { DOC_TOOL_NAME, docToolName, type Body, type DocDocument } from '../src/shared/doc.ts'
-import { DOC_TOOL_DEFINITION, HTML_TOOL_NAME, HTML_VOCABULARY } from '../src/host/doc-tool.ts'
+import { DOC_TOOL_DEFINITION, HTML_TOOL_NAME, HTML_VOCABULARY, proposeDocEdit } from '../src/host/doc-tool.ts'
 
 const doc = (bodies: Body[]): DocDocument => ({
   schemaVersion: 1, workId: 'w', format: 'html', lang: 'zh', revision: 1, epoch: 1, updatedAt: '',
@@ -94,6 +94,33 @@ describe('nothing executable or remote is ever stored', () => {
     expect(rendered).toContain('class="hero theme-ocean"')
     expect(rendered).toContain('class="stats"')
     expect(rendered).not.toContain('class="doc-doc-title"')
+  })
+
+  it('hoists custom <style> blocks into <head> and supports SVG filters & markers', () => {
+    const source = '<style>.kpi{background:#0b3d38;color:#fff;padding:12px}</style>'
+      + '<div class="kpi">指标</div>'
+      + '<svg viewBox="0 0 100 40"><defs><filter id="s"><feDropShadow dx="0" dy="2" stdDeviation="2" flood-opacity="0.2"/></filter>'
+      + '<marker id="arr" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 Z"/></marker></defs>'
+      + '<line x1="10" y1="20" x2="90" y2="20" stroke="#0b3d38" marker-end="url(#arr)" filter="url(#s)"/></svg>'
+    const bodies = parseHtml(source)
+    const rendered = renderDocument(doc(bodies), '图表')
+    expect(rendered).toMatch(/<head>[\s\S]*<style>\.kpi\{background:#0b3d38;color:#fff;padding:12px\}<\/style><\/head>/)
+    expect(rendered).toMatch(/<fedropshadow/i)
+    expect(rendered).toContain('markerWidth="8"')
+    expect(rendered).toContain('orient="auto"')
+  })
+
+  it('pre-validates HTML proposals to reject broken CSS, unclosed tags, and escaped markup', () => {
+    expect(validateDocHtml('<style>.a{color:red</style><p>hi</p>').ok).toBe(false)
+    expect(validateDocHtml('<style>.a{color:red}<p>hi</p>').ok).toBe(false)
+    expect(validateDocHtml('<svg viewBox="0 0 10 10"><rect width="10" height="10"/>').ok).toBe(false)
+    expect(validateDocHtml('<div class="banner">&lt;div style="max-width:780px"&gt;oops&lt;/div&gt;</div>').ok).toBe(false)
+    // Escaped HTML inside <pre><code> is legitimate documentation, not an error.
+    expect(validateDocHtml('<pre><code>&lt;div style="color:red"&gt;demo&lt;/div&gt;</code></pre>').ok).toBe(true)
+    expect(() => proposeDocEdit({
+      kind: 'document', requestId: 'req-1', baseDocRevision: 1,
+      html: '<style>.broken{color:red</style><p>text</p>',
+    })).toThrow(/花括号/)
   })
 
   it('rewrites an external link so it cannot reach back', () => {

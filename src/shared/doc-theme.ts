@@ -89,6 +89,7 @@ export function isSafeId(value: string): boolean {
   return /^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/.test(value) && !/^(?:sec-|doc-)/i.test(value)
 }
 
+const CSS_CONTROL_G = /[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g
 const CSS_CONTROL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f]/
 const CSS_URL = /url\(\s*(?:"([^"]*)"|'([^']*)'|([^)\s]+))\s*\)/gi
 const SAFE_CSS_URL = /^(?:#[\w-]{1,64}|data:image\/(?:png|jpeg|webp|gif|svg\+xml);base64,[a-zA-Z0-9+/=]+)$/i
@@ -101,7 +102,7 @@ const SAFE_CSS_URL = /^(?:#[\w-]{1,64}|data:image\/(?:png|jpeg|webp|gif|svg\+xml
  */
 export function sanitizeCss(raw: string, inline = false): string {
   if (typeof raw !== 'string' || raw.length === 0) return ''
-  let css = raw.replace(CSS_CONTROL, '')
+  let css = raw.replace(CSS_CONTROL_G, '')
     .replace(/<\/style/gi, '')
     .replace(/@(?:import|charset|namespace)\b[^;]*(?:;|$)/gi, '')
     .replace(/expression\s*\([^)]*\)/gi, 'none')
@@ -294,8 +295,8 @@ export function componentCss(scope = ''): string {
     r('.stat-delta.down::before', 'content:"▼ ";font-size:.8em'),
 
     // Badges.
-    r('.badge,.tag', `display:inline-flex;align-items:center;gap:.3em;padding:.08em .65em;margin:0 .15em;font-size:.78em;font-weight:650;`
-      + `line-height:1.65;vertical-align:.08em;white-space:nowrap;color:${tone};background:color-mix(in srgb,${tone} 12%,transparent);`
+    r('.badge,.tag', `display:inline-flex;align-items:center;gap:.3em;max-width:100%;padding:.08em .65em;margin:0 .15em;font-size:.78em;font-weight:650;`
+      + `line-height:1.65;vertical-align:.08em;white-space:normal;word-break:break-word;color:${tone};background:color-mix(in srgb,${tone} 12%,transparent);`
       + `border:1px solid color-mix(in srgb,${tone} 26%,transparent)`),
     r('.badge', 'border-radius:999px'),
     r('.tag', 'border-radius:6px'),

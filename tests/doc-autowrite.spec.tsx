@@ -236,3 +236,51 @@ it('does not write the same answer twice when the page is reopened', async () =>
     await rm(profile, { recursive: true, force: true })
   }
 })
+
+it('feeds pre-validation errors back to the agent for auto-repair and writes the fixed proposal', async () => {
+  const profile = await mkdtemp(join(tmpdir(), 'doc-auto-repair-'))
+  try {
+    const remote = apply(new Context(), { profileDir: profile })
+    const { work } = await remote.createDocWork('new', 'html', '西湖', 'session')
+    const { api, entries, notify } = harness(remote)
+    await mount(api, work)
+    await act(async () => { await api.readDoc(work.id) })
+
+    // A fenced proposal with broken CSS arrives; canvas must reject it and prompt the agent to fix it.
+    entries.push(
+      { type: 'event', event: { type: 'turn/start', sessionId: 'session', data: { turn: 1 } } },
+      { type: 'event', event: { type: 'assistant/message', sessionId: 'session', data: {
+        turn: 1, message: { id: 'm1', content: [{ type: 'text',
+          text: '```doc-edit-v1\n' + JSON.stringify({
+            kind: 'document', requestId: 'req-1', baseDocRevision: 1,
+            html: '<style>.a{color:red</style><p>西湖</p>',
+          }) + '\n```' }] } } } },
+      { type: 'event', event: { type: 'turn/end', sessionId: 'session', data: { turn: 1, reason: { kind: 'completed' } } } },
+    )
+    await act(async () => {
+      notify()
+      await vi.waitFor(() => expect(api.mirror!.prompt).toHaveBeenCalledOnce())
+    })
+    const promptMock = api.mirror!.prompt as ReturnType<typeof vi.fn>
+    expect(promptMock.mock.calls[0]?.[0]).toBe('session')
+    expect(String(promptMock.mock.calls[0]?.[1])).toContain('HTML 预校验未通过')
+    expect(String(promptMock.mock.calls[0]?.[1])).toContain('花括号')
+    expect((await remote.readDoc(work.id)).revision).toBe(1)
+
+    // Agent sends the repaired HTML on turn 2; it lands cleanly.
+    entries.push(
+      { type: 'event', event: { type: 'turn/start', sessionId: 'session', data: { turn: 2 } } },
+      { type: 'event', event: { type: 'tool/result', sessionId: 'session', data: {
+        turn: 2, meta: { kind: 'document', requestId: 'req-2', baseDocRevision: 1, html: '<style>.a{color:red}</style><p class="a">修复后的西湖</p>' },
+        message: { name: 'matrix_studio_edit_doc', content: [{ type: 'text', text: '已准备好整篇写入。' }] } } } },
+      { type: 'event', event: { type: 'turn/end', sessionId: 'session', data: { turn: 2, reason: { kind: 'completed' } } } },
+    )
+    await act(async () => {
+      notify()
+      await vi.waitFor(async () => { expect((await remote.readDoc(work.id)).revision).toBe(2) })
+    })
+    expect(JSON.stringify(await remote.readDoc(work.id))).toContain('修复后的西湖')
+  } finally {
+    await rm(profile, { recursive: true, force: true })
+  }
+})

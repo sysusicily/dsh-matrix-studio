@@ -28,6 +28,23 @@ export declare function checkFragment(html: string): void;
 export declare function sanitizeFragment(html: string): string;
 /** Untrusted HTML cannot mint asset references or import persistent IDs. */
 export declare function parseHtml(html: string): Body[];
+export type DocHtmlValidation = {
+    ok: true;
+    blocks: number;
+} | {
+    ok: false;
+    errors: string[];
+    reason: string;
+};
+/** Format validation errors as a direct self-repair instruction for the agent. */
+export declare function formatHtmlValidationFeedback(errors: readonly string[], tool?: string): string;
+/**
+ * Pre-validate an HTML document proposal before returning success to the model.
+ *
+ * Collects all structural, CSS, escaping, and renderability issues at once so
+ * the agent receives concrete diagnostics and can auto-repair in a single retry.
+ */
+export declare function validateDocHtml(html: string): DocHtmlValidation;
 /** Visible text of a stored HTML fragment, skipping `<style>` declarations. */
 export declare function htmlBlockText(html: string): string;
 /** The document snapshot is informational: only touched blocks and epoch must still match. */

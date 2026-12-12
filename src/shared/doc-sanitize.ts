@@ -1,6 +1,6 @@
 import { defaultTreeAdapter, parseFragment, serializeOuter, type DefaultTreeAdapterTypes as Tree } from 'parse5'
 import {
-  BLOCK_BYTES, DOC_BYTES, docId, exact, fits, isDocId, isRevision, leaves, leafText, parseProposal,
+  BLOCK_BYTES, DOC_BYTES, DOC_TOOL_NAME, docId, exact, fits, isDocId, isRevision, leaves, leafText, parseProposal,
   type Anchor, type Body, type DocBlock, type DocDocument, type DocEdit, type DocSelection, type Leaf, type Mark, type Proposal, type Run,
 } from './doc.js'
 import {
@@ -277,14 +277,11 @@ body{
 }
 .doc-toc{display:none}
 .doc-sheet{
-  position:relative;max-width:860px;width:100%;margin:0 auto;overflow:hidden;
-  background:var(--doc-paper);border:1px solid var(--doc-line);border-radius:20px;
+  position:relative;max-width:min(920px,100%);width:100%;margin:0 auto;
+  background:linear-gradient(90deg,var(--doc-accent),var(--doc-accent-2)) top/100% 4px no-repeat,var(--doc-paper);
+  border:1px solid var(--doc-line);border-radius:20px;
   padding:clamp(26px,5vw,56px) clamp(20px,5.6vw,62px);
   box-shadow:var(--doc-shadow);
-}
-.doc-sheet::before{
-  content:"";position:absolute;inset:0 0 auto;height:4px;
-  background:linear-gradient(90deg,var(--doc-accent),var(--doc-accent-2));
 }
 .doc-meta{
   display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;
@@ -331,100 +328,104 @@ body{
   .doc-toc-inline{display:none}
   .doc-shell[data-toc="true"] .doc-sheet{margin:0}
 }
+.doc-content{min-width:0;overflow-wrap:break-word;overflow-x:auto}
+.doc-content>*{max-width:100%}
 .doc-content>:first-child{margin-top:0}
 .doc-anchor{display:block;height:0;scroll-margin-top:24px}
 .doc-doc-title{margin-top:0}
-p{margin:0 0 1.1em}
-h1,h2,h3,h4,h5,h6{
+:where(p){margin:0 0 1.1em}
+:where(h1,h2,h3,h4,h5,h6){
   color:var(--doc-ink);font-weight:700;line-height:1.34;letter-spacing:-.016em;
   margin:2em 0 .7em;scroll-margin-top:24px;font-family:var(--doc-heading-font);
 }
-h1{font-size:clamp(1.8rem,3.4vw,2.35rem);margin-top:0;letter-spacing:-.026em;line-height:1.22}
-h1::after{
+:where(h1){font-size:clamp(1.8rem,3.4vw,2.35rem);margin-top:0;letter-spacing:-.026em;line-height:1.22}
+:where(.doc-content>h1:not([class]):not([style]):not(:has(.num)))::after{
   content:"";display:block;width:56px;height:4px;margin-top:.45em;border-radius:4px;
   background:linear-gradient(90deg,var(--doc-accent),var(--doc-accent-2));
 }
-h2{font-size:1.42rem;margin-top:2.4em;padding-left:.75em;position:relative}
-h2::before{
+:where(h2){font-size:1.42rem;margin-top:2.4em}
+:where(.doc-content>h2:not([class]):not([style]):not(:has(.num))){padding-left:.75em;position:relative}
+:where(.doc-content>h2:not([class]):not([style]):not(:has(.num)))::before{
   content:"";position:absolute;left:0;top:.2em;bottom:.2em;width:5px;border-radius:5px;
   background:linear-gradient(180deg,var(--doc-accent),var(--doc-accent-2));
 }
-h3{font-size:1.16rem;margin-top:1.8em;color:color-mix(in srgb,var(--doc-accent) 30%,var(--doc-ink))}
-h4{font-size:1.02rem}
-h5,h6{font-size:.95rem;color:var(--doc-ink-soft)}
-ul,ol{margin:0 0 1.15em;padding-left:1.5em}
-li{margin:.4em 0}
-ul>li::marker{color:var(--doc-accent)}
-ol>li::marker{color:var(--doc-accent);font-weight:700;font-variant-numeric:tabular-nums}
-blockquote{
+:where(h3){font-size:1.16rem;margin-top:1.8em;color:color-mix(in srgb,var(--doc-accent) 30%,var(--doc-ink))}
+:where(h4){font-size:1.02rem}
+:where(h5,h6){font-size:.95rem;color:var(--doc-ink-soft)}
+:where(ul,ol){margin:0 0 1.15em;padding-left:1.5em}
+:where(li){margin:.4em 0}
+:where(ul>li)::marker{color:var(--doc-accent)}
+:where(ol>li)::marker{color:var(--doc-accent);font-weight:700;font-variant-numeric:tabular-nums}
+:where(blockquote){
   position:relative;margin:1.6em 0;padding:1em 1.3em 1em 1.4em;
   border-left:4px solid var(--doc-accent);border-radius:0 14px 14px 0;
   background:linear-gradient(135deg,var(--doc-accent-soft),color-mix(in srgb,var(--doc-accent-2) 5%,transparent));
   color:var(--doc-ink-soft);
 }
-blockquote>:last-child{margin-bottom:0}
-a{color:var(--doc-accent);text-decoration:none;border-bottom:1px solid color-mix(in srgb,var(--doc-accent) 35%,transparent)}
-a:hover{border-bottom-color:var(--doc-accent)}
-strong{font-weight:700;color:color-mix(in srgb,var(--doc-accent) 18%,var(--doc-ink))}
-mark{
+:where(blockquote)>:last-child{margin-bottom:0}
+:where(a){color:var(--doc-accent);text-decoration:none;border-bottom:1px solid color-mix(in srgb,var(--doc-accent) 35%,transparent)}
+:where(a):hover{border-bottom-color:var(--doc-accent)}
+:where(strong){font-weight:700}
+:where(mark){
   color:inherit;padding:.02em .22em;border-radius:4px;
   background:linear-gradient(180deg,transparent 40%,color-mix(in srgb,var(--doc-accent-2) 26%,transparent) 40%);
 }
-code{
+:where(code){
   padding:.14em .42em;border-radius:6px;color:color-mix(in srgb,var(--doc-accent) 70%,var(--doc-ink));
   background:var(--doc-accent-soft);border:1px solid color-mix(in srgb,var(--doc-accent) 16%,transparent);
   font:.86em/1.55 ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,monospace;overflow-wrap:anywhere;
 }
-pre{
-  position:relative;margin:1.5em 0;padding:1.1rem 1.25rem;overflow-x:auto;border-radius:14px;
+:where(pre){
+  position:relative;margin:1.5em 0;padding:1.1rem 1.25rem;max-width:100%;overflow-x:auto;border-radius:14px;
   color:#e2e8f0;background:#0f172a;border:1px solid #1e293b;
   box-shadow:inset 0 1px 0 rgba(255,255,255,.04),0 14px 30px -22px rgba(15,23,42,.6);
   font:13.5px/1.7 ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,monospace;
   white-space:pre-wrap;word-break:break-word;
 }
-pre code{padding:0;background:none;border:0;font:inherit;color:inherit}
-kbd{
+:where(pre code){padding:0;background:none;border:0;font:inherit;color:inherit}
+:where(kbd){
   display:inline-block;padding:.05em .45em;border-radius:6px;border:1px solid var(--doc-line);border-bottom-width:2px;
   background:var(--doc-wash);font:.82em/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
 }
-table{
-  width:100%;margin:1.6em 0;border-collapse:separate;border-spacing:0;font-size:.93em;
+:where(table){
+  width:100%;max-width:100%;margin:1.6em 0;border-collapse:separate;border-spacing:0;font-size:.93em;
   border:1px solid var(--doc-line);border-radius:14px;overflow:hidden;
   box-shadow:0 1px 2px rgba(15,23,42,.03),0 10px 24px -20px rgba(15,23,42,.25);
 }
-caption{caption-side:top;padding:0 0 .6em;text-align:left;font-weight:650;color:var(--doc-ink-soft)}
-th,td{padding:.72em 1em;text-align:left;vertical-align:top;border-bottom:1px solid var(--doc-line)}
-th+th,td+td{border-left:1px solid color-mix(in srgb,var(--doc-line) 65%,transparent)}
-tr:last-child td{border-bottom:0}
-th{
+:where(caption){caption-side:top;padding:0 0 .6em;text-align:left;font-weight:650;color:var(--doc-ink-soft)}
+:where(th,td){padding:.72em 1em;text-align:left;vertical-align:top;border-bottom:1px solid var(--doc-line)}
+:where(th+th,td+td){border-left:1px solid color-mix(in srgb,var(--doc-line) 65%,transparent)}
+:where(tr:last-child td){border-bottom:0}
+:where(th){
   background:linear-gradient(180deg,color-mix(in srgb,var(--doc-accent) 11%,var(--doc-paper)),color-mix(in srgb,var(--doc-accent) 6%,var(--doc-paper)));
   font-weight:680;font-size:.9em;color:color-mix(in srgb,var(--doc-accent) 55%,var(--doc-ink));
 }
-tr:hover td{background:color-mix(in srgb,var(--doc-accent) 3.5%,transparent)}
-img{display:block;max-width:100%;height:auto;margin:1.8em auto;border-radius:14px;border:1px solid var(--doc-line);
+:where(tr:hover td){background:color-mix(in srgb,var(--doc-accent) 3.5%,transparent)}
+:where(img){display:block;max-width:100%;height:auto;margin:1.8em auto;border-radius:14px;border:1px solid var(--doc-line);
   box-shadow:0 18px 36px -26px rgba(15,23,42,.45)}
-figure{margin:2em 0;text-align:center}
-figure img{margin:0 auto}
-figcaption{margin-top:.7em;font-size:.86em;line-height:1.6;color:var(--doc-ink-faint)}
-details:not(.doc-toc-inline){
+:where(svg){max-width:100%;height:auto}
+:where(figure){margin:2em 0;text-align:center}
+:where(figure img){margin:0 auto}
+:where(figcaption){margin-top:.7em;font-size:.86em;line-height:1.6;color:var(--doc-ink-faint)}
+:where(details:not(.doc-toc-inline)){
   margin:1.25em 0;padding:.8em 1.1em;border:1px solid var(--doc-line);border-radius:12px;background:var(--doc-wash);
 }
-details:not(.doc-toc-inline)[open]{background:var(--doc-paper);box-shadow:0 10px 24px -20px rgba(15,23,42,.3)}
-details:not(.doc-toc-inline)>summary{cursor:pointer;font-weight:650;color:var(--doc-ink)}
-details:not(.doc-toc-inline)>summary::marker{color:var(--doc-accent)}
-dl{margin:0 0 1.15em}
-dt{font-weight:650}
-dd{margin:0 0 .6em 1.2em;color:var(--doc-ink-soft)}
-hr{
+:where(details:not(.doc-toc-inline)[open]){background:var(--doc-paper);box-shadow:0 10px 24px -20px rgba(15,23,42,.3)}
+:where(details:not(.doc-toc-inline)>summary){cursor:pointer;font-weight:650;color:var(--doc-ink)}
+:where(details:not(.doc-toc-inline)>summary)::marker{color:var(--doc-accent)}
+:where(dl){margin:0 0 1.15em}
+:where(dt){font-weight:650}
+:where(dd){margin:0 0 .6em 1.2em;color:var(--doc-ink-soft)}
+:where(hr){
   margin:2.6em auto;height:1px;border:0;overflow:visible;text-align:center;
   background:linear-gradient(90deg,transparent,color-mix(in srgb,var(--doc-accent) 35%,var(--doc-line)) 20%,color-mix(in srgb,var(--doc-accent-2) 35%,var(--doc-line)) 80%,transparent);
 }
-hr::after{
+:where(.doc-content>hr:not([class]):not([style]))::after{
   content:"";display:inline-block;position:relative;top:-5px;width:9px;height:9px;transform:rotate(45deg);
   background:linear-gradient(135deg,var(--doc-accent),var(--doc-accent-2));box-shadow:0 0 0 5px var(--doc-paper);
 }
-progress,meter,input,select,textarea,button{accent-color:var(--doc-accent)}
-sub,sup{font-size:.75em;line-height:0}
+:where(progress,meter,input,select,textarea,button){accent-color:var(--doc-accent)}
+:where(sub,sup){font-size:.75em;line-height:0}
 ::selection{background:color-mix(in srgb,var(--doc-accent) 22%,transparent)}
 ${componentCss()}
 @media (max-width:560px){
@@ -492,11 +493,18 @@ export function renderDocument(
   let total = 0
   let words = 0
   const toc: { id: string; level: 1 | 2 | 3; text: string }[] = []
+  const extraStyles: string[] = []
   const html = doc.blocks.map(block => {
     const body = validateBody(block)
     const base = canonical(body)
     bytes += encoder.encode(base).length
     check(bytes <= DOC_BYTES, 'too-large')
+    if (body.kind === 'html' && /^<style[\s>]/i.test(body.html)) {
+      extraStyles.push(body.html)
+      total += encoder.encode(body.html).length
+      check(total <= 48 * 1024 * 1024, 'too-large')
+      return ''
+    }
     let output = body.kind === 'image' ? serialize(body, assetUrl) : base
     if (annotate) output = annotateBlock(output, block)
     const plain = body.kind === 'html'
@@ -527,7 +535,7 @@ export function renderDocument(
   }).join('')
   const zhDoc = doc.lang.toLowerCase().startsWith('zh')
   const minutes = Math.max(1, Math.ceil(words / 400))
-  const first = doc.blocks[0]
+  const first = doc.blocks.find(block => !(block.kind === 'html' && /^<style[\s>]/i.test(block.html)))
   const hasLeadH1 = (first?.kind === 'heading' && first.level === 1 && leafText(first.leaf).trim().length > 0)
     // A cover (`<header class="hero"><h1>…`) already titles the page.
     || (first?.kind === 'html' && /<h1[\s>]/.test(first.html))
@@ -549,7 +557,7 @@ export function renderDocument(
     ? `<h1 class="doc-doc-title">${escape(title)}</h1>`
     : ''
   const shell = `<div class="doc-shell" data-toc="${hasToc ? 'true' : 'false'}">${sidebarToc}<article class="doc-sheet">${meta}${leadTitle}${inlineToc}<div class="doc-content">${html}</div></article></div>`
-  const result = `<!doctype html><html lang="${escape(doc.lang)}"${theme ? ` data-doc-style="${theme}"` : ''}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escape(title)}</title><style>${css}</style></head><body>${shell}</body></html>`
+  const result = `<!doctype html><html lang="${escape(doc.lang)}"${theme ? ` data-doc-style="${theme}"` : ''}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escape(title)}</title><style>${css}</style>${extraStyles.join('')}</head><body>${shell}</body></html>`
   check(fits(result, 48 * 1024 * 1024), 'too-large')
   return result
 }
@@ -572,15 +580,20 @@ const blocked = new Set(('script iframe frame frameset object embed applet param
   + 'foreignobject animate set animatemotion animatetransform feimage').split(' '))
 
 const svgTags = new Set(('svg g path circle ellipse rect line polyline polygon text tspan textpath '
-  + 'defs lineargradient radialgradient stop clippath mask pattern marker symbol use desc').split(' '))
+  + 'defs lineargradient radialgradient stop clippath mask pattern marker symbol use desc '
+  + 'filter fedropshadow fegaussianblur feoffset femerge femergenode feblend fecolormatrix feflood fecomposite').split(' '))
 
 const svgAttrs = new Set(('viewbox width height x y x1 y1 x2 y2 cx cy r rx ry d points '
   + 'fill fill-opacity fill-rule stroke stroke-width stroke-opacity stroke-linecap stroke-linejoin '
   + 'stroke-dasharray stroke-dashoffset opacity transform offset stop-color stop-opacity '
   + 'gradientunits gradienttransform spreadmethod text-anchor dominant-baseline alignment-baseline '
-  + 'font-size font-weight font-family font-style letter-spacing dx dy preserveaspectratio xmlns '
-  + 'clip-path mask marker-start marker-mid marker-end pathlength vector-effect paint-order '
-  + 'id class style href role aria-label aria-hidden').split(' '))
+  + 'font-size font-weight font-family font-style letter-spacing word-spacing writing-mode dx dy rotate '
+  + 'preserveaspectratio xmlns xmlns:xlink clip-path clippathunits mask maskunits maskcontentunits '
+  + 'patternunits patterntransform patterncontentunits '
+  + 'marker-start marker-mid marker-end markerwidth markerheight refx refy orient markerunits '
+  + 'filter filterunits stddeviation flood-color flood-opacity in in2 result mode values type k1 k2 k3 k4 operator '
+  + 'startoffset textlength lengthadjust shape-rendering color pathlength vector-effect paint-order '
+  + 'id class style href xlink:href role aria-label aria-hidden aria-labelledby aria-describedby').split(' '))
 
 const containers = new Set('div article section main header footer aside address nav hgroup'.split(' '))
 const structures = new Set('p h1 h2 h3 h4 h5 h6 blockquote pre ul ol table hr'.split(' '))
@@ -618,10 +631,11 @@ const tagAttrs = new Map<string, Set<string>>([
   ['ol', new Set('start reversed type'.split(' '))],
   ['ul', new Set(['type'])],
   ['li', new Set(['value'])],
-  ['td', new Set('colspan rowspan headers abbr scope'.split(' '))],
-  ['th', new Set('colspan rowspan headers abbr scope'.split(' '))],
-  ['col', new Set(['span'])],
-  ['colgroup', new Set(['span'])],
+  ['td', new Set('colspan rowspan headers abbr scope align valign width height'.split(' '))],
+  ['th', new Set('colspan rowspan headers abbr scope align valign width height'.split(' '))],
+  ['tr', new Set('align valign'.split(' '))],
+  ['col', new Set('span width'.split(' '))],
+  ['colgroup', new Set('span width'.split(' '))],
   ['time', new Set(['datetime'])],
   ['data', new Set(['value'])],
   ['blockquote', new Set(['cite'])],
@@ -643,7 +657,7 @@ const tagAttrs = new Map<string, Set<string>>([
   ['progress', new Set('value max'.split(' '))],
   ['form', new Set('name'.split(' '))],
   ['fieldset', new Set('name disabled'.split(' '))],
-  ['table', new Set(['summary'])],
+  ['table', new Set('summary width cellpadding cellspacing border'.split(' '))],
   ['menu', new Set(['type'])],
 ])
 
@@ -671,7 +685,7 @@ function isAllowedAttr(tag: string, name: string, value: string, inSvg = false):
   if (name === 'style') return value.length > 0 && isSafeCss(value, true)
   if (inSvg) {
     if (!svgAttrs.has(name)) return false
-    if (name === 'href') return /^#[\w-]{1,64}$/.test(value)
+    if (name === 'href' || name === 'xlink:href') return /^#[\w-]{1,64}$/.test(value)
     return !/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(value)
   }
   const allowed = tagAttrs.get(tag)
@@ -1029,6 +1043,99 @@ export function parseHtml(html: string): Body[] {
   }
   walk(tree.childNodes)
   return blocks
+}
+
+export type DocHtmlValidation =
+  | { ok: true; blocks: number }
+  | { ok: false; errors: string[]; reason: string }
+
+/** Format validation errors as a direct self-repair instruction for the agent. */
+export function formatHtmlValidationFeedback(errors: readonly string[], tool = DOC_TOOL_NAME): string {
+  const list = errors.map((item, i) => `${i + 1}. ${item}`).join('\n')
+  return `【HTML 预校验未通过，未写入文档】请根据以下问题自动修复后立即重新调用「${tool}」提交，不要直接向用户输出报错或 HTML 源码：\n${list}`
+}
+
+/**
+ * Pre-validate an HTML document proposal before returning success to the model.
+ *
+ * Collects all structural, CSS, escaping, and renderability issues at once so
+ * the agent receives concrete diagnostics and can auto-repair in a single retry.
+ */
+export function validateDocHtml(html: string): DocHtmlValidation {
+  if (typeof html !== 'string' || html.trim().length === 0) {
+    const errors = ['html 内容为空，请提供完整的 HTML 正文。']
+    return { ok: false, errors, reason: formatHtmlValidationFeedback(errors) }
+  }
+  const errors: string[] = []
+  const openStyles = (html.match(/<style(?:\s[^>]*)?>/gi) ?? []).length
+  const closeStyles = (html.match(/<\/style\s*>/gi) ?? []).length
+  if (openStyles !== closeStyles) {
+    errors.push(`存在未闭合的 <style> 标签（开始 ${openStyles} 个，闭合 ${closeStyles} 个），会导致后续页面内容无法渲染，请补全 </style>。`)
+  }
+  const openSvgs = (html.match(/<svg(?:\s[^>]*)?(?<!\/)>/gi) ?? []).length
+  const closeSvgs = (html.match(/<\/svg\s*>/gi) ?? []).length
+  if (openSvgs !== closeSvgs) {
+    errors.push(`存在未闭合的 <svg> 标签（开始 ${openSvgs} 个，闭合 ${closeSvgs} 个），请补全 </svg>。`)
+  }
+  let styleIndex = 0
+  for (const match of html.matchAll(/<style(?:\s[^>]*)?>([\s\S]*?)<\/style\s*>/gi)) {
+    styleIndex++
+    const body = (match[1] ?? '')
+      .replace(/\/\*[\s\S]*?\*\//g, '')
+      .replace(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/g, '')
+    let depth = 0
+    let negative = false
+    for (const ch of body) {
+      if (ch === '{') depth++
+      else if (ch === '}') {
+        depth--
+        if (depth < 0) { negative = true; break }
+      }
+    }
+    if (negative) {
+      errors.push(`第 ${styleIndex} 个 <style> 块中存在多余的闭合花括号 }，会导致后续样式失效，请修复 CSS 语法。`)
+    } else if (depth !== 0) {
+      errors.push(`第 ${styleIndex} 个 <style> 块中花括号 { } 未配对（缺少 ${depth} 个 }），会导致部分样式失效，请修复 CSS 语法。`)
+    }
+  }
+  const withoutCode = html
+    .replace(/<pre(?:\s[^>]*)?>[\s\S]*?<\/pre\s*>/gi, '')
+    .replace(/<code(?:\s[^>]*)?>[\s\S]*?<\/code\s*>/gi, '')
+  const escapedTag = /&lt;(?:div|section|header|article|footer|main|aside|table|style|svg)\b[^&\n]{0,60}/i.exec(withoutCode)
+  if (escapedTag !== null) {
+    errors.push(`正文检测到被错误转义的 HTML 标签片段（${escapedTag[0]}…），会被渲染为原始代码文本；请直接输出未转义的 HTML 标签。`)
+  }
+  let bodies: Body[] | undefined
+  try {
+    bodies = parseHtml(html)
+  } catch (error) {
+    const code = error instanceof Error ? error.message : 'invalid'
+    if (code === 'too-large') {
+      errors.push('HTML 内容或单个顶层块超过大小限制（单块上限 100KB），请拆分为多个顶层区块或精简内容。')
+    } else {
+      errors.push('HTML 结构无效，无法通过解析校验，请检查标签嵌套与属性。')
+    }
+  }
+  if (bodies !== undefined) {
+    const visible = bodies.filter(b => !(b.kind === 'html' && /^<style[\s>]/i.test(b.html)))
+    if (visible.length === 0) {
+      errors.push('清洗后没有可渲染的可见内容，请检查是否缺少正文或使用了不支持的标签。')
+    } else {
+      try {
+        const preview: DocDocument = {
+          schemaVersion: 1, workId: 'validate', format: 'html', lang: 'zh-CN', revision: 1, epoch: 1, updatedAt: '',
+          blocks: bodies.map((body, i) => ({ ...body, id: `v${i}`, revision: 1, author: 'agent', updatedAt: '' })),
+        }
+        renderDocument(preview, '')
+      } catch {
+        errors.push('HTML 预渲染校验失败，请检查标签与样式是否合法。')
+      }
+    }
+  }
+  if (errors.length > 0) {
+    return { ok: false, errors, reason: formatHtmlValidationFeedback(errors) }
+  }
+  return { ok: true, blocks: bodies!.length }
 }
 
 /** Visible text of a stored HTML fragment, skipping `<style>` declarations. */

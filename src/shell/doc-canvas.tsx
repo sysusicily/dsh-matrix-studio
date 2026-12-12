@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type CSSProperties, type MutableRefObject, type ReactNode } from 'react'
 import { docId, leaves, leafText, type Anchor, type Body, type DocBlock, type DocDocument, type DocPatch, type DocVersion, type ImageRef, type Proposal, type TurnContext } from '../shared/doc.js'
 import { markdownToBodies } from '../shared/doc-markdown.js'
-import { parseHtml, renderBody, renderDocument, validateBody, validateSelection } from '../shared/doc-sanitize.js'
+import { parseHtml, renderBody, renderDocument, validateBody, validateDocHtml, validateSelection } from '../shared/doc-sanitize.js'
 import type { Work } from '../shared/work.js'
 import type { StudioApi } from './api.js'
 import { lastTurnScope, latestWrite, type LatestWrite } from './chat-proposals.js'
@@ -269,6 +269,8 @@ function Workspace({ api, work, onBack, onWork, zh, beforeLeave, renderChat }: P
    * through refs, so it can never resubscribe on its own output.
    */
   const seenWrites = useRef(new Set<string>())
+  /** Consecutive auto-repair prompts sent for invalid HTML proposals (bounded to prevent loops). */
+  const repairCount = useRef(0)
   /** Re-run the scan when the document stops being dirty, so a held-back answer lands. */
   const scanWrites = useRef<() => void>(() => {})
   useEffect(() => {
@@ -388,10 +390,23 @@ function Workspace({ api, work, onBack, onWork, zh, beforeLeave, renderChat }: P
         // A tool call is not ambiguous: the model was asked to write and said
         // what to write, so it lands with the version history as the safety net.
         if (found.proposal.kind === 'ranges') {
+          repairCount.current = 0
           if (turns.current.has(found.proposal.requestId)) await applyRanges(found.proposal, current)
           else await review(found.proposal, current)
           return
         }
+        const checked = validateDocHtml(found.proposal.html)
+        if (!checked.ok) {
+          if (repairCount.current < 2) {
+            repairCount.current += 1
+            setNotice(t('HTML 预校验未通过，已自动反馈给写作助手修复…', 'HTML pre-check failed; sent back to the assistant to fix…'))
+            await port.prompt(sessionId, checked.reason, docId()).catch(fail)
+          } else {
+            setNotice(t('HTML 多次预校验未通过，请让助手简化或重写', 'HTML failed validation repeatedly. Ask the assistant to simplify or rewrite.'))
+          }
+          return
+        }
+        repairCount.current = 0
         const bodies = parseHtml(found.proposal.html)
         if (bodies.length === 0 || alreadyLanded(current, bodies, true)) return
         if (found.proposal.baseDocRevision !== current.revision) {
