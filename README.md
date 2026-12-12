@@ -134,6 +134,8 @@ scripts/
 
 公众号多账号：产品见 [docs/wx-accounts-product.html](docs/wx-accounts-product.html)，技术见 [docs/wx-accounts-technical.html](docs/wx-accounts-technical.html)。
 
+办公「写文档」（人机双写：对话 + 可编辑文档、选区入上下文、多格式分期）的产品 / UI / 交互 / 技术设计：[docs/office-write-doc-design.html](docs/office-write-doc-design.html)。
+
 ## 创作流水线新增的数据
 
 `$DSH_HOME/profiles/<profile>/dsh-matrix-studio/` 下多了四处。它们都不含密钥，删掉也不会损坏作品文件：

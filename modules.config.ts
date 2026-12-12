@@ -8,5 +8,5 @@ export const moduleEntries = {
   media: true,
   stock: true,
   office: true,
-  commerce: true,
+  commerce: false,
 } as const
