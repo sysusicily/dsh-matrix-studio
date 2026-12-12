@@ -405,6 +405,7 @@ export declare const zh: {
     readonly stepDeliver: "写入草稿箱";
     readonly assistant: "创作助手";
     readonly assistantLead: "改哪一段、往哪个方向改，都可以直接说。";
+    readonly toolDetail: "详情";
     readonly quickFirst: "先写第一版";
     readonly quickTighten: "整体再收紧一点";
     readonly quickVoice: "开头再口语一点";

@@ -205,7 +205,96 @@ export function renderBody(body: Body, assetUrl?: AssetUrl): string {
   return serialize(validateBody(body), assetUrl)
 }
 
-const css = 'body{max-width:44em;margin:auto;padding:2em;font:16px/1.85 system-ui;overflow-wrap:anywhere}img{max-width:100%}pre{white-space:pre-wrap}table{border-collapse:collapse}th,td{border:1px solid #ccc;padding:.4em}'
+/**
+ * The standalone page, styled for reading.
+ *
+ * The export is a file someone opens on its own, so the stylesheet is the
+ * whole design: one centred column, generous leading, and an accent only
+ * where it separates a heading or marks a quote. It follows the operating
+ * system's scheme, and a reader embedding the page can pin one theme with
+ * `data-doc-theme` on `<html>` so the page does not flip against its host.
+ */
+const css = `
+:root{
+  color-scheme:light;
+  --doc-ink:#1f2328;--doc-ink-soft:#4b5563;--doc-ink-faint:#6b7280;
+  --doc-bg:#fff;--doc-line:#e6e8ec;--doc-wash:#f6f7f9;--doc-accent:#2f6feb;
+}
+:root[data-doc-theme="dark"]{
+  color-scheme:dark;
+  --doc-ink:#e6e8eb;--doc-ink-soft:#b7bcc5;--doc-ink-faint:#8b929c;
+  --doc-bg:#17181b;--doc-line:#2c2f36;--doc-wash:#1f2126;--doc-accent:#6ea8ff;
+}
+@media (prefers-color-scheme:dark){
+  :root:not([data-doc-theme]){
+    color-scheme:dark;
+    --doc-ink:#e6e8eb;--doc-ink-soft:#b7bcc5;--doc-ink-faint:#8b929c;
+    --doc-bg:#17181b;--doc-line:#2c2f36;--doc-wash:#1f2126;--doc-accent:#6ea8ff;
+  }
+}
+*{box-sizing:border-box}
+html{background:var(--doc-bg)}
+body{
+  margin:0 auto;max-width:46rem;padding:clamp(2.4rem,6vw,4.6rem) clamp(1.15rem,4vw,2.6rem) 5rem;
+  background:var(--doc-bg);color:var(--doc-ink);overflow-wrap:anywhere;
+  font:16.5px/1.85 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans SC",sans-serif;
+  -webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility;
+}
+body>:first-child{margin-top:0}
+p{margin:0 0 1.1em}
+h1,h2,h3,h4,h5,h6{color:var(--doc-ink);font-weight:650;line-height:1.34;letter-spacing:-.012em;margin:2.1em 0 .72em}
+h1{font-size:clamp(1.7rem,3.4vw,2.15rem);margin-top:0;letter-spacing:-.018em}
+h2{font-size:1.4rem;padding-bottom:.36rem;border-bottom:1px solid var(--doc-line);margin-top:2.5em}
+h3{font-size:1.16rem;margin-top:1.9em}
+h4{font-size:1.02rem}
+h5,h6{font-size:.96rem;color:var(--doc-ink-soft)}
+ul,ol{margin:0 0 1.15em;padding-left:1.4em}
+li{margin:.32em 0}
+li::marker{color:var(--doc-ink-faint)}
+blockquote{
+  margin:1.6em 0;padding:.85em 1.15em;border-left:3px solid var(--doc-accent);border-radius:0 10px 10px 0;
+  background:var(--doc-wash);color:var(--doc-ink-soft);
+}
+blockquote>:last-child{margin-bottom:0}
+a{color:var(--doc-accent);text-decoration:none;border-bottom:1px solid color-mix(in srgb,var(--doc-accent) 35%,transparent)}
+a:hover{border-bottom-color:var(--doc-accent)}
+strong{font-weight:650}
+mark{background:color-mix(in srgb,var(--doc-accent) 16%,transparent);color:inherit;padding:.04em .18em;border-radius:4px}
+code{
+  padding:.12em .38em;border-radius:5px;background:var(--doc-wash);
+  font:.9em/1.6 ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,monospace;overflow-wrap:anywhere;
+}
+pre{
+  margin:1.4em 0;padding:1rem 1.15rem;overflow-x:auto;border:1px solid var(--doc-line);border-radius:10px;
+  background:var(--doc-wash);font:13.5px/1.7 ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,monospace;
+  white-space:pre-wrap;word-break:break-word;
+}
+pre code{padding:0;background:none;font:inherit}
+table{width:100%;margin:1.5em 0;border-collapse:collapse;font-size:.94em}
+th,td{border:1px solid var(--doc-line);padding:.55em .8em;text-align:left;vertical-align:top}
+th{background:var(--doc-wash);font-weight:600}
+tr:nth-child(even) td{background:color-mix(in srgb,var(--doc-wash) 55%,transparent)}
+img{display:block;max-width:100%;height:auto;margin:1.8em auto;border-radius:8px}
+figure{margin:1.9em 0;text-align:center}
+figure img{margin:0 auto}
+figcaption{margin-top:.65em;font-size:.88em;line-height:1.6;color:var(--doc-ink-faint)}
+hr{margin:2.6em auto;width:38%;border:0;border-top:1px solid var(--doc-line)}
+sub,sup{font-size:.75em;line-height:0}
+::selection{background:color-mix(in srgb,var(--doc-accent) 24%,transparent)}
+@media (max-width:560px){
+  body{padding:1.6rem 1.1rem 3.2rem;font-size:16px}
+  h1{font-size:1.62rem}
+  h2{font-size:1.26rem}
+  pre{font-size:12.5px;padding:.8rem .9rem}
+  th,td{padding:.45em .6em}
+}
+@media print{
+  body{max-width:none;padding:0;font-size:12pt}
+  a{color:inherit;border-bottom:0}
+  h2{break-after:avoid}
+  pre,blockquote,figure,table{break-inside:avoid}
+}
+`
 export function renderDocument(doc: DocDocument, title: string, assetUrl?: AssetUrl): string {
   check(doc.blocks.length <= 2000, 'too-large')
   let bytes = 0

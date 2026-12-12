@@ -9,6 +9,7 @@ import { chatFor } from './doc-chat-bridge.js'
 import { selectionContext, selectionTurn } from './doc-context.js'
 import { committed, DocDraft } from './doc-draft.js'
 import { DocPaper, type DocPaperHandle } from './doc-paper.js'
+import { DocReader, documentHtml, openDocument } from './doc-reader.js'
 import { docStyles } from './styles-doc.js'
 import { readDocView, writeDocView } from './view-state.js'
 
@@ -94,7 +95,7 @@ function Workspace({ api, work, onBack, onWork, zh, autoFocus, beforeLeave, rend
   const [attempt, retry] = useReducer(n => n + 1, 0)
   const [notice, setNotice] = useState('')
   const [view, setView] = useState(readDocView)
-  const [source, setSource] = useState(false)
+  const [pane, setPane] = useState<'edit' | 'read' | 'source'>('edit')
   const [title, setTitle] = useState<string>()
   const [versions, setVersions] = useState<DocVersion[]>([])
   const [snapshot, setSnapshot] = useState<DocDocument>()
@@ -566,12 +567,22 @@ function Workspace({ api, work, onBack, onWork, zh, autoFocus, beforeLeave, rend
   })
   const resize = (split: number) => setView({ ...view, split: Math.max(28, Math.min(46, Math.round(split))) })
   const saveCopy = async () => {
-    const urls = new Map<string, string>()
-    for (const b of doc.blocks) {
-      if (b.kind === 'image') urls.set(b.assetId, await api.getDocThumbnail(id, b.assetId).catch(() => ''))
+    const html = await documentHtml(api, doc, work.title)
+    download({ filename: `${work.title}.html`, html })
+    if (doc.blocks.some(block => block.kind === 'image') && !html.includes('data:image/')) {
+      setNotice(t('副本中有图片不可用', 'Some images were unavailable in the copy'))
     }
-    download({ filename: `${work.title}.html`, html: renderDocument(doc, work.title, key => urls.get(key) ?? '') })
-    if ([...urls.values()].includes('')) setNotice(t('副本中有图片不可用', 'Some images were unavailable in the copy'))
+  }
+  /**
+   * The same page a reader gets, opened the way an editor does it. The pane
+   * switch below shows it in place; this hands it to the browser.
+   */
+  const openBrowser = async () => {
+    try {
+      openDocument(await documentHtml(api, doc, work.title))
+    } catch {
+      setNotice(t('当前内容超限或无效，无法在浏览器打开', 'This document is too large or invalid to open'))
+    }
   }
   const loadVersions = async (cursor?: number) => {
     const page = await api.listDocVersions(id, cursor)
@@ -581,31 +592,47 @@ function Workspace({ api, work, onBack, onWork, zh, autoFocus, beforeLeave, rend
       history.current?.showModal()
     }
   }
-  return <div className="ms-doc" style={{ '--doc-split': `${view.split}%` } as CSSProperties}>
+  return <div className="ms-doc" data-pane={pane} style={{ '--doc-split': `${view.split}%` } as CSSProperties}>
     <style>{docStyles}</style>
     <div className="ms-doc-head">
-      <button disabled={busy} onClick={() => void run(async () => onBack())}>← {t('作品表', 'Works')}</button>
-      {title === undefined
-        ? <button className="ms-doc-title" title={work.title} onClick={() => setTitle(work.title)}>{work.title}</button>
-        : <input autoFocus aria-label={t('标题', 'Title')} value={title} onChange={e => setTitle(e.target.value)}
-          onKeyDown={e => {
-            if (e.nativeEvent.isComposing) return
-            if (e.key === 'Escape') setTitle(undefined)
-            if (e.key === 'Enter') e.currentTarget.blur()
-          }} onBlur={() => {
-            if (title.trim() && title.trim() !== work.title) void api.renameWork(id, title.trim()).then(onWork, fail)
-            setTitle(undefined)
-          }} />}
-      <span className="ms-doc-format">HTML</span>
-      <span className="ms-doc-status" role="status">{draft.error ? t('未保存', 'Unsaved') : draft.dirty
-        ? t('正在保存…', 'Saving…') : t('已保存', 'Saved')}</span>
-      <button disabled={busy} onClick={() => void run(() => loadVersions())}>v{doc.revision} · {t('历史', 'History')}</button>
-      <select aria-label={t('缩放', 'Zoom')} value={view.zoom} onChange={e => setView({ ...view, zoom: Number(e.target.value) })}>
-        {[80, 90, 100, 110, 125, 150].map(n => <option key={n} value={n}>{n}%</option>)}
-      </select>
-      <button onClick={() => setSource(!source)}>{source ? t('返回正文', 'Paper') : t('查看源码', 'Source')}</button>
-      <button disabled={busy} onClick={() => void run(async current => download(await api.exportDoc(id, current.revision)))}>{t('导出', 'Export')}</button>
-      <button className="ms-doc-switch" onClick={() => chatFor(id).focus()}>{t('对话', 'Chat')}</button>
+      <div className="ms-doc-head-main">
+        <button className="ms-doc-back" disabled={busy} onClick={() => void run(async () => onBack())} title={t('返回作品表', 'Back to works')}>
+          <span aria-hidden="true">←</span><span className="ms-doc-back-label">{t('作品表', 'Works')}</span>
+        </button>
+        {title === undefined
+          ? <button className="ms-doc-title" title={work.title} onClick={() => setTitle(work.title)}>{work.title}</button>
+          : <input className="ms-doc-title-input" autoFocus aria-label={t('标题', 'Title')} value={title} onChange={e => setTitle(e.target.value)}
+            onKeyDown={e => {
+              if (e.nativeEvent.isComposing) return
+              if (e.key === 'Escape') setTitle(undefined)
+              if (e.key === 'Enter') e.currentTarget.blur()
+            }} onBlur={() => {
+              if (title.trim() && title.trim() !== work.title) void api.renameWork(id, title.trim()).then(onWork, fail)
+              setTitle(undefined)
+            }} />}
+        <span className="ms-doc-format">HTML</span>
+        <span className="ms-doc-status" role="status" data-dirty={draft.dirty ? 'true' : 'false'}>{draft.error ? t('未保存', 'Unsaved') : draft.dirty
+          ? t('正在保存…', 'Saving…') : t('已保存', 'Saved')}</span>
+      </div>
+      <div className="ms-doc-head-tools">
+        <div className="ms-doc-views" role="tablist" aria-label={t('视图', 'View')}>
+          <button role="tab" aria-selected={pane === 'edit'} onClick={() => setPane('edit')}>{t('编辑', 'Edit')}</button>
+          <button role="tab" aria-selected={pane === 'read'} onClick={() => setPane('read')}>{t('阅读', 'Read')}</button>
+          <button role="tab" aria-selected={pane === 'source'} onClick={() => setPane('source')}>{t('源码', 'Source')}</button>
+        </div>
+        <button className="ms-doc-open" disabled={busy} onClick={() => void openBrowser()}
+          title={t('在浏览器中打开这一页', 'Open this page in a browser')}>
+          <span aria-hidden="true">↗</span><span className="ms-doc-open-label">{t('在浏览器打开', 'Open in browser')}</span>
+        </button>
+        <button className="ms-doc-history" disabled={busy} onClick={() => void run(() => loadVersions())} title={t('版本历史', 'Version history')}>
+          v{doc.revision}
+        </button>
+        <select className="ms-doc-zoom" aria-label={t('缩放', 'Zoom')} value={view.zoom} onChange={e => setView({ ...view, zoom: Number(e.target.value) })}>
+          {[80, 90, 100, 110, 125, 150].map(n => <option key={n} value={n}>{n}%</option>)}
+        </select>
+        <button className="ms-doc-export" disabled={busy} onClick={() => void run(async current => download(await api.exportDoc(id, current.revision)))}>{t('导出', 'Export')}</button>
+        <button className="ms-doc-switch" onClick={() => chatFor(id).focus()}>{t('对话', 'Chat')}</button>
+      </div>
     </div>
     {draft.error && <div className="ms-doc-note ms-doc-error" role="alert">
       {draft.error === 'stale' ? t('原文已变化，请先下载副本', 'Conflict. Download your copy first.') : t('保存失败', 'Save failed')}
@@ -635,19 +662,23 @@ function Workspace({ api, work, onBack, onWork, zh, autoFocus, beforeLeave, rend
     </div>}
     <div className="ms-doc-body">
       <div className="ms-doc-chat">
+        <div className="ms-doc-chat-head">
+          <span className="ms-doc-chat-title">{t('对话', 'Chat')}</span>
+          <span className="ms-doc-chat-hint">{t('选中正文后可引用', 'Select text to quote it')}</span>
+        </div>
         {renderChat
           ? renderChat({ workId: id, sessionId: work.sessionId ?? '', zh })
           : <p className="ms-doc-chat-note">{t('当前宿主没有会话界面，仍可手写、保存和导出。', 'Chat is unavailable. Editing and export still work.')}</p>}
         {(ranges.length > 0 || images.length > 0) && <div className="ms-doc-actions">
           <small>{t(`已附 ${ranges.length + images.length} 处引用给这条消息`, `${ranges.length + images.length} references attached to this message`)}</small>
           {ranges.map((item, index) => <div key={item.rangeId} className="ms-doc-chip">
-            <button onClick={() => { setSource(false); requestAnimationFrame(() => paper.current?.reveal(item.rangeId)) }}>
+            <button onClick={() => { setPane('edit'); requestAnimationFrame(() => paper.current?.reveal(item.rangeId)) }}>
               {index + 1} · {Array.from(item.quote).slice(0, 60).join('')}
             </button>
             <button aria-label={t('移除引用', 'Remove reference')} onClick={() => void removeRef(item.rangeId)}>×</button>
           </div>)}
           {images.map(image => <div key={image.refId} className="ms-doc-chip">
-            <button onClick={() => { setSource(false); requestAnimationFrame(() => paper.current?.reveal(image.refId)) }}>
+            <button onClick={() => { setPane('edit'); requestAnimationFrame(() => paper.current?.reveal(image.refId)) }}>
               {t(`图 ${image.ordinal} · 只读`, `Image ${image.ordinal} · read only`)}
             </button>
             <button aria-label={t('移除引用', 'Remove reference')} onClick={() => void removeRef(image.refId)}>×</button>
@@ -687,13 +718,15 @@ function Workspace({ api, work, onBack, onWork, zh, autoFocus, beforeLeave, rend
                 {' → '}{t('建议', 'Proposed')} <ins>{edit.replacementText || t('删除', 'Delete')}</ins></p>
             })}
         </aside>}
-        {source && <Source doc={doc} title={work.title} zh={zh} />}
-        <div style={{ display: source ? 'none' : 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
-          <DocPaper ref={paper} api={api} document={doc} zh={zh} zoom={view.zoom} autoFocus={autoFocus}
-            readOnly={busy} ranges={refs?.ranges ?? ranges} images={refs?.images ?? images}
-            onChange={blocks => draft.change(blocks)} onAppend={append}
-            onSave={() => { void draft.flush().catch(fail) }}
-            onUndo={() => void restore('undo')} onRedo={() => void restore('redo')} />
+        {pane === 'source' && <Source doc={doc} title={work.title} zh={zh} />}
+        <div className="ms-doc-paper-pane" style={{ display: pane === 'source' ? 'none' : 'flex' }}>
+          {pane === 'read'
+            ? <DocReader api={api} doc={doc} title={work.title} zh={zh} />
+            : <DocPaper ref={paper} api={api} document={doc} zh={zh} zoom={view.zoom} autoFocus={autoFocus}
+              readOnly={busy} ranges={refs?.ranges ?? ranges} images={refs?.images ?? images}
+              onChange={blocks => draft.change(blocks)} onAppend={append}
+              onSave={() => { void draft.flush().catch(fail) }}
+              onUndo={() => void restore('undo')} onRedo={() => void restore('redo')} />}
         </div>
       </div>
     </div>

@@ -8,7 +8,8 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import type { MirrorPort } from './mirror-port.js'
 import { newRequestId } from './mirror-port.js'
-import { mirrorAvailability, mirrorFrom, watchMirror, type MirrorModel, type MirrorRow } from './session-mirror.js'
+import { mirrorAvailability, mirrorFrom, toolSummaryOf, watchMirror, type MirrorModel, type MirrorRow } from './session-mirror.js'
+import { ChatMarkdown } from './chat-markdown.js'
 import { AdoptButton } from './versions.js'
 import { Glyph } from './glyphs.js'
 import type { Selection } from '../shared/patch.js'
@@ -222,6 +223,7 @@ export function LiveTalk({
       >
         {model.rows.length === 0 ? (
           <div className="dsh-matrix-studio-talk-empty" data-empty-transcript="">
+            <span className="dsh-matrix-studio-talk-empty-mark" aria-hidden="true"><Glyph name="sparkles" size={22} /></span>
             <p className="dsh-matrix-studio-talk-empty-title">{t('assistantLead')}</p>
             <p className="dsh-matrix-studio-hint">{t('mirrorEmpty')}</p>
             <div className="dsh-matrix-studio-quick">
@@ -248,38 +250,68 @@ export function LiveTalk({
             data-tool={row.tool ?? ''}
             data-stopped={row.stopped === true ? 'true' : ''}
             data-streaming={row.streaming === true ? 'true' : ''}
+            data-failed={row.failed === true ? 'true' : ''}
           >
-            {row.kind === 'tool'
-              ? <span className="dsh-matrix-studio-live-tool-line">{row.tool ?? 'tool'} · {row.text}</span>
-              : <span>{row.text}</span>}
-            {row.stopped === true ? (
-              <span className="dsh-matrix-studio-hint" data-stopped-note="">{t('mirrorStopped')}</span>
-            ) : null}
-            {row.kind === 'assistant' && onAdopt !== undefined && nextVersion !== undefined && row.stopped !== true ? (
-              <AdoptButton
-                t={t}
-                nextVersion={nextVersion}
-                fromVersion={currentVersion}
-                disabled={row.streaming === true}
-                onAdopt={() => { onAdopt(row.text) }}
-              />
-            ) : null}
+            {row.kind === 'tool' ? (
+              <>
+                <span className="dsh-matrix-studio-live-tool-mark" aria-hidden="true" data-failed={row.failed === true ? 'true' : 'false'}>
+                  <Glyph name={row.failed === true ? 'alert' : 'check'} size={11} />
+                </span>
+                <span className="dsh-matrix-studio-live-tool-name">{row.tool ?? 'tool'}</span>
+                <span className="dsh-matrix-studio-live-tool-summary">{toolSummaryOf(row)}</span>
+                <details className="dsh-matrix-studio-live-tool-more">
+                  <summary>{t('toolDetail')}</summary>
+                  <pre className="dsh-matrix-studio-live-tool-detail">{row.text}</pre>
+                </details>
+              </>
+            ) : row.kind === 'user' ? (
+              <div className="dsh-matrix-studio-live-bubble">
+                <p className="dsh-matrix-studio-live-text">{row.text}</p>
+              </div>
+            ) : (
+              <div className="dsh-matrix-studio-live-bubble">
+                <span className="dsh-matrix-studio-live-avatar" aria-hidden="true"><Glyph name="sparkles" size={13} /></span>
+                <div className="dsh-matrix-studio-live-answer">
+                  <ChatMarkdown text={row.text} />
+                  {row.streaming === true ? (
+                    <span className="dsh-matrix-studio-live-typing" aria-label={t('mirrorStreaming')}>
+                      <i /><i /><i />
+                    </span>
+                  ) : null}
+                  {row.stopped === true ? (
+                    <span className="dsh-matrix-studio-live-stopped" data-stopped-note="">{t('mirrorStopped')}</span>
+                  ) : null}
+                  {onAdopt !== undefined && nextVersion !== undefined && row.stopped !== true ? (
+                    <div className="dsh-matrix-studio-live-adopt">
+                      <AdoptButton
+                        t={t}
+                        nextVersion={nextVersion}
+                        fromVersion={currentVersion}
+                        disabled={row.streaming === true}
+                        onAdopt={() => { onAdopt(row.text) }}
+                      />
+                    </div>
+                  ) : null}
+                </div>
+              </div>
+            )}
           </div>
         ))}
-        {streaming ? <p className="dsh-matrix-studio-hint" data-streaming="">{t('mirrorStreaming')}</p> : null}
         {loadingOlder ? <p className="dsh-matrix-studio-hint" data-loading-older="">{t('loading')}</p> : null}
       </div>
       <div className="dsh-matrix-studio-composer">
-        {selectionQuote !== undefined ? (
-          <span className="dsh-matrix-studio-quote">
-            <span>{selectionQuote}</span>
-            <button type="button" onClick={onClearSelection}>{t('clearSelection')}</button>
-          </span>
-        ) : (
-          <span className="dsh-matrix-studio-hint" data-selection="none">{t('noBlockSelected')}</span>
-        )}
+        <div className="dsh-matrix-studio-composer-head">
+          {selectionQuote !== undefined ? (
+            <span className="dsh-matrix-studio-quote">
+              <span className="dsh-matrix-studio-quote-text">{selectionQuote}</span>
+              <button type="button" className="dsh-matrix-studio-quote-clear" onClick={onClearSelection}>{t('clearSelection')}</button>
+            </span>
+          ) : (
+            <span className="dsh-matrix-studio-hint" data-selection="none">{t('noBlockSelected')}</span>
+          )}
+        </div>
         <label className="dsh-matrix-studio-ask">
-          <span>{t('askBlock')}</span>
+          <span className="dsh-matrix-studio-ask-label">{t('askBlock')}</span>
           <textarea
             ref={textareaRef}
             aria-label={t('askBlock')}
@@ -298,9 +330,9 @@ export function LiveTalk({
         <div className="dsh-matrix-studio-actions dsh-matrix-studio-composer-actions">
           <span className="dsh-matrix-studio-hint dsh-matrix-studio-composer-hint">{t('composerKeyHint')}</span>
           {streaming ? (
-            <button type="button" data-action="stop-turn" onClick={() => { void stop() }}>{t('stopTurn')}</button>
+            <button type="button" className="dsh-matrix-studio-stop" data-action="stop-turn" onClick={() => { void stop() }}>{t('stopTurn')}</button>
           ) : null}
-          <button type="submit" className="dsh-matrix-studio-primary" data-action="send-turn" disabled={sending || needsMaterialConfirm}>
+          <button type="submit" className="dsh-matrix-studio-primary dsh-matrix-studio-send" data-action="send-turn" disabled={sending || needsMaterialConfirm}>
             {t('sendTurn')}
             <span aria-hidden="true">→</span>
           </button>

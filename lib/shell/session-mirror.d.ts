@@ -40,6 +40,8 @@ export interface MirrorRow {
     text: string;
     /** Tool rows only: the tool name, shown on the collapsed line. */
     tool?: string;
+    /** Tool rows only: the call reported an error. */
+    failed?: boolean;
     /** True while the assistant text is still streaming. */
     streaming?: boolean;
     /** Set when the turn that produced this row ended abnormally. */
@@ -61,6 +63,13 @@ export interface MirrorModel {
 export declare function asRecord(value: unknown): Record<string, unknown> | undefined;
 /** Join the text blocks of a message; ignore reasoning, images, and tool calls. */
 export declare function messageText(content: unknown): string;
+/**
+ * The second half of a tool header: what the call actually came back with,
+ * short enough to read at a glance. A bare JSON payload or an inline data URL
+ * is summarised instead of echoed, which is the whole reason a wall of braces
+ * no longer reaches the transcript.
+ */
+export declare function toolSummaryOf(row: MirrorRow): string | undefined;
 /**
  * Turn the event window into rows. Unknown event types are skipped, and a
  * message the mirror cannot read becomes no row rather than an error.

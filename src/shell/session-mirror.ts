@@ -55,6 +55,8 @@ export interface MirrorRow {
   text: string
   /** Tool rows only: the tool name, shown on the collapsed line. */
   tool?: string
+  /** Tool rows only: the call reported an error. */
+  failed?: boolean
   /** True while the assistant text is still streaming. */
   streaming?: boolean
   /** Set when the turn that produced this row ended abnormally. */
@@ -130,7 +132,36 @@ function toolRowOf(event: MirrorEvent, index: number): MirrorRow | undefined {
     key: `tool-${event.seq ?? index}`,
     text,
     ...(name.length > 0 ? { tool: name } : {}),
+    ...(isError ? { failed: true } : {}),
   }
+}
+
+/** Room for a summary beside the tool name before it stops being one line. */
+const SUMMARY_LIMIT = 48
+
+/** True when a result opens with data rather than with a sentence. */
+function looksLikePayload(text: string): boolean {
+  return /^[[{]/.test(text) || /^["']?[\w.-]+["']?\s*:/.test(text) || /^(?:data|blob|file|https?):/i.test(text)
+}
+
+/**
+ * The second half of a tool header: what the call actually came back with,
+ * short enough to read at a glance. A bare JSON payload or an inline data URL
+ * is summarised instead of echoed, which is the whole reason a wall of braces
+ * no longer reaches the transcript.
+ */
+export function toolSummaryOf(row: MirrorRow): string | undefined {
+  if (row.kind !== 'tool') return undefined
+  const body = row.text.trim()
+  if (body.length === 0) return row.failed === true ? '调用失败' : '完成'
+  const first = (body.split('\n')[0] ?? '')
+    .replace(/\*\*/g, '')
+    .replaceAll('`', '')
+    .replace(/\s+/g, ' ')
+    .trim()
+  if (first.length === 0) return row.failed === true ? '调用失败' : '完成'
+  if (looksLikePayload(first)) return row.failed === true ? '调用失败' : '已返回数据'
+  return first.length > SUMMARY_LIMIT ? `${first.slice(0, SUMMARY_LIMIT)}…` : first
 }
 
 /**
