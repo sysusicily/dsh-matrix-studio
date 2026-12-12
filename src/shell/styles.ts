@@ -35,7 +35,7 @@ const baseCss = `
 .dsh-matrix-studio[data-layout="split"] {
   overflow: hidden;
 }
-.dsh-matrix-studio button {
+.dsh-matrix-studio button:not(.ms-doc-chat-native *) {
   appearance: none;
   display: inline-flex;
   align-items: center;
@@ -52,12 +52,12 @@ const baseCss = `
   cursor: pointer;
   transition: background-color 140ms ease, color 140ms ease, box-shadow 140ms ease;
 }
-.dsh-matrix-studio button:hover {
+.dsh-matrix-studio button:not(.ms-doc-chat-native *):hover {
   background: var(--dsw-alias-interactive-bg-hover);
 }
-.dsh-matrix-studio button:focus-visible,
-.dsh-matrix-studio input:focus-visible,
-.dsh-matrix-studio textarea:focus-visible {
+.dsh-matrix-studio button:not(.ms-doc-chat-native *):focus-visible,
+.dsh-matrix-studio input:not(.ms-doc-chat-native *):focus-visible,
+.dsh-matrix-studio textarea:not(.ms-doc-chat-native *):focus-visible {
   outline: 2px solid var(--dsw-alias-link);
   outline-offset: 2px;
 }
@@ -783,7 +783,7 @@ const baseCss = `
 .dsh-matrix-studio-search > .dsh-matrix-studio-glyph {
   color: var(--dsw-alias-label-tertiary);
 }
-.dsh-matrix-studio input {
+.dsh-matrix-studio input:not(.ms-doc-chat-native *) {
   flex: 1 1 auto;
   width: auto;
   min-width: 0;
@@ -795,7 +795,7 @@ const baseCss = `
   border: 0;
   border-radius: 0;
 }
-.dsh-matrix-studio input::placeholder {
+.dsh-matrix-studio input:not(.ms-doc-chat-native *)::placeholder {
   color: var(--dsw-alias-label-tertiary);
 }
 .dsh-matrix-studio-search input:focus-visible {
@@ -960,7 +960,7 @@ const baseCss = `
   font-weight: 600;
   color: var(--dsw-alias-label-secondary);
 }
-.dsh-matrix-studio textarea {
+.dsh-matrix-studio textarea:not(.ms-doc-chat-native *) {
   width: 100%;
   min-width: 0;
   margin: 0;
@@ -972,7 +972,7 @@ const baseCss = `
   border-radius: var(--dsw-radius-sm, 8px);
   resize: vertical;
 }
-.dsh-matrix-studio textarea::placeholder {
+.dsh-matrix-studio textarea:not(.ms-doc-chat-native *)::placeholder {
   color: var(--dsw-alias-label-tertiary);
 }
 .dsh-matrix-studio-actions {
@@ -1182,7 +1182,7 @@ const baseCss = `
   border: 0.5px solid var(--dsw-alias-border-l2);
   background: color-mix(in srgb, var(--dsw-alias-label-primary) 3%, var(--dsw-alias-bg-base));
 }
-.dsh-matrix-studio button:disabled {
+.dsh-matrix-studio button:not(.ms-doc-chat-native *):disabled {
   opacity: 0.45;
 }
 .dsh-matrix-studio-fields {
@@ -1720,13 +1720,13 @@ const baseCss = `
   min-height: 2.2rem;
   padding: 0.4rem 1.15rem;
 }
-.dsh-matrix-studio textarea {
+.dsh-matrix-studio textarea:not(.ms-doc-chat-native *) {
   border: 1px solid var(--ms-line-strong);
   border-radius: 10px;
   background: var(--ms-field);
 }
-.dsh-matrix-studio textarea:focus,
-.dsh-matrix-studio textarea:focus-visible {
+.dsh-matrix-studio textarea:not(.ms-doc-chat-native *):focus,
+.dsh-matrix-studio textarea:not(.ms-doc-chat-native *):focus-visible {
   outline: none;
   border-color: var(--dsw-alias-link);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--dsw-alias-link) 22%, transparent);
@@ -2340,16 +2340,16 @@ const baseCss = `
 }
 
 /* --- Buttons ------------------------------------------------------ */
-.dsh-matrix-studio button {
+.dsh-matrix-studio button:not(.ms-doc-chat-native *) {
   border-radius: 10px;
   font-weight: 550;
   transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease,
     box-shadow 160ms ease, transform 140ms ease;
 }
-.dsh-matrix-studio button:hover {
+.dsh-matrix-studio button:not(.ms-doc-chat-native *):hover {
   background: var(--ms-panel-2);
 }
-.dsh-matrix-studio button:active:not(:disabled) {
+.dsh-matrix-studio button:not(.ms-doc-chat-native *):active:not(:disabled) {
   transform: translateY(0.5px);
 }
 .dsh-matrix-studio button.dsh-matrix-studio-primary {
@@ -3118,7 +3118,7 @@ const baseCss = `
   text-transform: uppercase;
   color: var(--dsw-alias-label-tertiary);
 }
-.dsh-matrix-studio textarea {
+.dsh-matrix-studio textarea:not(.ms-doc-chat-native *) {
   min-height: 4.2rem;
   padding: 0.6rem 0.75rem;
   border: 1px solid var(--ms-line);
@@ -3127,11 +3127,11 @@ const baseCss = `
   line-height: 1.6;
   transition: border-color 140ms ease, box-shadow 140ms ease;
 }
-.dsh-matrix-studio textarea:hover {
+.dsh-matrix-studio textarea:not(.ms-doc-chat-native *):hover {
   border-color: var(--ms-line-strong);
 }
-.dsh-matrix-studio textarea:focus,
-.dsh-matrix-studio textarea:focus-visible {
+.dsh-matrix-studio textarea:not(.ms-doc-chat-native *):focus,
+.dsh-matrix-studio textarea:not(.ms-doc-chat-native *):focus-visible {
   outline: none;
   border-color: var(--ms-brand);
   box-shadow: var(--ms-ring);
@@ -3248,13 +3248,13 @@ const baseCss = `
   border-color: var(--ms-brand);
   box-shadow: var(--ms-ring);
 }
-.dsh-matrix-studio input,
-.dsh-matrix-studio textarea,
-.dsh-matrix-studio select {
+.dsh-matrix-studio input:not(.ms-doc-chat-native *),
+.dsh-matrix-studio textarea:not(.ms-doc-chat-native *),
+.dsh-matrix-studio select:not(.ms-doc-chat-native *) {
   font-family: inherit;
 }
-.dsh-matrix-studio input::placeholder,
-.dsh-matrix-studio textarea::placeholder {
+.dsh-matrix-studio input:not(.ms-doc-chat-native *)::placeholder,
+.dsh-matrix-studio textarea:not(.ms-doc-chat-native *)::placeholder {
   color: color-mix(in srgb, var(--dsw-alias-label-tertiary) 82%, transparent);
 }
 

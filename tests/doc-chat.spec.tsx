@@ -119,6 +119,64 @@ it('reads the proposal a host carries in the tool result meta', () => {
   expect(latestWrite(entries, 'session')).toMatchObject({ kind: 'proposal', proposal })
 })
 
+it('reads a real host tool/result carrying data.meta without toolName, and wins over summary prose', () => {
+  const proposal = { kind: 'document', requestId: 'req-real', baseDocRevision: 1, html: '<h1>标题</h1><p>完整正文</p>' }
+  const entries: MirrorEntry[] = [
+    { type: 'event', event: { type: 'turn/start', seq: 1, sessionId: 'session', data: { turn: 1 } } },
+    { type: 'event', event: { type: 'tool/result', seq: 2, sessionId: 'session', data: {
+      turn: 1,
+      step: 1,
+      meta: proposal,
+      message: {
+        role: 'tool',
+        toolCallId: 'call_1',
+        source: { kind: 'tool', callId: 'call_1' },
+        content: [{ type: 'text', text: '已按当前正文（v1）准备好整篇写入。' }],
+      },
+    } } },
+    { type: 'event', event: { type: 'assistant/message', seq: 3, sessionId: 'session', data: {
+      turn: 1,
+      message: { id: 'm1', content: [{ type: 'text', text: '我已按要求写完文章。' }] },
+    } } },
+    { type: 'event', event: { type: 'turn/end', seq: 4, sessionId: 'session', data: { turn: 1, reason: { kind: 'completed' } } } },
+  ]
+  expect(latestWrite(entries, 'session')).toMatchObject({ kind: 'proposal', proposal })
+
+  // A failed tool/result with error must never be applied.
+  const errored: MirrorEntry[] = [...entries]
+  errored[1] = { type: 'event', event: { type: 'tool/result', seq: 2, sessionId: 'session', data: {
+    turn: 1,
+    step: 1,
+    meta: proposal,
+    error: { name: 'DocProposalError', code: 'DOC_PROPOSAL_INVALID' },
+    message: { role: 'tool', toolCallId: 'call_1', isError: true, source: { kind: 'tool', callId: 'call_1' }, content: [] },
+  } } }
+  expect(latestWrite(errored, 'session')).toEqual({ kind: 'answer', key: 'answer:m1', text: '我已按要求写完文章。' })
+})
+
+it('reads a host tool/call with JSON-stringified arguments when tool/result is absent, unless the call failed', () => {
+  const proposal = { kind: 'document', requestId: 'req-call', baseDocRevision: 1, html: '<p>正文</p>' }
+  const entries: MirrorEntry[] = [
+    { type: 'event', event: { type: 'turn/start', seq: 1, sessionId: 'session', data: { turn: 1 } } },
+    { type: 'event', event: { type: 'tool/call', seq: 2, sessionId: 'session', data: {
+      turn: 1, step: 1, callId: 'call_2', name: 'matrix_studio_edit_doc', arguments: JSON.stringify(proposal),
+    } } },
+    { type: 'event', event: { type: 'turn/end', seq: 3, sessionId: 'session', data: { turn: 1, reason: { kind: 'completed' } } } },
+  ]
+  expect(latestWrite(entries, 'session')).toMatchObject({ kind: 'proposal', proposal })
+
+  const failed: MirrorEntry[] = [
+    entries[0]!,
+    entries[1]!,
+    { type: 'event', event: { type: 'tool/result', seq: 3, sessionId: 'session', data: {
+      turn: 1, step: 1, error: { name: 'Error', code: 'FAILED' },
+      message: { role: 'tool', toolCallId: 'call_2', isError: true, source: { kind: 'tool', callId: 'call_2' }, content: [] },
+    } } },
+    entries[2]!,
+  ]
+  expect(latestWrite(failed, 'session')).toBeUndefined()
+})
+
 it('takes the answer of a closed turn when the model wrote prose instead of calling the tool', () => {
   const entries: MirrorEntry[] = [
     { type: 'event', event: { type: 'turn/start', sessionId: 'session', data: { turn: 1 } } },
@@ -151,4 +209,62 @@ it('reads the fallback fence when a host has no tool registry', () => {
     { type: 'event', event: { type: 'turn/end', sessionId: 'session', data: { turn: 1, reason: { kind: 'completed' } } } },
   ]
   expect(latestWrite(entries, 'session')).toMatchObject({ kind: 'proposal', proposal })
+})
+
+it('reads a real host tool/result carrying data.meta without toolName, and wins over summary prose', () => {
+  const proposal = { kind: 'document', requestId: 'req-real', baseDocRevision: 1, html: '<h1>标题</h1><p>完整正文</p>' }
+  const entries: MirrorEntry[] = [
+    { type: 'event', event: { type: 'turn/start', seq: 1, sessionId: 'session', data: { turn: 1 } } },
+    { type: 'event', event: { type: 'tool/result', seq: 2, sessionId: 'session', data: {
+      turn: 1,
+      step: 1,
+      meta: proposal,
+      message: {
+        role: 'tool',
+        toolCallId: 'call_1',
+        source: { kind: 'tool', callId: 'call_1' },
+        content: [{ type: 'text', text: '已按当前正文（v1）准备好整篇写入。' }],
+      },
+    } } },
+    { type: 'event', event: { type: 'assistant/message', seq: 3, sessionId: 'session', data: {
+      turn: 1,
+      message: { id: 'm1', content: [{ type: 'text', text: '我已按要求写完文章。' }] },
+    } } },
+    { type: 'event', event: { type: 'turn/end', seq: 4, sessionId: 'session', data: { turn: 1, reason: { kind: 'completed' } } } },
+  ]
+  expect(latestWrite(entries, 'session')).toMatchObject({ kind: 'proposal', proposal })
+
+  // A failed tool/result with error must never be applied.
+  const errored: MirrorEntry[] = [...entries]
+  errored[1] = { type: 'event', event: { type: 'tool/result', seq: 2, sessionId: 'session', data: {
+    turn: 1,
+    step: 1,
+    meta: proposal,
+    error: { name: 'DocProposalError', code: 'DOC_PROPOSAL_INVALID' },
+    message: { role: 'tool', toolCallId: 'call_1', isError: true, source: { kind: 'tool', callId: 'call_1' }, content: [] },
+  } } }
+  expect(latestWrite(errored, 'session')).toEqual({ kind: 'answer', key: 'answer:m1', text: '我已按要求写完文章。' })
+})
+
+it('reads a host tool/call with JSON-stringified arguments when tool/result is absent, unless the call failed', () => {
+  const proposal = { kind: 'document', requestId: 'req-call', baseDocRevision: 1, html: '<p>正文</p>' }
+  const entries: MirrorEntry[] = [
+    { type: 'event', event: { type: 'turn/start', seq: 1, sessionId: 'session', data: { turn: 1 } } },
+    { type: 'event', event: { type: 'tool/call', seq: 2, sessionId: 'session', data: {
+      turn: 1, step: 1, callId: 'call_2', name: 'matrix_studio_edit_doc', arguments: JSON.stringify(proposal),
+    } } },
+    { type: 'event', event: { type: 'turn/end', seq: 3, sessionId: 'session', data: { turn: 1, reason: { kind: 'completed' } } } },
+  ]
+  expect(latestWrite(entries, 'session')).toMatchObject({ kind: 'proposal', proposal })
+
+  const failed: MirrorEntry[] = [
+    entries[0]!,
+    entries[1]!,
+    { type: 'event', event: { type: 'tool/result', seq: 3, sessionId: 'session', data: {
+      turn: 1, step: 1, error: { name: 'Error', code: 'FAILED' },
+      message: { role: 'tool', toolCallId: 'call_2', isError: true, source: { kind: 'tool', callId: 'call_2' }, content: [] },
+    } } },
+    entries[2]!,
+  ]
+  expect(latestWrite(failed, 'session')).toBeUndefined()
 })

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type CSSProperties, type MutableRefObject, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type CSSProperties, type MutableRefObject, type ReactNode } from 'react'
 import { docId, leaves, leafText, type Anchor, type Body, type DocBlock, type DocDocument, type DocPatch, type DocVersion, type ImageRef, type Proposal, type TurnContext } from '../shared/doc.js'
 import { markdownToBodies } from '../shared/doc-markdown.js'
 import { parseHtml, renderBody, renderDocument, validateBody, validateSelection } from '../shared/doc-sanitize.js'
@@ -87,6 +87,35 @@ function alreadyLanded(
   return tail.every((block, index) => block.kind === bodies[index]!.kind && textOf(block as never) === textOf(bodies[index]!))
 }
 
+/** Locate the visible input card framing the composer field so references sit flush above it. */
+function findComposer(stage: HTMLElement): HTMLElement | undefined {
+  const native = stage.querySelector<HTMLElement>('.ms-doc-chat-native') ?? stage
+  const field = native.querySelector<HTMLElement>('[contenteditable="true"], textarea')
+  if (!field) return undefined
+  const stageBox = stage.getBoundingClientRect()
+  const fieldBox = field.getBoundingClientRect()
+  if (stageBox.height <= 0 || fieldBox.height <= 0) return undefined
+  let current: HTMLElement | null = field
+  let best: HTMLElement = field
+  while (current && current !== native && native.contains(current)) {
+    const rect = current.getBoundingClientRect()
+    const topGap = fieldBox.top - rect.top
+    if (rect.height > 0 && topGap >= 0 && topGap <= 36 && rect.height < stageBox.height * 0.55) {
+      best = current
+      const style = getComputedStyle(current)
+      const hasFrame = Number.parseFloat(style.borderTopWidth) > 0
+        || (style.boxShadow !== 'none' && style.boxShadow !== '')
+      if (hasFrame && Number.parseFloat(style.borderTopLeftRadius) >= 8) {
+        return current
+      }
+    } else if (topGap > 36) {
+      break
+    }
+    current = current.parentElement
+  }
+  return best
+}
+
 function Workspace({ api, work, onBack, onWork, zh, autoFocus, beforeLeave, renderChat }: Props) {
   const t = (cn: string, en: string) => zh ? cn : en
   const id = work.id
@@ -113,6 +142,8 @@ function Workspace({ api, work, onBack, onWork, zh, autoFocus, beforeLeave, rend
    */
   const [pending, setPending] = useState<{ text: string; note: string; take?: () => void }>()
   const paper = useRef<DocPaperHandle>(null)
+  const chatStage = useRef<HTMLDivElement>(null)
+  const [refsDock, setRefsDock] = useState<{ bottom: number; left: number; right: number }>()
   /** Turns whose selection context is prepared, keyed by request id. */
   const turns = useRef(new Map<string, TurnContext>())
   /** Pending selection scope waiting for the next user turn in the native chat. */
@@ -130,6 +161,45 @@ function Workspace({ api, work, onBack, onWork, zh, autoFocus, beforeLeave, rend
     const timer = setTimeout(() => setUndoAt(undefined), 5000)
     return () => clearTimeout(timer)
   }, [undoAt])
+  const hasRefs = ranges.length > 0 || images.length > 0
+  useLayoutEffect(() => {
+    if (!hasRefs) { setRefsDock(undefined); return }
+    const stage = chatStage.current
+    if (!stage) return
+    const native = stage.querySelector<HTMLElement>('.ms-doc-chat-native')
+    let tracked: HTMLElement | undefined
+    const ro = typeof ResizeObserver === 'function' ? new ResizeObserver(() => measure()) : undefined
+    const measure = () => {
+      const composer = findComposer(stage)
+      if (!composer) { setRefsDock(undefined); return }
+      if (composer !== tracked) {
+        if (tracked) ro?.unobserve(tracked)
+        tracked = composer
+        ro?.observe(composer)
+      }
+      const stageRect = stage.getBoundingClientRect()
+      const compRect = composer.getBoundingClientRect()
+      if (stageRect.height <= 0 || compRect.height <= 0) { setRefsDock(undefined); return }
+      const bottom = Math.max(0, Math.round(stageRect.bottom - compRect.top)) + 6
+      const left = Math.max(8, Math.round(compRect.left - stageRect.left))
+      const right = Math.max(8, Math.round(stageRect.right - compRect.right))
+      setRefsDock(prev => (prev && prev.bottom === bottom && prev.left === left && prev.right === right)
+        ? prev : { bottom, left, right })
+    }
+    measure()
+    ro?.observe(stage)
+    if (native) ro?.observe(native)
+    const mo = typeof MutationObserver === 'function' ? new MutationObserver(() => measure()) : undefined
+    mo?.observe(stage, { childList: true, subtree: true })
+    window.addEventListener('resize', measure)
+    const raf = requestAnimationFrame(measure)
+    return () => {
+      cancelAnimationFrame(raf)
+      window.removeEventListener('resize', measure)
+      ro?.disconnect()
+      mo?.disconnect()
+    }
+  }, [hasRefs, view.split])
   const fail = useCallback((error: unknown) => {
     const reason = error instanceof Error ? error.message : String(error)
     setNotice(reason.includes('stale') ? (zh ? '原文已变化，请重新核对' : 'The original has changed')
@@ -728,31 +798,38 @@ function Workspace({ api, work, onBack, onWork, zh, autoFocus, beforeLeave, rend
                 : t('全文上下文 · 选中可引用', 'Full doc context · select to quote')}
           </span>
         </div>
-        {(ranges.length > 0 || images.length > 0) && <div className="ms-doc-refs" aria-label={t('已引用的文档片段', 'Quoted passages')}>
-          <div className="ms-doc-refs-head">
-            <span>{t(`已附 ${ranges.length + images.length} 处引用（下条消息自动携带）`, `${ranges.length + images.length} attached for next message`)}</span>
-            <button type="button" className="ms-doc-refs-clear" onClick={clearAllRefs}>{t('清空', 'Clear')}</button>
-          </div>
-          <div className="ms-doc-refs-list">
-            {ranges.map((item, index) => <div key={item.rangeId} className="ms-doc-chip" title={item.quote}>
-              <button type="button" onClick={() => { setPane('edit'); requestAnimationFrame(() => paper.current?.reveal(item.rangeId)) }}>
-                <span className="ms-doc-chip-idx">#{index + 1}</span>
-                <span className="ms-doc-chip-text">{Array.from(item.quote.replace(/\s+/g, ' ').trim()).slice(0, 36).join('')}</span>
-              </button>
-              <button type="button" className="ms-doc-chip-del" aria-label={t('移除引用', 'Remove reference')} onClick={() => void removeRef(item.rangeId)}>×</button>
-            </div>)}
-            {images.map(image => <div key={image.refId} className="ms-doc-chip">
-              <button type="button" onClick={() => { setPane('edit'); requestAnimationFrame(() => paper.current?.reveal(image.refId)) }}>
-                <span className="ms-doc-chip-idx">{t(`图 ${image.ordinal}`, `Img ${image.ordinal}`)}</span>
-                <span className="ms-doc-chip-text">{t('只读参考', 'Read only')}</span>
-              </button>
-              <button type="button" className="ms-doc-chip-del" aria-label={t('移除引用', 'Remove reference')} onClick={() => void removeRef(image.refId)}>×</button>
-            </div>)}
-          </div>
-        </div>}
-        {renderChat
-          ? renderChat({ workId: id, sessionId: work.sessionId ?? '', zh })
-          : <p className="ms-doc-chat-note">{t('当前宿主没有会话界面，仍可手写、保存和导出。', 'Chat is unavailable. Editing and export still work.')}</p>}
+        <div ref={chatStage} className="ms-doc-chat-stage">
+          {renderChat
+            ? renderChat({ workId: id, sessionId: work.sessionId ?? '', zh })
+            : <p className="ms-doc-chat-note">{t('当前宿主没有会话界面，仍可手写、保存和导出。', 'Chat is unavailable. Editing and export still work.')}</p>}
+          {hasRefs && <div
+            className="ms-doc-refs"
+            data-docked={refsDock !== undefined ? 'composer' : 'flow'}
+            style={refsDock !== undefined ? { bottom: `${refsDock.bottom}px`, left: `${refsDock.left}px`, right: `${refsDock.right}px` } : undefined}
+            aria-label={t('已引用的文档片段', 'Quoted passages')}
+          >
+            <div className="ms-doc-refs-head">
+              <span>{t(`已附 ${ranges.length + images.length} 处引用（下条消息自动携带）`, `${ranges.length + images.length} attached for next message`)}</span>
+              <button type="button" className="ms-doc-refs-clear" onClick={clearAllRefs}>{t('清空', 'Clear')}</button>
+            </div>
+            <div className="ms-doc-refs-list">
+              {ranges.map((item, index) => <div key={item.rangeId} className="ms-doc-chip" title={item.quote}>
+                <button type="button" onClick={() => { setPane('edit'); requestAnimationFrame(() => paper.current?.reveal(item.rangeId)) }}>
+                  <span className="ms-doc-chip-idx">#{index + 1}</span>
+                  <span className="ms-doc-chip-text">{Array.from(item.quote.replace(/\s+/g, ' ').trim()).slice(0, 36).join('')}</span>
+                </button>
+                <button type="button" className="ms-doc-chip-del" aria-label={t('移除引用', 'Remove reference')} onClick={() => void removeRef(item.rangeId)}>×</button>
+              </div>)}
+              {images.map(image => <div key={image.refId} className="ms-doc-chip">
+                <button type="button" onClick={() => { setPane('edit'); requestAnimationFrame(() => paper.current?.reveal(image.refId)) }}>
+                  <span className="ms-doc-chip-idx">{t(`图 ${image.ordinal}`, `Img ${image.ordinal}`)}</span>
+                  <span className="ms-doc-chip-text">{t('只读参考', 'Read only')}</span>
+                </button>
+                <button type="button" className="ms-doc-chip-del" aria-label={t('移除引用', 'Remove reference')} onClick={() => void removeRef(image.refId)}>×</button>
+              </div>)}
+            </div>
+          </div>}
+        </div>
         {patch && <div className="ms-doc-actions ms-doc-patch-bar">
           <span>{stale ? t('原文已变化', 'Original changed') : t('建议待确认', 'Review suggestion')}</span>
           {stale && <button onClick={() => {
