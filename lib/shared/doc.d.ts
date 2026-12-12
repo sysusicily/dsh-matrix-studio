@@ -181,7 +181,6 @@ export declare const DOC_TOOL_NAME = "matrix_studio_edit_doc";
 export declare function docToolName(format: DocFormat): string;
 export declare const DOC_BYTES: number;
 export declare const BLOCK_BYTES: number;
-export declare const MAX_RANGES = 12;
 export declare function docId(): string;
 export declare function leaves(body: Body): Leaf[];
 export declare function leafText(leaf: Leaf): string;

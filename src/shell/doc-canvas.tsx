@@ -625,14 +625,13 @@ function Workspace({ api, work, onBack, onWork, zh, autoFocus, beforeLeave, rend
     await publish(next)
   }
   const append = async (added: Anchor[], pictures: ImageRef[]) => {
-    const combined = [...ranges, ...added]
     if (added.some(a => ranges.some(b => a.leafId === b.leafId && a.start < b.end && b.start < a.end))
       || pictures.some(a => images.some(b => a.blockId === b.blockId))) {
       setNotice(t('已引用或选区重叠，请重新选择', 'Duplicate or overlapping reference'))
       return
     }
-    if (combined.length > 12 || combined.reduce((sum, a) => sum + a.quote.length, 0) > 4000 || images.length + pictures.length > 4) {
-      setNotice(t('最多 12 处、4000 字符、4 张图，请缩小范围', 'Limit: 12 ranges, 4000 characters and 4 images'))
+    if (images.length + pictures.length > 4) {
+      setNotice(t('最多引用 4 张图', 'Limit: four images'))
       return
     }
     try {

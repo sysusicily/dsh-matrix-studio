@@ -25,7 +25,7 @@ describe('level-1 entry config', () => {
       stock: false,
       office: true,
       commerce: false,
-    })).toEqual(['media', 'office'])
+    })).toEqual(['office', 'media'])
     expect(visibleDomainIds(DOMAIN_ORDER, {
       media: false,
       stock: false,

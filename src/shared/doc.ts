@@ -92,7 +92,6 @@ export function docToolName(format: DocFormat): string {
 }
 export const DOC_BYTES = 2 * 1024 * 1024
 export const BLOCK_BYTES = 100 * 1024
-export const MAX_RANGES = 12
 
 export function docId(): string {
   // Web hosts served over a LAN may not expose secure-context randomUUID.
@@ -162,8 +161,7 @@ export function parseProposal(value: unknown): Proposal | null {
   }
   if (!exact(value, ['kind', 'requestId', 'edits'])) return null
   const { kind, requestId, edits } = value
-  if (kind !== 'ranges' || !isDocId(requestId) || !Array.isArray(edits)
-    || !edits.length || edits.length > MAX_RANGES) return null
+  if (kind !== 'ranges' || !isDocId(requestId) || !Array.isArray(edits) || !edits.length) return null
   const result: Proposal = { kind, requestId, edits: [] }
   const ids = new Set<string>()
   for (const edit of edits) {

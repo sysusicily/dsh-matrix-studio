@@ -135,14 +135,14 @@ describe('DocPaper', () => {
     expect(callbacks.onChange).not.toHaveBeenCalled()
   })
 
-  it('rejects partial graphemes, overlaps, oversized ranges and selections outside the paper', () => {
+  it('rejects partial graphemes and overlaps, and keeps long ranges and outside selections', () => {
     const paper = setup(`<p>A🌊BC</p><p>${'x'.repeat(4001)}</p>`)
     const text = paper.firstElementChild!.firstChild!
     const long = paper.lastElementChild!.firstChild!
     expect(() => captureRanges(paper, doc.blocks, select(text, 2, text, 4), [], true)).toThrow('完整字符')
     const refs = captureRanges(paper, doc.blocks, select(text, 1, text, 3), [], true)
     expect(() => captureRanges(paper, doc.blocks, select(text, 1, text, 4), refs, true)).toThrow('重叠')
-    expect(() => captureRanges(paper, doc.blocks, select(long, 0, long, 4001), [], true)).toThrow('4000')
+    expect(captureRanges(paper, doc.blocks, select(long, 0, long, 4001), [], true)[0]?.quote).toHaveLength(4001)
     expect(captureRanges(paper, doc.blocks, select(mount, 0, mount, 1), [], true)).toEqual([])
   })
 

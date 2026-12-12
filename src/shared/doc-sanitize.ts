@@ -1,6 +1,6 @@
 import { defaultTreeAdapter, parseFragment, serializeOuter, type DefaultTreeAdapterTypes as Tree } from 'parse5'
 import {
-  BLOCK_BYTES, DOC_BYTES, MAX_RANGES, docId, exact, fits, isDocId, isRevision, leaves, leafText, parseProposal,
+  BLOCK_BYTES, DOC_BYTES, docId, exact, fits, isDocId, isRevision, leaves, leafText, parseProposal,
   type Anchor, type Body, type DocDocument, type DocEdit, type DocSelection, type Leaf, type Mark, type Proposal, type Run,
 } from './doc.js'
 
@@ -851,19 +851,16 @@ export function validateSelection(doc: DocDocument, s: DocSelection): void {
   check(isDocId(s.id) && isRevision(s.epoch) && isRevision(s.revisionSnapshot) && typeof s.createdAt === 'string')
   check(s.workId === doc.workId && s.epoch === doc.epoch && s.revisionSnapshot <= doc.revision, 'stale')
   check(Array.isArray(s.ranges) && Array.isArray(s.images) && (s.ranges.length || s.images.length))
-  check(s.ranges.length <= MAX_RANGES && s.images.length <= 4, 'too-large')
+  check(s.images.length <= 4, 'too-large')
   const blocks = new Map(doc.blocks.map(block => [block.id, block]))
   const ids = new Set<string>()
   const seen: Anchor[] = []
-  let units = 0
   for (const a of s.ranges) {
     const keys = ['rangeId', 'blockId', 'leafId', 'baseRevision', 'start', 'end', 'quote']
     check(exact(a, keys) || exact(a, [...keys, 'html']))
     check(isDocId(a.rangeId) && !ids.has(a.rangeId) && isDocId(a.blockId) && isDocId(a.leafId)
       && isRevision(a.baseRevision) && Number.isSafeInteger(a.start) && Number.isSafeInteger(a.end)
       && a.start >= 0 && a.end > a.start && typeof a.quote === 'string')
-    units += a.quote.length
-    check(units <= 4000, 'too-large')
     check(a.quote.trim())
     if (a.html !== undefined) string(a.html)
     const block = blocks.get(a.blockId)

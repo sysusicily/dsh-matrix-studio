@@ -399,7 +399,7 @@ describe('studio shell', () => {
     roots.push(view.root)
     await flush()
     const topLevel = [...view.host.querySelectorAll('.dsh-matrix-studio-tree > li')]
-    expect(topLevel.map(node => node.getAttribute('data-node'))).toEqual(['media', 'stock', 'office', 'commerce'])
+    expect(topLevel.map(node => node.getAttribute('data-node'))).toEqual(['office', 'media', 'stock', 'commerce'])
     // 股票, 办公, and 电商 are peers of 自媒体, not children of it.
     for (const node of ['stock', 'office', 'commerce']) {
       expect(view.host.querySelector(`[data-node="${node}"]`)?.parentElement?.classList.contains('dsh-matrix-studio-tree')).toBe(true)
@@ -476,7 +476,8 @@ describe('studio shell', () => {
     await click(toggleNamed(view.host, '电商'))
     expect(view.host.querySelector('[data-node="office"]')?.getAttribute('aria-expanded')).toBe('true')
     expect(view.host.querySelector('[data-node="commerce"]')?.getAttribute('aria-expanded')).toBe('true')
-    expect(buttonNamed(view.host, '写文档')).toBeTruthy()
+    expect(view.host.querySelector('[data-node="office"] [data-page-tab="create"]')).toBeTruthy()
+    expect(buttonNamed(view.host, '写文档')).toBeUndefined()
     expect(buttonNamed(view.host, '候选池')).toBeTruthy()
     // Expanding an empty domain leaves the workspace where it was.
     expect(view.host.querySelector('[data-path]')?.getAttribute('data-path')).toBe('自媒体 / 公众号 / 创作')
@@ -771,10 +772,11 @@ describe('studio shell', () => {
     roots.push(view.root)
     await flush()
     expect([...view.host.querySelectorAll('.dsh-matrix-studio-tree > li')].map(node => node.getAttribute('data-node'))).toEqual(['office'])
-    expect(view.host.querySelector('[data-path]')?.getAttribute('data-path')).toBe('办公 / 写文档 / 创作')
+    expect(view.host.querySelector('[data-path]')?.getAttribute('data-path')).toBe('办公 / 创作')
     expect(view.host.querySelector('[data-domain-state="soon"]')).toBeNull()
     expect(view.host.querySelector('[data-node="office"]')?.getAttribute('aria-expanded')).toBe('true')
-    expect(buttonNamed(view.host, '写文档')).toBeTruthy()
+    expect(view.host.querySelector('[data-node="office"] [data-page-tab="create"]')).toBeTruthy()
+    expect(buttonNamed(view.host, '写文档')).toBeUndefined()
     expect(buttonNamed(view.host, '新建文档')).toBeTruthy()
     expect(view.host.querySelector('[data-page]')?.textContent).toContain('写下第一篇文档')
     expect(view.host.querySelector('[data-channel]')?.getAttribute('data-channel')).toBe('doc')

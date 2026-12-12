@@ -144,8 +144,9 @@ describe('selection and atomic range edits', () => {
     expect(applyRanges(doc, s, edits('水'))[0].body).toMatchObject({ kind: 'image', assetId: 'a1', alt: '湖' })
     s.images[0].assetId = 'other'
     expect(() => applyRanges(doc, s, edits('水'))).toThrow('stale')
-    expect(() => validateSelection(doc, select(doc, [1, 0, 0, 4001]))).toThrow('too-large')
-    expect(() => validateSelection(doc, { ...s, ranges: Array(13).fill(s.ranges[0]) })).toThrow('too-large')
+    expect(() => validateSelection(doc, select(doc, [1, 0, 0, 4001]))).not.toThrow()
+    const images = Array.from({ length: 5 }, (_, i) => ({ ...s.images[0], refId: `ref${i}`, ordinal: i + 1 }))
+    expect(() => validateSelection(doc, { ...s, images })).toThrow('too-large')
   })
 })
 

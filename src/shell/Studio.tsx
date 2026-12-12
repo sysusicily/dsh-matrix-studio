@@ -93,6 +93,14 @@ function domainOfChannel(channel: ChannelId): DomainId | undefined {
   return domains.find(item => item.channels.includes(channel))?.id
 }
 
+/**
+ * 办公 has one workspace. Its pages sit on the domain, so the catalog
+ * does not draw the channel name between 办公 and 创作.
+ */
+function pagesSitOnDomain(domain: Domain): boolean {
+  return domain.id === 'office'
+}
+
 /** Expanding a node leaves its siblings alone. */
 function toggled<T>(list: readonly T[], item: T): readonly T[] {
   return list.includes(item) ? list.filter(entry => entry !== item) : [...list, item]
@@ -927,10 +935,10 @@ export function Studio({ t, api, host, width, entries, renderChat }: StudioProps
   )
 }
 
-/** The header path, e.g. 自媒体 / 小红书 / 创作. */
+/** The header path, e.g. 自媒体 / 小红书 / 创作. 办公 skips the channel name. */
 function spacePath(t: Translate, space: Space, domain: Domain): string[] {
   const parts: string[] = [t(DOMAIN_LABEL[domain.id])]
-  if (space.channel !== undefined) parts.push(t(CHANNEL_LABEL[space.channel]))
+  if (space.channel !== undefined && !pagesSitOnDomain(domain)) parts.push(t(CHANNEL_LABEL[space.channel]))
   if (space.stage !== undefined) parts.push(t(space.stage as StudioKey))
   if (space.page !== undefined) parts.push(t(PAGE_LABEL[space.page]))
   return parts
@@ -995,7 +1003,27 @@ function Catalog({
               {open ? (
                 <ul role="group">
                   {item.enabled
-                    ? item.channels.map(id => {
+                    ? pagesSitOnDomain(item)
+                      ? item.channels.flatMap(id => pagesFor(id).map(next => (
+                        <li key={`${id}:${next}`} role="treeitem" data-node={id}>
+                          <div className="dsh-matrix-studio-row" data-level="2" data-kind="page">
+                            <span className="dsh-matrix-studio-caret-space" aria-hidden="true" />
+                            <button
+                              type="button"
+                              className="dsh-matrix-studio-node dsh-matrix-studio-leaf"
+                              data-level="2"
+                              data-channel={id}
+                              data-page-tab={next}
+                              aria-current={space.channel === id && space.page === next ? 'true' : undefined}
+                              onClick={() => { onPage(id, next) }}
+                            >
+                              <Glyph name={PAGE_GLYPH[next]} />
+                              {t(PAGE_LABEL[next])}
+                            </button>
+                          </div>
+                        </li>
+                      )))
+                      : item.channels.map(id => {
                       const channelOpen = openChannels.includes(id)
                       const active = space.channel === id && space.page !== undefined
                       return (

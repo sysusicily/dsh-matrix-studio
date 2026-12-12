@@ -56,7 +56,7 @@ async function mount(works: Work[] = [], listWorks = vi.fn(async () => ({ works,
     root!.render(<StudioMain t={(key: StudioKey) => zh[key]} {...api as unknown as StudioApi} />)
   })
   await click('办公')
-  await click('写文档')
+  await click('创作')
   return api
 }
 

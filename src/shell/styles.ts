@@ -1311,7 +1311,8 @@ const baseCss = `
   padding-left: calc(2 * (15px + 0.4rem));
 }
 .dsh-matrix-studio[data-layout="split"] .dsh-matrix-studio-row[data-level="3"] .dsh-matrix-studio-caret-space,
-.dsh-matrix-studio[data-layout="split"] .dsh-matrix-studio-row[data-kind="stage"] .dsh-matrix-studio-caret-space {
+.dsh-matrix-studio[data-layout="split"] .dsh-matrix-studio-row[data-kind="stage"] .dsh-matrix-studio-caret-space,
+.dsh-matrix-studio[data-layout="split"] .dsh-matrix-studio-row[data-kind="page"] .dsh-matrix-studio-caret-space {
   display: none;
 }
 .dsh-matrix-studio-node {
@@ -2286,6 +2287,16 @@ const baseCss = `
 }
 .dsh-matrix-studio-node.dsh-matrix-studio-leaf[aria-current="true"] {
   box-shadow: inset 2.5px 0 0 var(--ms-brand);
+}
+/* A page drawn directly under 办公 keeps the page highlight, not the channel one. */
+.dsh-matrix-studio-node[data-level="2"][data-page-tab][aria-current="true"] {
+  color: var(--dsw-alias-label-primary);
+  background: linear-gradient(90deg, var(--ms-brand-wash-2), var(--ms-brand-wash));
+  box-shadow: inset 2.5px 0 0 var(--ms-brand);
+  font-weight: 520;
+}
+.dsh-matrix-studio-node[data-level="2"][data-page-tab][aria-current="true"]:hover {
+  background: linear-gradient(90deg, var(--ms-brand-wash-2), var(--ms-brand-wash));
 }
 
 /* --- Desk, header, breadcrumb ------------------------------------- */

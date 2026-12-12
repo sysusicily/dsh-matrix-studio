@@ -91,7 +91,6 @@ export function captureRanges(root: HTMLElement, blocks: DocBlock[], range: Rang
   const result: Anchor[] = []
   if (range.collapsed || !root.contains(range.commonAncestorContainer)) return result
   const byId = new Map(blocks.map(block => [block.id, block]))
-  let total = existing.reduce((sum, a) => sum + a.quote.length, 0)
   for (const top of root.children) {
     const block = byId.get(top.getAttribute('data-block')!)
     if (!block || !range.intersectsNode(top)) continue
@@ -112,10 +111,6 @@ export function captureRanges(root: HTMLElement, blocks: DocBlock[], range: Rang
         if (a.blockId !== block.id || a.leafId !== leaf.id || end <= a.start || start >= a.end) continue
         if (a.start === start && a.end === end) throw new Error(zh ? '已引用' : 'Already attached')
         throw new Error(zh ? '选区与已有引用重叠' : 'Selection overlaps a reference')
-      }
-      total += quote.length
-      if (total > 4000 || existing.length + result.length >= 12) {
-        throw new Error(zh ? '最多引用 12 处、4000 字符' : 'Limit: 12 ranges, 4,000 characters')
       }
       result.push({ rangeId: docId(), blockId: block.id, baseRevision: block.revision,
         leafId: leaf.id, start, end, quote })
