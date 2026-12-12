@@ -67,8 +67,8 @@ export type CommitResult =
   | { status: 'accepted' | 'unchanged'; revision: number; blocks: DocBlock[]; document: DocDocument }
   | { status: 'stale' | 'missing' | 'invalid' | 'too-large' | 'io-error'; ids: string[] }
 
-/** The one tool name the model calls to write into an HTML document. */
-export const DOC_TOOL_NAME = '提出文档编辑'
+/** The one tool name the model calls to write into an HTML document (ASCII identifier for LLM API). */
+export const DOC_TOOL_NAME = 'matrix_studio_edit_doc'
 
 /**
  * Tool name per document format.
@@ -83,11 +83,11 @@ export const DOC_TOOL_NAME = '提出文档编辑'
 export function docToolName(format: DocFormat): string {
   switch (format) {
     case 'html': return DOC_TOOL_NAME
-    case 'docx': return '提出Word文档编辑'
-    case 'pptx': return '提出演示文稿编辑'
-    case 'wps-ap': return '提出金山文档编辑'
-    case 'feishu-doc': return '提出飞书文档编辑'
-    case 'tencent-doc': return '提出腾讯文档编辑'
+    case 'docx': return 'matrix_studio_edit_docx'
+    case 'pptx': return 'matrix_studio_edit_pptx'
+    case 'wps-ap': return 'matrix_studio_edit_wps_doc'
+    case 'feishu-doc': return 'matrix_studio_edit_feishu_doc'
+    case 'tencent-doc': return 'matrix_studio_edit_tencent_doc'
   }
 }
 export const DOC_BYTES = 2 * 1024 * 1024
@@ -282,6 +282,7 @@ export function docContextText(turn: TurnContext, doc: DocDocument | undefined, 
       lines.push('【格式】不要在回复里粘贴 HTML 全文，用一两句话说明改了什么即可。')
     } else {
       lines.push('【范围】只改引用，每个 rangeId 恰好一次，沿用 baseRevision；纯文本不换行，空串表示删除。')
+      lines.push('【格式】调用工具后用一两句话向用户说明改了什么即可，不要在回复正文里粘贴原始 JSON。')
     }
   }
   return lines.join('\n')

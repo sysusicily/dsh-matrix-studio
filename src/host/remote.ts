@@ -158,7 +158,9 @@ export class StudioRemote extends TypertRemoteService {
   /** Where whole-article version snapshots live. Empty when there is no profile. */
   readonly versionsRoot: string
   /** True when 提出块编辑 was installed on a host tool registry. */
-  readonly patchToolRegistered: boolean
+  patchToolRegistered: boolean
+  /** True when agent/pre-step is hooked to inject document context silently. */
+  readonly hasDocContext: boolean
   /** The Kingsoft browser login currently in progress, if the page started one. */
   private readonly wpsAuth = new WpsAuthSession()
 
@@ -168,10 +170,15 @@ export class StudioRemote extends TypertRemoteService {
     this.store = new WorkStore(this.profileDir === undefined ? undefined : worksDirectory(this.profileDir))
     this.versionsRoot = this.profileDir === undefined ? '' : versionsDirectory(this.profileDir)
     this.patchToolRegistered = registerPatchTool(ctx)
+    if (!this.patchToolRegistered) {
+      ctx.inject(['tools'], (toolsCtx) => {
+        if (!this.patchToolRegistered) this.patchToolRegistered = registerPatchTool(toolsCtx)
+      })
+    }
     // Every turn of a document's conversation carries that document, so the
     // model writes into it instead of answering beside it. A host without agent
     // events keeps the canvas's own context path.
-    installDocContext(ctx, this.store.docs)
+    this.hasDocContext = installDocContext(ctx, this.store.docs) !== undefined
     if (this.profileDir !== undefined) {
       void ensureSecretStore(this.profileDir).catch(() => undefined)
     }
@@ -218,8 +225,9 @@ export class StudioRemote extends TypertRemoteService {
   }
 
   @Remote
-  async prepareDocTurn(turn: TurnContext): Promise<{ requestId: string; expiresAt: string }> {
-    return this.store.docs.prepareDocTurn(turn)
+  async prepareDocTurn(turn: TurnContext): Promise<{ requestId: string; expiresAt: string; hostInjected?: boolean }> {
+    const result = await this.store.docs.prepareDocTurn(turn)
+    return this.hasDocContext ? { ...result, hostInjected: true } : result
   }
 
   @Remote

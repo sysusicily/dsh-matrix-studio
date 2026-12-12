@@ -76,36 +76,102 @@ export const docStyles = `
 .ms-doc .ms-doc-head .ms-doc-switch { display:none }
 
 .ms-doc-note {
-  display:flex; align-items:center; flex-wrap:wrap; gap:6px; padding:8px 12px;
+  display:flex; align-items:center; flex-wrap:wrap; gap:6px 10px; padding:8px 14px;
   border-bottom:1px solid var(--ms-line); background:var(--ms-panel); font-size:13px; overflow-wrap:anywhere;
 }
+.ms-doc-pending { flex-direction:column; align-items:stretch; gap:6px; background:color-mix(in srgb, var(--ms-brand) 6%, var(--ms-panel)) }
+.ms-doc-pending-bar { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px }
+.ms-doc-pending-note { font-weight:500; color:var(--dsw-alias-label-primary) }
+.ms-doc-pending-btns { display:flex; align-items:center; gap:6px }
+.ms-doc-pending-preview { font-size:12px; color:var(--dsw-alias-label-secondary) }
+.ms-doc-pending-preview summary { cursor:pointer; user-select:none; color:var(--dsw-alias-label-tertiary) }
+.ms-doc-pending-preview pre { margin-top:6px; max-height:11rem; border-radius:8px; border:1px solid var(--ms-line) }
 .ms-doc-error { color:var(--ms-rose) }
 .ms-doc-body { flex:1; display:flex; overflow:hidden; min-height:0 }
 .ms-doc-chat,.ms-doc-side { min-width:0; min-height:0; display:flex; flex-direction:column; overflow:hidden }
 .ms-doc-chat { flex:0 0 var(--doc-split); position:relative; background:var(--dsw-alias-bg-base) }
 
-/* --- Chat column: the host's Conversation, given a quiet header --------- */
+/* --- Chat column: clean header, reference pills, and native Conversation --- */
 .ms-doc-chat-head {
   display:flex; align-items:center; justify-content:space-between; gap:8px;
-  padding:8px 12px 7px; border-bottom:1px solid color-mix(in srgb, var(--ms-line) 82%, transparent);
+  padding:8px 12px; min-height:42px; box-sizing:border-box;
+  border-bottom:1px solid color-mix(in srgb, var(--ms-line) 82%, transparent);
+  background:color-mix(in srgb, var(--ms-panel) 55%, var(--dsw-alias-bg-base));
 }
-.ms-doc-chat-title { font-size:11.5px; font-weight:650; letter-spacing:.02em; color:var(--dsw-alias-label-secondary) }
-.ms-doc-chat-hint { font-size:10.5px; color:var(--dsw-alias-label-tertiary); overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.ms-doc-chat-brand { display:inline-flex; align-items:center; gap:7px; min-width:0 }
+.ms-doc-chat-dot {
+  width:7px; height:7px; border-radius:999px; flex:none;
+  background:var(--ms-brand); box-shadow:0 0 0 3px color-mix(in srgb, var(--ms-brand) 16%, transparent);
+}
+.ms-doc-chat-title { font-size:12px; font-weight:650; letter-spacing:.01em; color:var(--dsw-alias-label-primary); white-space:nowrap }
+.ms-doc-chat-scope {
+  flex:0 1 auto; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+  padding:2px 8px; border-radius:999px; font-size:11px; font-weight:500;
+  color:var(--dsw-alias-label-tertiary); background:var(--ms-panel-2);
+  border:1px solid color-mix(in srgb, var(--ms-line) 75%, transparent);
+}
+.ms-doc-chat-scope[data-active="true"] {
+  color:var(--ms-brand); background:color-mix(in srgb, var(--ms-brand) 10%, var(--dsw-alias-bg-base));
+  border-color:color-mix(in srgb, var(--ms-brand) 30%, transparent); font-weight:600;
+}
+.ms-doc-refs {
+  display:flex; flex-direction:column; gap:6px; padding:8px 12px 9px;
+  border-bottom:1px solid color-mix(in srgb, var(--ms-line) 82%, transparent);
+  background:color-mix(in srgb, var(--ms-brand) 4%, var(--ms-panel));
+}
+.ms-doc-refs-head {
+  display:flex; align-items:center; justify-content:space-between; gap:8px;
+  font-size:11px; color:var(--dsw-alias-label-secondary);
+}
+.ms-doc .ms-doc-refs-clear {
+  font:inherit; font-size:11px; color:var(--dsw-alias-label-tertiary);
+  background:transparent; border:0; padding:1px 6px; border-radius:6px; cursor:pointer;
+}
+.ms-doc .ms-doc-refs-clear:hover { color:var(--dsw-alias-label-primary); background:var(--ms-panel-2) }
+.ms-doc-refs-list {
+  display:flex; flex-wrap:wrap; gap:5px; max-height:84px; overflow-y:auto;
+}
+.ms-doc-chip {
+  display:inline-flex; align-items:center; max-width:100%; border-radius:8px;
+  background:var(--dsw-alias-bg-base); border:1px solid color-mix(in srgb, var(--ms-brand) 26%, var(--ms-line));
+  box-shadow:0 1px 2px rgb(16 24 40 / 4%); overflow:hidden;
+}
+.ms-doc-chip button {
+  font:inherit; font-size:11.5px; color:inherit; background:transparent; border:0; cursor:pointer;
+  transition:background-color 120ms ease, color 120ms ease;
+}
+.ms-doc-chip button:first-child {
+  display:inline-flex; align-items:center; gap:5px; min-width:0; max-width:220px;
+  padding:3px 7px; text-align:left;
+}
+.ms-doc-chip button:first-child:hover { background:color-mix(in srgb, var(--ms-brand) 8%, transparent) }
+.ms-doc-chip-idx {
+  flex:none; font:600 10.5px/1.3 ui-monospace, monospace; color:var(--ms-brand);
+}
+.ms-doc-chip-text {
+  min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+  color:var(--dsw-alias-label-primary);
+}
+.ms-doc-chip-del {
+  flex:none; padding:3px 6px; color:var(--dsw-alias-label-tertiary);
+  border-left:1px solid color-mix(in srgb, var(--ms-line) 70%, transparent) !important;
+}
+.ms-doc-chip-del:hover { color:var(--ms-rose); background:color-mix(in srgb, var(--ms-rose) 10%, transparent) }
 /* The host's own Conversation fills the column; the studio only sizes it. */
 .ms-doc-chat-native { flex:1; display:flex; flex-direction:column; min-width:0; min-height:0; overflow:hidden }
 .ms-doc-chat-native > * { flex:1; min-height:0 }
-/* Keep a pasted payload from turning one tool result into a full-screen wall. */
+/* Keep a pasted payload or code fence from turning one tool result into a full-screen wall. */
 .ms-doc-chat-native pre {
-  max-height:12rem; overflow:auto; padding:8px 10px; border-radius:8px;
-  font-size:11px; line-height:1.6; white-space:pre-wrap; word-break:break-word;
+  max-height:10rem; overflow:auto; padding:8px 10px; border-radius:8px;
+  border:1px solid color-mix(in srgb, var(--ms-line) 85%, transparent);
+  background:color-mix(in srgb, var(--dsw-alias-label-primary) 3%, var(--ms-panel));
+  font-size:11.5px; line-height:1.55; white-space:pre-wrap; word-break:break-word;
 }
 .ms-doc-chat-native code { overflow-wrap:anywhere }
-.ms-doc-chat-note { margin:0; padding:12px; color:var(--dsw-alias-label-secondary); font-size:13px }
-.ms-doc-chip { display:flex; align-items:center; gap:4px; margin:0 8px 4px }
-.ms-doc-chip button:first-child { flex:1; justify-content:start; overflow:hidden; text-align:left; text-overflow:ellipsis }
-.ms-doc-actions { display:flex; align-items:center; flex-wrap:wrap; gap:6px; padding:8px 12px; border-bottom:1px solid var(--ms-line) }
+.ms-doc-chat-note { margin:0; padding:14px; color:var(--dsw-alias-label-secondary); font-size:13px }
+.ms-doc-actions { display:flex; align-items:center; flex-wrap:wrap; gap:6px; padding:8px 12px; border-top:1px solid var(--ms-line); border-bottom:0 }
 .ms-doc-actions { background:var(--ms-brand-wash); justify-content:flex-end }
-.ms-doc-actions span { margin-right:auto }
+.ms-doc-actions span { margin-right:auto; font-size:12.5px; font-weight:550 }
 .ms-doc .ms-doc-actions button.ms-doc-accept,.ms-doc .ms-doc-dialog button.ms-doc-accept { background:var(--ms-brand); color:var(--ms-on-brand); border-color:transparent }
 
 /* --- Paper side: a desk under a page ------------------------------------ */
@@ -126,28 +192,26 @@ export const docStyles = `
 .ms-doc-split:hover::before,.ms-doc-split:focus-visible::before { background:color-mix(in srgb, var(--ms-brand) 45%, transparent) }
 .ms-doc-split:focus-visible { outline:none }
 
-/* --- Reading face: the exported page in a frame ------------------------- */
+/* --- Reading face: full-bleed Cursor-style standalone page in a frame ---- */
 .ms-doc-reader {
-  flex:1; min-height:0; display:flex; justify-content:center; overflow:hidden;
-  background:
-    radial-gradient(100% 70% at 50% 0%, color-mix(in srgb, var(--ms-brand) 7%, transparent), transparent 72%),
-    color-mix(in srgb, var(--dsw-alias-label-primary) 6%, var(--ms-panel));
-  padding:clamp(10px, 2.4cqw, 26px);
+  flex:1; min-height:0; display:flex; overflow:hidden; padding:0;
+  background:var(--dsw-alias-bg-base);
 }
 .ms-doc-reader-frame {
-  width:min(100%, 900px); height:100%; border:1px solid color-mix(in srgb, var(--dsw-alias-label-primary) 10%, transparent);
-  border-radius:12px; background:var(--dsw-alias-bg-base);
-  box-shadow:0 1px 2px rgb(16 24 40 / 8%), 0 22px 48px -30px rgb(16 24 40 / 45%);
+  width:100%; height:100%; border:0; background:transparent;
 }
 .ms-doc-reader[data-reader="error"] {
-  align-items:center; color:var(--dsw-alias-label-secondary); font-size:13px;
+  align-items:center; justify-content:center; padding:24px; color:var(--dsw-alias-label-secondary); font-size:13px;
 }
-.ms-doc-reader[data-reader="loading"] { align-items:stretch }
+.ms-doc-reader[data-reader="loading"] {
+  align-items:stretch; justify-content:center; padding:clamp(16px, 3cqw, 36px);
+  background:color-mix(in srgb, var(--dsw-alias-label-primary) 4%, var(--ms-panel));
+}
 .ms-doc-reader-skeleton {
-  width:min(100%, 900px); margin:0 auto; padding:34px clamp(24px, 6cqw, 64px);
-  display:flex; flex-direction:column; gap:14px; border-radius:12px;
-  background:var(--dsw-alias-bg-base);
-  box-shadow:0 22px 48px -30px rgb(16 24 40 / 45%);
+  width:min(100%, 820px); margin:0 auto; padding:36px clamp(24px, 6cqw, 58px);
+  display:flex; flex-direction:column; gap:14px; border-radius:16px;
+  border:1px solid var(--ms-line); background:var(--dsw-alias-bg-base);
+  box-shadow:0 18px 42px -24px rgb(15 23 42 / 14%);
 }
 .ms-doc-reader-skeleton span {
   height:11px; border-radius:999px;

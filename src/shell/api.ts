@@ -19,7 +19,7 @@ export interface StudioApi {
   readDoc(workId: string): Promise<DocDocument>
   saveDocBlocks(workId: string, edit: DocEdit): Promise<CommitResult>
   saveDocStructure(workId: string, opId: string, epoch: number, baseDocRevision: number, blocks: DocBlock[]): Promise<CommitResult>
-  prepareDocTurn(turn: TurnContext): Promise<{ requestId: string; expiresAt: string }>
+  prepareDocTurn(turn: TurnContext): Promise<{ requestId: string; expiresAt: string; hostInjected?: boolean }>
   cancelDocTurn(workId: string, requestId: string): Promise<boolean>
   importDocImage(workId: string, dataUrl: string): Promise<DocAsset>
   getDocThumbnail(workId: string, assetId: string): Promise<string>

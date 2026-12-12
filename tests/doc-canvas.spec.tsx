@@ -16,14 +16,15 @@ import type { TurnContext } from '../src/shared/doc.ts'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
-it('writes a selection into the native composer and commits the tool answer into the body', async () => {
+it('keeps the native composer clean, injects selection via host pre-step, and commits the tool answer into the body', async () => {
   const profileDir = await mkdtemp(join(tmpdir(), 'doc-canvas-'))
   const container = document.createElement('div')
   document.body.append(container)
   const root = createRoot(container)
   const editor = () => container.querySelector<HTMLElement>('[contenteditable=true]')!
   try {
-    const remote = apply(new Context(), { profileDir })
+    const ctx = new Context()
+    const remote = apply(ctx, { profileDir })
     const { work } = await remote.createDocWork('new', 'html', '测试', 'session')
     const entries: MirrorEntry[] = []
     let notify = () => {}
@@ -64,21 +65,36 @@ it('writes a selection into the native composer and commits the tool answer into
       editor().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true }))
       await save.mock.results[0].value
     })
-    await act(async () => { await vi.waitFor(() => expect(composer).toContain('文档编辑上下文')) })
+    await act(async () => {
+      await vi.waitFor(() => expect(prepared).toHaveBeenCalledOnce())
+      await prepared.mock.results[0].value
+    })
+    // Composer stays free of raw protocol JSON; chips render cleanly in the chat column.
+    expect(composer).toBe('')
+    expect(container.querySelector('.ms-doc-refs')?.textContent).toContain('西湖')
     const turn: TurnContext = prepared.mock.calls[0][0]
     if (turn.scope.mode !== 'ranges') throw Error('expected local edit')
     const [anchor] = turn.scope.selection.ranges
     expect(anchor).toMatchObject({ start: 3, end: 5, quote: '西湖', baseRevision: 2 })
-    expect(composer).toContain(anchor.rangeId)
+    // Host pre-step silently injects the prepared selection context for the model.
+    const admitted = [{ content: [{ type: 'text', text: '把这里改成白堤' }] }]
+    const stepResult = await ctx.waterfall(
+      'agent/pre-step' as never,
+      { agent: { session: { id: 'session' } }, messages: admitted, step: 1, signal: { aborted: false } } as never,
+      (async () => ({ messages: admitted })) as never,
+    ) as { messages: { content: { text: string }[] }[] }
+    expect(stepResult.messages[1]?.content[0]?.text).toContain('文档编辑上下文')
+    expect(stepResult.messages[1]?.content[0]?.text).toContain(anchor.rangeId)
     const proposal = { requestId: turn.requestId, kind: 'ranges', edits: [
       { rangeId: anchor.rangeId, baseRevision: 2, replacementText: '白堤' },
     ] }
     entries.push(
       { type: 'event', event: { type: 'turn/start', data: { turn: 1, requestId: turn.requestId } } },
-      { type: 'event', event: { type: 'tool/result', data: { turn: 1, toolName: '提出文档编辑', result: proposal } } },
+      { type: 'event', event: { type: 'tool/result', data: { turn: 1, toolName: 'matrix_studio_edit_doc', result: proposal } } },
       { type: 'event', event: { type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } } },
     )
     await act(async () => { notify(); await new Promise(resolve => requestAnimationFrame(resolve)) })
+    expect(container.querySelector('.ms-doc-refs')).toBeNull()
     // A local rewrite of the passage the user pointed at lands in the body
     // without a second click: the conversation is the writing surface.
     await act(async () => {

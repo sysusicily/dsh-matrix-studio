@@ -50,7 +50,7 @@ describe('the document tool reaches the host registry', () => {
     const tools = new StrictTools(ctx)
     const remote = apply(ctx, { profileDir: profile })
     expect(remote.patchToolRegistered).toBe(true)
-    expect([...tools.registered.keys()]).toEqual(['提出块编辑', DOC_TOOL_NAME])
+    expect([...tools.registered.keys()]).toEqual(['matrix_studio_edit_block', DOC_TOOL_NAME])
   })
 
   it('keeps the workspace usable when a registry refuses the definition', async () => {

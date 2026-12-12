@@ -161,12 +161,15 @@ export function installDocContext(ctx: Context, docs: DocStore): (() => void) | 
       // A missing or unreadable document costs this turn its context, never the turn.
       return decision
     }
-    const turn = documentTurn(doc, work)
+    const pending = await docs.takeSessionTurn(work, doc).catch(() => undefined)
+    const turn = pending ?? documentTurn(doc, work)
     if (turn === undefined) return decision
     const text = docContextText(turn, doc, DOC_TOOL_NAME)
-    // Freezing the scope is best effort: a document that moved under a
-    // concurrent edit still gets its text, and the canvas can freeze its own.
-    await docs.prepareDocTurn(turn).catch(() => undefined)
+    // A pending selection turn is already frozen in DocStore; a fresh
+    // whole-document turn needs to be frozen best-effort before the model runs.
+    if (pending === undefined) {
+      await docs.prepareDocTurn(turn).catch(() => undefined)
+    }
     return { ...decision, messages: [...decision.messages, contextMessage(text)] }
   }
 

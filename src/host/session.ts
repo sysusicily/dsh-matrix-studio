@@ -69,6 +69,7 @@ export function tryOpenSession(ctx: Context): string | undefined {
 /** The block-patch tool the article channels use. Its answer is plain JSON. */
 export const PATCH_TOOL_DEFINITION: HostToolDefinition = {
   name: PATCH_TOOL_NAME,
+  environment: 'independent',
   description: '把对当前稿件某一段的改写交给工作台。给出 blockId、baseRevision 和 replacement。',
   parameters: {
     type: 'object',

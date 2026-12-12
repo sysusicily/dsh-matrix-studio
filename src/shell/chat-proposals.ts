@@ -34,6 +34,10 @@ function textOf(content: unknown): string {
   }).join('')
 }
 
+function isDocToolName(name: unknown): boolean {
+  return name === DOC_TOOL_NAME || name === '提出文档编辑'
+}
+
 /** One proposal carried by a tool result, or undefined when this is not one. */
 function fromResult(event: { data?: unknown }): Proposal | null {
   const data = asRecord(event.data)
@@ -41,7 +45,7 @@ function fromResult(event: { data?: unknown }): Proposal | null {
   const source = asRecord(data.source)
   const message = asRecord(data.message)
   const name = source?.toolName ?? data.toolName ?? message?.name ?? message?.toolName
-  if (name !== DOC_TOOL_NAME) return null
+  if (!isDocToolName(name)) return null
   if (data.isError === true || data.ok === false || data.success === false || message?.isError === true) return null
   return parseProposal(data.meta)
     ?? parseProposal(data.result)
@@ -57,7 +61,7 @@ function fromCall(event: { data?: unknown }): Proposal | null {
   const data = asRecord(event.data)
   if (data === undefined) return null
   const name = data.toolName ?? data.name
-  if (name !== DOC_TOOL_NAME) return null
+  if (!isDocToolName(name)) return null
   return parseProposal(data.arguments ?? data.args ?? data.input)
 }
 

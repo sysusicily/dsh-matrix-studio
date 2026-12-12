@@ -80,7 +80,7 @@ it('describes the selection as conversation context, with the tool the model mus
   expect(turn.scope.mode).toBe('ranges')
   const text = selectionContext(turn)
   expect(text).toContain('文档编辑上下文')
-  expect(text).toContain('提出文档编辑')
+  expect(text).toContain('matrix_studio_edit_doc')
   expect(text).toContain('r1')
   expect(text).toContain(turn.requestId)
 })
@@ -90,7 +90,7 @@ it('reads a tool result out of the closed turn that produced it', () => {
   const entries: MirrorEntry[] = [
     { type: 'event', event: { type: 'turn/start', seq: 1, sessionId: 'session', data: { turn: 1 } } },
     { type: 'event', event: { type: 'tool/result', seq: 2, sessionId: 'session',
-      data: { turn: 1, toolName: '提出文档编辑', result: proposal } } },
+      data: { turn: 1, toolName: 'matrix_studio_edit_doc', result: proposal } } },
     { type: 'event', event: { type: 'turn/end', seq: 3, sessionId: 'session', data: { turn: 1, reason: { kind: 'completed' } } } },
   ]
   expect(latestWrite(entries, 'session')).toMatchObject({ kind: 'proposal', proposal })
@@ -99,7 +99,7 @@ it('reads a tool result out of the closed turn that produced it', () => {
   // A failed call is not a proposal.
   const failed: MirrorEntry[] = [...entries.slice(0, 2), { type: 'event', event: { type: 'turn/end', seq: 3, sessionId: 'session', data: { turn: 1, reason: { kind: 'completed' } } } }]
   failed[1] = { type: 'event', event: { type: 'tool/result', seq: 2, sessionId: 'session',
-    data: { turn: 1, isError: true, toolName: '提出文档编辑', result: proposal } } }
+    data: { turn: 1, isError: true, toolName: 'matrix_studio_edit_doc', result: proposal } } }
   expect(latestWrite(failed, 'session')).toBeUndefined()
 })
 
@@ -112,7 +112,7 @@ it('reads the proposal a host carries in the tool result meta', () => {
     { type: 'event',
       event: { type: 'tool/result', seq: 3, sessionId: 'session', data: {
         turn: 2, meta: proposal,
-        message: { content: [{ type: 'text', text: '已准备好 1 处局部改写。' }], name: '提出文档编辑' },
+        message: { content: [{ type: 'text', text: '已准备好 1 处局部改写。' }], name: 'matrix_studio_edit_doc' },
       } } },
     { type: 'event', event: { type: 'turn/end', seq: 4, sessionId: 'session', data: { turn: 2, reason: { kind: 'completed' } } } },
   ]

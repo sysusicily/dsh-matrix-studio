@@ -27,12 +27,13 @@ describe('the hand-written tool definitions', () => {
     for (const { definition } of definitions) {
       expect(typeof definition.name).toBe('string')
       expect(definition.name.length).toBeGreaterThan(0)
+      expect(definition.name).toMatch(/^[a-zA-Z0-9_-]+$/)
       expect(typeof definition.description).toBe('string')
       expect(typeof definition.execute).toBe('function')
       expect(typeof definition.output.render).toBe('function')
       expect(typeof definition.output.presentationMeta).toBe('function')
     }
-    expect(DOC_TOOL_DEFINITION.name).toBe('提出文档编辑')
+    expect(DOC_TOOL_DEFINITION.name).toBe('matrix_studio_edit_doc')
     expect(PATCH_TOOL_DEFINITION.name).toBe(PATCH_TOOL_NAME)
   })
 

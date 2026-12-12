@@ -166,8 +166,8 @@ export type CommitResult = {
     status: 'stale' | 'missing' | 'invalid' | 'too-large' | 'io-error';
     ids: string[];
 };
-/** The one tool name the model calls to write into an HTML document. */
-export declare const DOC_TOOL_NAME = "\u63D0\u51FA\u6587\u6863\u7F16\u8F91";
+/** The one tool name the model calls to write into an HTML document (ASCII identifier for LLM API). */
+export declare const DOC_TOOL_NAME = "matrix_studio_edit_doc";
 /**
  * Tool name per document format.
  *

@@ -7,7 +7,7 @@ import { parseInline, runsAllowed } from './inline-runs.js'
 import type { Block, Patch, Work } from './work.js'
 
 /** Fixed tool name. Both a registered tool and a parsed object use this shape. */
-export const PATCH_TOOL_NAME = '提出块编辑'
+export const PATCH_TOOL_NAME = 'matrix_studio_edit_block'
 
 export interface Selection {
   blockId: string
@@ -52,7 +52,7 @@ export function parseTurnPayload(input: unknown): { prose: string; patches: Patc
   if (Array.isArray(input)) return { prose: '', patches: input.filter(isPatch).map(patch => ({ ...patch })) }
   if (input === null || typeof input !== 'object') return { prose: '', patches: [] }
   const raw = input as Record<string, unknown>
-  if (raw.name === PATCH_TOOL_NAME) return parseTurnPayload(raw.input ?? raw.arguments)
+  if (raw.name === PATCH_TOOL_NAME || raw.name === '提出块编辑') return parseTurnPayload(raw.input ?? raw.arguments)
   const prose = typeof raw.prose === 'string' ? raw.prose : typeof raw.text === 'string' ? raw.text : ''
   const patches = Array.isArray(raw.patches) ? raw.patches.filter(isPatch).map(patch => ({ ...patch })) : []
   return { prose, patches }

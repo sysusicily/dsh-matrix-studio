@@ -22,7 +22,9 @@ export declare class StudioRemote extends TypertRemoteService {
     /** Where whole-article version snapshots live. Empty when there is no profile. */
     readonly versionsRoot: string;
     /** True when 提出块编辑 was installed on a host tool registry. */
-    readonly patchToolRegistered: boolean;
+    patchToolRegistered: boolean;
+    /** True when agent/pre-step is hooked to inject document context silently. */
+    readonly hasDocContext: boolean;
     /** The Kingsoft browser login currently in progress, if the page started one. */
     private readonly wpsAuth;
     constructor(ctx: Context, config?: unknown);
@@ -43,6 +45,7 @@ export declare class StudioRemote extends TypertRemoteService {
     prepareDocTurn(turn: TurnContext): Promise<{
         requestId: string;
         expiresAt: string;
+        hostInjected?: boolean;
     }>;
     cancelDocTurn(workId: string, requestId: string): Promise<boolean>;
     uploadDocChunk(workId: string, handle: string, chunk: string): Promise<string>;

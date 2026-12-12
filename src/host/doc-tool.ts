@@ -35,6 +35,7 @@ export class DocProposalError extends Error {
 export interface HostToolDefinition {
   name: string
   description: string
+  environment?: 'bound' | 'explicit' | 'independent'
   parameters: Record<string, unknown>
   output: {
     schema: Record<string, unknown>
@@ -67,7 +68,7 @@ export const HTML_VOCABULARY = [
 ].join('\n')
 
 /** Why a proposal was refused, spelled out so the model can correct itself. */
-const REFUSAL = '提出文档编辑 需要一条完整提案：kind="document" 时给 requestId、baseDocRevision、html；'
+const REFUSAL = `${HTML_TOOL_NAME} 需要一条完整提案：kind="document" 时给 requestId、baseDocRevision、html；`
   + 'kind="ranges" 时给 requestId 和 edits（每项 rangeId、baseRevision、replacementText）。'
   + 'requestId 与 baseRevision 必须与对话里给出的编辑上下文完全一致。'
 
@@ -110,6 +111,7 @@ const editItem: Record<string, unknown> = {
  */
 export const DOC_TOOL_DEFINITION: HostToolDefinition = {
   name: HTML_TOOL_NAME,
+  environment: 'independent',
   description: '把对当前 **HTML 文档** 的写入建议交给工作台。用户要求起草、改写、续写或重写时调用它一次，'
     + '不要在回复正文里复述 HTML。整篇写入用 kind="document"，局部改写用 kind="ranges"。'
     + 'requestId 与 baseRevision 必须原样取自对话中的【文档编辑上下文】，不要自己编造。\n'

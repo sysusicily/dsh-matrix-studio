@@ -100,6 +100,7 @@ describe('each format names its own tool', () => {
     expect(docToolName('html')).toBe(DOC_TOOL_NAME)
     const other = (['docx', 'pptx', 'wps-ap', 'feishu-doc', 'tencent-doc'] as const).map(docToolName)
     expect(new Set([DOC_TOOL_NAME, ...other]).size).toBe(6)
+    for (const name of [DOC_TOOL_NAME, ...other]) expect(name).toMatch(/^[a-zA-Z0-9_-]+$/)
     for (const name of other) expect(name).not.toBe(DOC_TOOL_NAME)
   })
 

@@ -4,6 +4,8 @@ export declare class DocStore {
     private readonly worksDir;
     private readonly readWork;
     private readonly turns;
+    /** Latest unconsumed selection turn per session, injected silently by pre-step. */
+    private readonly pendingTurns;
     constructor(worksDir: string | undefined, readWork: (dir: string, id: string) => Promise<Work>);
     private get works();
     private get root();
@@ -53,6 +55,11 @@ export declare class DocStore {
         requestId: string;
         expiresAt: string;
     }>;
+    /**
+     * Take the pending selection turn for a session when the user sends a message,
+     * leaving it frozen in `turns` so the model's edit proposal can still apply.
+     */
+    takeSessionTurn(work: Work, doc: DocDocument): Promise<TurnContext | undefined>;
     cancelDocTurn(workId: string, requestId: string): Promise<boolean>;
     private frozen;
     applyDocPatch(id: string, opId: string, requestId: string, input: Proposal): Promise<CommitResult>;

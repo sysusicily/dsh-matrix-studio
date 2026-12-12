@@ -168,6 +168,8 @@ function editBlocks(doc: DocDocument, changes: DocEdit['changes'], author: DocAu
 
 export class DocStore {
   private readonly turns = new Map<string, Turn>()
+  /** Latest unconsumed selection turn per session, injected silently by pre-step. */
+  private readonly pendingTurns = new Map<string, string>()
 
   constructor(
     private readonly worksDir: string | undefined,
@@ -572,12 +574,20 @@ export class DocStore {
 
   private consume(requestId: string) {
     const turn = this.turns.get(requestId)
+    if (turn?.context && this.pendingTurns.get(turn.context.sessionId) === requestId) {
+      this.pendingTurns.delete(turn.context.sessionId)
+    }
     if (turn) delete turn.context
   }
 
   private invalidate(id: string) {
-    for (const turn of this.turns.values()) {
-      if (turn.context?.workId === id) delete turn.context
+    for (const [requestId, turn] of this.turns) {
+      if (turn.context?.workId === id) {
+        if (this.pendingTurns.get(turn.context.sessionId) === requestId) {
+          this.pendingTurns.delete(turn.context.sessionId)
+        }
+        delete turn.context
+      }
     }
   }
 
@@ -618,11 +628,43 @@ export class DocStore {
         const turn = { context, expires }
         this.turns.set(requestId, turn)
         setTimeout(() => {
-          if (this.turns.get(requestId) === turn) this.turns.delete(requestId)
+          if (this.turns.get(requestId) === turn) {
+            if (this.pendingTurns.get(context.sessionId) === requestId) {
+              this.pendingTurns.delete(context.sessionId)
+            }
+            this.turns.delete(requestId)
+          }
         }, expires - now).unref()
+      }
+      if (context.scope.mode === 'document') {
+        this.pendingTurns.delete(context.sessionId)
+      } else {
+        this.pendingTurns.set(context.sessionId, requestId)
       }
       return { requestId, expiresAt: new Date(expires).toISOString() }
     })
+  }
+
+  /**
+   * Take the pending selection turn for a session when the user sends a message,
+   * leaving it frozen in `turns` so the model's edit proposal can still apply.
+   */
+  async takeSessionTurn(work: Work, doc: DocDocument): Promise<TurnContext | undefined> {
+    const sessionId = work.sessionId
+    if (!sessionId) return undefined
+    const pendingId = this.pendingTurns.get(sessionId)
+    if (!pendingId) return undefined
+    this.pendingTurns.delete(sessionId)
+    const entry = this.turns.get(pendingId)
+    if (!entry?.context || entry.expires <= Date.now() || entry.context.workId !== work.id) {
+      return undefined
+    }
+    try {
+      await this.validateTurn(work, doc, entry.context)
+      return entry.context
+    } catch {
+      return undefined
+    }
   }
 
   async cancelDocTurn(workId: string, requestId: string) {

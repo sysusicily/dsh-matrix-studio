@@ -84,8 +84,18 @@ describe('document whitelist', () => {
     expect(html).toContain('<!doctype html>')
     expect(html).toContain('<title>&lt;/title&gt;&lt;script&gt;</title>')
     expect(html).toContain('<img src="data:image/png;base64,AAAA" alt="湖">')
+    expect(html).toContain('class="doc-sheet"')
     expect(html).not.toMatch(/data-block|<script>|workId|assetId/)
     expect(renderBody(image, () => 'https://remote')).toBe('<p>山</p>')
+  })
+  it('renders an outline and anchors when multiple headings exist', () => {
+    const doc = documentOf(...parseHtml('<h1>总览</h1><h2>第一节</h2><p>内容</p><h3>细节</h3><p>补充</p>'))
+    const html = renderDocument(doc, '总览')
+    expect(html).toContain('data-toc="true"')
+    expect(html).toContain('class="doc-toc"')
+    expect(html).toContain('href="#sec-2"')
+    expect(html).toContain('<h2>第一节</h2>')
+    expect(html).not.toContain('class="doc-doc-title"')
   })
 })
 
@@ -159,14 +169,14 @@ describe('proposal envelope and prompt', () => {
     expect(context).toContain(JSON.stringify(selection.ranges[0].quote))
     expect(context).toContain('概述')
     // The turn names the tool it must call; the fallback fence is a tool-less host's path.
-    expect(context).toContain('提出文档编辑')
+    expect(context).toContain('matrix_studio_edit_doc')
     expect(context).not.toContain('SECRET')
     // A long document is summarised rather than allowed to crowd out the request.
     expect(context).toContain('已截断')
     expect(context.length).toBeLessThan(12000)
     // An ask turn carries no protocol at all: it cannot be turned into an edit.
     const ask = docContextText({ ...turn, scope: { mode: 'ask', selection } }, doc)
-    expect(ask).not.toContain('提出文档编辑')
+    expect(ask).not.toContain('matrix_studio_edit_doc')
     expect(ask).not.toContain('baseDocRevision')
     // Without the document there is still a usable protocol.
     expect(docContextText(turn, undefined)).toContain(turn.requestId)

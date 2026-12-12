@@ -113,8 +113,10 @@ function Workspace({ api, work, onBack, onWork, zh, autoFocus, beforeLeave, rend
    */
   const [pending, setPending] = useState<{ text: string; note: string; take?: () => void }>()
   const paper = useRef<DocPaperHandle>(null)
-  /** Turns whose selection context is sitting in the composer, keyed by request id. */
+  /** Turns whose selection context is prepared, keyed by request id. */
   const turns = useRef(new Map<string, TurnContext>())
+  /** Pending selection scope waiting for the next user turn in the native chat. */
+  const pendingScope = useRef<{ fromEntryCount: number; mode: 'ranges' | 'ask'; consumed: boolean }>()
   const history = useRef<HTMLDialogElement>(null)
   const lock = useRef(false)
   /** The live draft, so a subscription callback never reads a stale render. */
@@ -357,6 +359,16 @@ function Workspace({ api, work, onBack, onWork, zh, autoFocus, beforeLeave, rend
       const current = live.current
       if (!alive || lock.current || current === undefined) return
       const entries = port.window(sessionId)?.entries ?? []
+      if (pendingScope.current && !pendingScope.current.consumed) {
+        const started = entries.slice(pendingScope.current.fromEntryCount)
+          .some(entry => entry.event.type === 'turn/start' || entry.event.type === 'user/message')
+        if (started) {
+          pendingScope.current.consumed = true
+          setRanges([])
+          setImages([])
+          setContext(undefined)
+        }
+      }
       const found = latestWrite(entries, sessionId)
       if (found === undefined || seenWrites.current.has(found.key)) return
       // A dirty document means the user is typing: writing under them would move
@@ -364,7 +376,13 @@ function Workspace({ api, work, onBack, onWork, zh, autoFocus, beforeLeave, rend
       // again once the document settles.
       if (current.dirty) return
       seenWrites.current.add(found.key)
-      const turnScope = lastTurnScope(entries, sessionId)
+      const parsedScope = lastTurnScope(entries, sessionId)
+      const turnScope = parsedScope !== 'document'
+        ? parsedScope
+        : found.kind === 'proposal'
+          ? (turns.current.get(found.proposal.requestId)?.scope.mode ?? (found.proposal.kind === 'ranges' ? 'ranges' : 'document'))
+          : (pendingScope.current?.consumed ? pendingScope.current.mode : 'document')
+      pendingScope.current = undefined
       // A turn that only asked about a picture was told to answer, not to write.
       if (turnScope === 'ask') return
       const opId = `ans_${found.key.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 120)}`
@@ -472,12 +490,23 @@ function Workspace({ api, work, onBack, onWork, zh, autoFocus, beforeLeave, rend
         ranges: next.ranges, images: next.images, createdAt: new Date().toISOString(),
       })
       const turn = selectionTurn(saved, id, work.sessionId, next.ranges, next.images)
-      await api.prepareDocTurn(turn)
+      const prepared = await api.prepareDocTurn(turn)
+      if (context?.turn.requestId && context.turn.requestId !== turn.requestId) {
+        void api.cancelDocTurn(id, context.turn.requestId).catch(() => undefined)
+      }
       turns.current.set(turn.requestId, turn)
-      const text = selectionContext(turn, saved)
-      const swapped = context ? chat.replace(context.text, text) : false
-      if (!swapped && !chat.append(text)) throw Error('no-chat')
-      setContext({ turn, text })
+      pendingScope.current = (turn.scope.mode === 'ranges' || turn.scope.mode === 'ask')
+        ? { fromEntryCount: api.mirror?.window(work.sessionId)?.entries.length ?? 0, mode: turn.scope.mode, consumed: false }
+        : undefined
+      if (prepared.hostInjected === true) {
+        if (context?.text) chat.replace(context.text, '')
+        setContext({ turn, text: '' })
+      } else {
+        const text = selectionContext(turn, saved)
+        const swapped = context?.text ? chat.replace(context.text, text) : false
+        if (!swapped && !chat.append(text)) throw Error('no-chat')
+        setContext({ turn, text })
+      }
       if (next.images.length) await attachImages(chat, next.images)
       setNotice('')
       chat.focus()
@@ -498,12 +527,28 @@ function Workspace({ api, work, onBack, onWork, zh, autoFocus, beforeLeave, rend
     }
     if (files.length) chat.attach(files)
   }
+  const clearAllRefs = () => {
+    setRanges([])
+    setImages([])
+    pendingScope.current = undefined
+    if (context) {
+      if (context.turn.requestId) void api.cancelDocTurn(id, context.turn.requestId).catch(() => undefined)
+      if (context.text) chatFor(id).replace(context.text, '')
+      setContext(undefined)
+    }
+    setNotice(t('已移除引用，范围回到全文', 'References cleared. Scope reset to the entire document.'))
+  }
   const removeRef = async (key: string) => {
     const next = { ranges: ranges.filter(item => item.rangeId !== key), images: images.filter(item => item.refId !== key) }
     setRanges(next.ranges)
     setImages(next.images)
     if (!next.ranges.length && !next.images.length) {
-      if (context && chatFor(id).replace(context.text, '')) setContext(undefined)
+      pendingScope.current = undefined
+      if (context) {
+        if (context.turn.requestId) void api.cancelDocTurn(id, context.turn.requestId).catch(() => undefined)
+        if (context.text) chatFor(id).replace(context.text, '')
+        setContext(undefined)
+      }
       setNotice(t('已移除最后一项，范围回到全文', 'Scope reset to the entire document'))
       return
     }
@@ -650,12 +695,19 @@ function Workspace({ api, work, onBack, onWork, zh, autoFocus, beforeLeave, rend
     {notice && <div className="ms-doc-note" role="status">{notice}
       <button aria-label={t('关闭', 'Dismiss')} onClick={() => setNotice('')}>×</button>
     </div>}
-    {pending !== undefined && <div className="ms-doc-note" role="status" data-pending="">
-      <span>{pending.note}</span>
-      {pending.take !== undefined && <button className="ms-doc-accept" onClick={pending.take}>{t('写入正文', 'Write into the document')}</button>}
-      <button onClick={() => { void navigator.clipboard?.writeText(pending.text).catch(fail) }}>{t('复制', 'Copy')}</button>
-      <button aria-label={t('关闭', 'Dismiss')} onClick={() => setPending(undefined)}>×</button>
-      <pre className="ms-doc-source" data-pending-text="">{pending.text}</pre>
+    {pending !== undefined && <div className="ms-doc-note ms-doc-pending" role="status" data-pending="">
+      <div className="ms-doc-pending-bar">
+        <span className="ms-doc-pending-note">{pending.note}</span>
+        <div className="ms-doc-pending-btns">
+          {pending.take !== undefined && <button className="ms-doc-accept" onClick={pending.take}>{t('写入正文', 'Write into the document')}</button>}
+          <button onClick={() => { void navigator.clipboard?.writeText(pending.text).catch(fail) }}>{t('复制', 'Copy')}</button>
+          <button aria-label={t('关闭', 'Dismiss')} onClick={() => setPending(undefined)}>×</button>
+        </div>
+      </div>
+      <details className="ms-doc-pending-preview">
+        <summary>{t('查看待写入内容预览', 'Preview content')}（{Array.from(pending.text).slice(0, 42).join('')}{pending.text.length > 42 ? '…' : ''}）</summary>
+        <pre className="ms-doc-source" data-pending-text="">{pending.text}</pre>
+      </details>
     </div>}
     {undoAt === doc.revision && !draft.dirty && <div className="ms-doc-note" role="status">
       {t('已写入正文', 'Written into the document')} <button onClick={() => void restore('undo')}>{t('撤销', 'Undo')}</button>
@@ -663,28 +715,45 @@ function Workspace({ api, work, onBack, onWork, zh, autoFocus, beforeLeave, rend
     <div className="ms-doc-body">
       <div className="ms-doc-chat">
         <div className="ms-doc-chat-head">
-          <span className="ms-doc-chat-title">{t('对话', 'Chat')}</span>
-          <span className="ms-doc-chat-hint">{t('选中正文后可引用', 'Select text to quote it')}</span>
+          <div className="ms-doc-chat-brand">
+            <span className="ms-doc-chat-dot" aria-hidden="true" />
+            <span className="ms-doc-chat-title">{t('写作助手', 'Writing Assistant')}</span>
+          </div>
+          <span className="ms-doc-chat-scope" data-active={(ranges.length + images.length) > 0 ? 'true' : 'false'}
+            title={t('对话会自动附带当前文档上下文，无需手动复制粘贴', 'Document context is attached automatically on each turn')}>
+            {ranges.length > 0
+              ? t(`已引用 ${ranges.length} 段${images.length ? ` · ${images.length} 图` : ''}`, `${ranges.length} quoted${images.length ? ` · ${images.length} img` : ''}`)
+              : images.length > 0
+                ? t(`已引用 ${images.length} 图 · 只读`, `${images.length} image · read only`)
+                : t('全文上下文 · 选中可引用', 'Full doc context · select to quote')}
+          </span>
         </div>
+        {(ranges.length > 0 || images.length > 0) && <div className="ms-doc-refs" aria-label={t('已引用的文档片段', 'Quoted passages')}>
+          <div className="ms-doc-refs-head">
+            <span>{t(`已附 ${ranges.length + images.length} 处引用（下条消息自动携带）`, `${ranges.length + images.length} attached for next message`)}</span>
+            <button type="button" className="ms-doc-refs-clear" onClick={clearAllRefs}>{t('清空', 'Clear')}</button>
+          </div>
+          <div className="ms-doc-refs-list">
+            {ranges.map((item, index) => <div key={item.rangeId} className="ms-doc-chip" title={item.quote}>
+              <button type="button" onClick={() => { setPane('edit'); requestAnimationFrame(() => paper.current?.reveal(item.rangeId)) }}>
+                <span className="ms-doc-chip-idx">#{index + 1}</span>
+                <span className="ms-doc-chip-text">{Array.from(item.quote.replace(/\s+/g, ' ').trim()).slice(0, 36).join('')}</span>
+              </button>
+              <button type="button" className="ms-doc-chip-del" aria-label={t('移除引用', 'Remove reference')} onClick={() => void removeRef(item.rangeId)}>×</button>
+            </div>)}
+            {images.map(image => <div key={image.refId} className="ms-doc-chip">
+              <button type="button" onClick={() => { setPane('edit'); requestAnimationFrame(() => paper.current?.reveal(image.refId)) }}>
+                <span className="ms-doc-chip-idx">{t(`图 ${image.ordinal}`, `Img ${image.ordinal}`)}</span>
+                <span className="ms-doc-chip-text">{t('只读参考', 'Read only')}</span>
+              </button>
+              <button type="button" className="ms-doc-chip-del" aria-label={t('移除引用', 'Remove reference')} onClick={() => void removeRef(image.refId)}>×</button>
+            </div>)}
+          </div>
+        </div>}
         {renderChat
           ? renderChat({ workId: id, sessionId: work.sessionId ?? '', zh })
           : <p className="ms-doc-chat-note">{t('当前宿主没有会话界面，仍可手写、保存和导出。', 'Chat is unavailable. Editing and export still work.')}</p>}
-        {(ranges.length > 0 || images.length > 0) && <div className="ms-doc-actions">
-          <small>{t(`已附 ${ranges.length + images.length} 处引用给这条消息`, `${ranges.length + images.length} references attached to this message`)}</small>
-          {ranges.map((item, index) => <div key={item.rangeId} className="ms-doc-chip">
-            <button onClick={() => { setPane('edit'); requestAnimationFrame(() => paper.current?.reveal(item.rangeId)) }}>
-              {index + 1} · {Array.from(item.quote).slice(0, 60).join('')}
-            </button>
-            <button aria-label={t('移除引用', 'Remove reference')} onClick={() => void removeRef(item.rangeId)}>×</button>
-          </div>)}
-          {images.map(image => <div key={image.refId} className="ms-doc-chip">
-            <button onClick={() => { setPane('edit'); requestAnimationFrame(() => paper.current?.reveal(image.refId)) }}>
-              {t(`图 ${image.ordinal} · 只读`, `Image ${image.ordinal} · read only`)}
-            </button>
-            <button aria-label={t('移除引用', 'Remove reference')} onClick={() => void removeRef(image.refId)}>×</button>
-          </div>)}
-        </div>}
-        {patch && <div className="ms-doc-actions">
+        {patch && <div className="ms-doc-actions ms-doc-patch-bar">
           <span>{stale ? t('原文已变化', 'Original changed') : t('建议待确认', 'Review suggestion')}</span>
           {stale && <button onClick={() => {
             const value = patch.proposal.kind === 'document' ? patch.proposal.html : patch.proposal.edits.map(e => e.replacementText).join('\n')

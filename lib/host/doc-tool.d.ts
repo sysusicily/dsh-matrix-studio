@@ -19,7 +19,7 @@
  */
 import { type Proposal } from '../shared/doc.js';
 /** The model-facing name of the HTML document tool. */
-export declare const HTML_TOOL_NAME = "\u63D0\u51FA\u6587\u6863\u7F16\u8F91";
+export declare const HTML_TOOL_NAME = "matrix_studio_edit_doc";
 /** Why a proposal could not be produced, in words the model can act on. */
 export declare class DocProposalError extends Error {
     readonly code = "DOC_PROPOSAL_INVALID";
@@ -32,6 +32,7 @@ export declare class DocProposalError extends Error {
 export interface HostToolDefinition {
     name: string;
     description: string;
+    environment?: 'bound' | 'explicit' | 'independent';
     parameters: Record<string, unknown>;
     output: {
         schema: Record<string, unknown>;

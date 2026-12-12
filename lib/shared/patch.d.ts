@@ -4,7 +4,7 @@
  */
 import type { Block, Patch, Work } from './work.js';
 /** Fixed tool name. Both a registered tool and a parsed object use this shape. */
-export declare const PATCH_TOOL_NAME = "\u63D0\u51FA\u5757\u7F16\u8F91";
+export declare const PATCH_TOOL_NAME = "matrix_studio_edit_block";
 export interface Selection {
     blockId: string;
     quote: string;

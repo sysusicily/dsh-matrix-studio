@@ -27,6 +27,7 @@ export interface StudioApi {
     prepareDocTurn(turn: TurnContext): Promise<{
         requestId: string;
         expiresAt: string;
+        hostInjected?: boolean;
     }>;
     cancelDocTurn(workId: string, requestId: string): Promise<boolean>;
     importDocImage(workId: string, dataUrl: string): Promise<DocAsset>;
