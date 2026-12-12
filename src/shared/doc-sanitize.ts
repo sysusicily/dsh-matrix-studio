@@ -1241,10 +1241,14 @@ export function validateSelection(doc: DocDocument, s: DocSelection): void {
     check(image.width * image.height <= 24000000, 'too-large')
     string(image.alt)
     const block = blocks.get(image.blockId)
-    check(block?.kind === 'image' && block.revision === image.baseRevision && block.assetId === image.assetId
-      && block.alt === image.alt, 'stale')
-    // Content-addressed stores expose the digest as the ID; opaque stores verify bytes in the host.
-    if (/^[a-f0-9]{64}$/.test(block.assetId)) check(block.assetId === image.sha256, 'stale')
+    if (block?.kind === 'html') {
+      check(block.revision === image.baseRevision && image.assetId === block.id && /<img[\s>]/i.test(block.html), 'stale')
+    } else {
+      check(block?.kind === 'image' && block.revision === image.baseRevision && block.assetId === image.assetId
+        && block.alt === image.alt, 'stale')
+      // Content-addressed stores expose the digest as the ID; opaque stores verify bytes in the host.
+      if (/^[a-f0-9]{64}$/.test(block.assetId)) check(block.assetId === image.sha256, 'stale')
+    }
     ids.add(image.refId)
     imageBlocks.add(image.blockId)
     ordinals.add(image.ordinal)

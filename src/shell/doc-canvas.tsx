@@ -9,6 +9,11 @@ import { chatFor } from './doc-chat-bridge.js'
 import { selectionContext, selectionTurn } from './doc-context.js'
 import { committed, DocDraft } from './doc-draft.js'
 import { DocReader, documentHtml, openDocument, type DocReaderHandle } from './doc-reader.js'
+import {
+  extractUserMessageMeta, loadSentQuotes, quoteItemsOf, saveSentQuotes, SentQuotesOverlay,
+  type SentQuoteItem, type SentQuoteRecord,
+} from './doc-sent-quotes.js'
+import type { MirrorEntry } from './session-mirror.js'
 import { docStyles } from './styles-doc.js'
 import { readDocView, writeDocView } from './view-state.js'
 
@@ -115,6 +120,23 @@ function findComposer(stage: HTMLElement): HTMLElement | undefined {
   return best
 }
 
+/** Slice entries that arrived after a snapshot, even when the mirror is a fixed-size sliding window. */
+function newEntriesSince(
+  entries: readonly MirrorEntry[],
+  cursor: { lastEntry?: MirrorEntry; lastSeq?: number; fallbackCount: number },
+): readonly MirrorEntry[] {
+  if (cursor.lastEntry !== undefined) {
+    const idx = entries.lastIndexOf(cursor.lastEntry)
+    if (idx >= 0) return entries.slice(idx + 1)
+  }
+  if (cursor.lastSeq !== undefined) {
+    const idx = entries.findIndex(entry => typeof entry.event.seq === 'number' && entry.event.seq > cursor.lastSeq!)
+    if (idx >= 0) return entries.slice(idx)
+    return []
+  }
+  return entries.slice(cursor.fallbackCount)
+}
+
 function Workspace({ api, work, onBack, onWork, zh, beforeLeave, renderChat }: Props) {
   const t = (cn: string, en: string) => zh ? cn : en
   const id = work.id
@@ -130,6 +152,7 @@ function Workspace({ api, work, onBack, onWork, zh, beforeLeave, renderChat }: P
   const [busy, setBusy] = useState(false)
   const [ranges, setRanges] = useState<Anchor[]>([])
   const [images, setImages] = useState<ImageRef[]>([])
+  const [sentQuotes, setSentQuotes] = useState<SentQuoteRecord[]>(() => loadSentQuotes(work.sessionId))
   const [patch, setPatch] = useState<DocPatch>()
   const [context, setContext] = useState<{ turn: TurnContext; text: string }>()
   const [expired, setExpired] = useState(false)
@@ -145,8 +168,16 @@ function Workspace({ api, work, onBack, onWork, zh, beforeLeave, renderChat }: P
   const [refsDock, setRefsDock] = useState<{ bottom: number; left: number; right: number }>()
   /** Turns whose selection context is prepared, keyed by request id. */
   const turns = useRef(new Map<string, TurnContext>())
+  /** Data URLs for quoted inline images inside `kind: 'html'` blocks, keyed by `refId`. */
+  const inlineImageUrls = useRef(new Map<string, string>())
   /** Pending selection scope waiting for the next user turn in the native chat. */
-  const pendingScope = useRef<{ fromEntryCount: number; mode: 'ranges' | 'ask'; consumed: boolean }>()
+  const pendingScope = useRef<{
+    cursor: { lastEntry?: MirrorEntry; lastSeq?: number; fallbackCount: number }
+    mode: 'ranges' | 'ask'
+    consumed: boolean
+    recordId?: string
+    items: SentQuoteItem[]
+  }>()
   const history = useRef<HTMLDialogElement>(null)
   const lock = useRef(false)
   /** The live draft, so a subscription callback never reads a stale render. */
@@ -443,13 +474,37 @@ function Workspace({ api, work, onBack, onWork, zh, beforeLeave, renderChat }: P
       if (!alive || lock.current || current === undefined) return
       const entries = port.window(sessionId)?.entries ?? []
       if (pendingScope.current && !pendingScope.current.consumed) {
-        const started = entries.slice(pendingScope.current.fromEntryCount)
-          .some(entry => entry.event.type === 'turn/start' || entry.event.type === 'user/message')
+        const fresh = newEntriesSince(entries, pendingScope.current.cursor)
+        const started = fresh.some(entry => entry.event.type === 'turn/start' || entry.event.type === 'user/message')
         if (started) {
-          pendingScope.current.consumed = true
+          const scope = pendingScope.current
+          scope.consumed = true
+          if (scope.items.length > 0) {
+            const recordId = docId()
+            scope.recordId = recordId
+            const { messageId, messageText } = extractUserMessageMeta(fresh, 0)
+            setSentQuotes(prev => {
+              const next = [...prev, { id: recordId, messageId, messageText, items: scope.items }]
+              saveSentQuotes(sessionId, next)
+              return next
+            })
+          }
           setRanges([])
           setImages([])
           setContext(undefined)
+        }
+      } else if (pendingScope.current?.consumed && pendingScope.current.recordId) {
+        const fresh = newEntriesSince(entries, pendingScope.current.cursor)
+        const { messageId, messageText } = extractUserMessageMeta(fresh, 0)
+        if (messageText || messageId) {
+          const recordId = pendingScope.current.recordId
+          setSentQuotes(prev => {
+            const target = prev.find(item => item.id === recordId)
+            if (!target || (target.messageText === messageText && target.messageId === messageId)) return prev
+            const next = prev.map(item => item.id === recordId ? { ...item, messageId: messageId ?? item.messageId, messageText: messageText || item.messageText } : item)
+            saveSentQuotes(sessionId, next)
+            return next
+          })
         }
       }
       const found = latestWrite(entries, sessionId)
@@ -560,11 +615,11 @@ function Workspace({ api, work, onBack, onWork, zh, beforeLeave, renderChat }: P
    * sends from. The conversation itself stays the native one: this only adds
    * message context, never a parallel request.
    */
-  const publish = async (next: { ranges: Anchor[]; images: ImageRef[] }) => {
+  const publish = async (next: { ranges: Anchor[]; images: ImageRef[] }): Promise<boolean> => {
     const chat = chatFor(id)
     if (!work.sessionId) {
       setNotice(t('这篇文档还没有绑定会话', 'This document has no linked conversation'))
-      return
+      return false
     }
     try {
       const saved = await flush()
@@ -578,8 +633,19 @@ function Workspace({ api, work, onBack, onWork, zh, beforeLeave, renderChat }: P
         void api.cancelDocTurn(id, context.turn.requestId).catch(() => undefined)
       }
       turns.current.set(turn.requestId, turn)
+      const existingEntries = api.mirror?.window(work.sessionId)?.entries ?? []
+      const lastEntry = existingEntries.at(-1)
       pendingScope.current = (turn.scope.mode === 'ranges' || turn.scope.mode === 'ask')
-        ? { fromEntryCount: api.mirror?.window(work.sessionId)?.entries.length ?? 0, mode: turn.scope.mode, consumed: false }
+        ? {
+          cursor: {
+            lastEntry,
+            lastSeq: typeof lastEntry?.event.seq === 'number' ? lastEntry.event.seq : undefined,
+            fallbackCount: existingEntries.length,
+          },
+          mode: turn.scope.mode,
+          consumed: false,
+          items: quoteItemsOf(next.ranges, next.images),
+        }
         : undefined
       if (prepared.hostInjected === true) {
         if (context?.text) chat.replace(context.text, '')
@@ -593,7 +659,11 @@ function Workspace({ api, work, onBack, onWork, zh, beforeLeave, renderChat }: P
       if (next.images.length) await attachImages(chat, next.images)
       setNotice('')
       chat.focus()
-    } catch (error) { fail(error) }
+      return true
+    } catch (error) {
+      fail(error)
+      return false
+    }
   }
   /**
    * A picture the user pointed at is a real attachment, not just a number: the
@@ -602,7 +672,8 @@ function Workspace({ api, work, onBack, onWork, zh, beforeLeave, renderChat }: P
   const attachImages = async (chat: ReturnType<typeof chatFor>, pictures: readonly ImageRef[]) => {
     const files: File[] = []
     for (const picture of pictures) {
-      const data = await api.getDocThumbnail(id, picture.assetId).catch(() => '')
+      const data = inlineImageUrls.current.get(picture.refId)
+        ?? await api.getDocThumbnail(id, picture.assetId).catch(() => '')
       const match = /^data:(image\/(?:png|jpeg|webp));base64,(.+)$/.exec(data)
       if (!match) continue
       const bytes = Uint8Array.from(atob(match[2]), char => char.charCodeAt(0))
@@ -637,7 +708,7 @@ function Workspace({ api, work, onBack, onWork, zh, beforeLeave, renderChat }: P
     }
     await publish(next)
   }
-  const append = async (added: Anchor[], pictures: ImageRef[]) => {
+  const append = async (added: Anchor[], pictures: ImageRef[], inlineUrls?: ReadonlyMap<string, string>) => {
     if (added.some(a => ranges.some(b => a.leafId === b.leafId && a.start < b.end && b.start < a.end))
       || pictures.some(a => images.some(b => a.blockId === b.blockId))) {
       setNotice(t('已引用或选区重叠，请重新选择', 'Duplicate or overlapping reference'))
@@ -646,6 +717,9 @@ function Workspace({ api, work, onBack, onWork, zh, beforeLeave, renderChat }: P
     if (images.length + pictures.length > 4) {
       setNotice(t('最多引用 4 张图', 'Limit: four images'))
       return
+    }
+    if (inlineUrls) {
+      for (const [key, url] of inlineUrls) inlineImageUrls.current.set(key, url)
     }
     try {
       const captured = draft.current
@@ -659,7 +733,8 @@ function Workspace({ api, work, onBack, onWork, zh, beforeLeave, renderChat }: P
       }
       const attached = added.map(a => ({ ...a, baseRevision: revision(a.blockId) }))
       const attachedImages = pictures.map(a => ({ ...a, baseRevision: revision(a.blockId) }))
-      await publish({ ranges: [...ranges, ...attached], images: [...images, ...attachedImages] })
+      const ok = await publish({ ranges: [...ranges, ...attached], images: [...images, ...attachedImages] })
+      if (!ok) return
       setRanges(list => [...list, ...attached])
       setImages(list => [...list, ...attachedImages])
     } catch (error) { fail(error) }
@@ -817,6 +892,16 @@ function Workspace({ api, work, onBack, onWork, zh, beforeLeave, renderChat }: P
           {renderChat
             ? renderChat({ workId: id, sessionId: work.sessionId ?? '', zh })
             : <p className="ms-doc-chat-note">{t('当前宿主没有会话界面，仍可手写、保存和导出。', 'Chat is unavailable. Editing and export still work.')}</p>}
+          <SentQuotesOverlay
+            stageRef={chatStage}
+            records={sentQuotes}
+            zh={zh}
+            onLocate={item => {
+              setPane('read')
+              const key = item.kind === 'text' ? item.rangeId : item.refId
+              requestAnimationFrame(() => reader.current?.reveal(key))
+            }}
+          />
           {hasRefs && <div
             className="ms-doc-refs"
             data-docked={refsDock !== undefined ? 'composer' : 'flow'}

@@ -211,3 +211,162 @@ it('quotes table cells and rich HTML blocks by clicking the floating Add to chat
     await rm(profileDir, { recursive: true, force: true })
   }
 })
+
+it('renders a friendly sent quote card next to the sent user message and opens images on double-click', async () => {
+  const profileDir = await mkdtemp(join(tmpdir(), 'doc-canvas-sent-'))
+  const container = document.createElement('div')
+  document.body.append(container)
+  const root = createRoot(container)
+  const frame = () => container.querySelector<HTMLIFrameElement>('iframe.ms-doc-reader-frame')!
+  try {
+    const ctx = new Context()
+    const remote = apply(ctx, { profileDir })
+    const { work } = await remote.createDocWork('new-sent', 'html', '图文报告', 'session-sent')
+    const pixel = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='
+    const html = `<p>西湖春晓风光正好。</p><figure><img src="${pixel}" alt="西湖全景"><figcaption>西湖</figcaption></figure>`
+    await remote.writeDocBodies(work.id, 'seed', 1, parseHtml(html), true)
+    const entries: MirrorEntry[] = []
+    let notify = () => {}
+    const api = Object.assign(remote, { mirror: {
+      exists: () => true, retain: () => () => {}, prompt: vi.fn(async () => {}),
+      window: () => ({ entries, revision: entries.length, hasMore: false }),
+      subscribe: (_: string, cb: () => void) => { notify = cb; return () => {} },
+    } }) as unknown as StudioApi
+    const prepared = vi.spyOn(api, 'prepareDocTurn')
+    const read = vi.spyOn(api, 'readDoc')
+    const attach = vi.fn(() => true)
+    const release = registerChat(work.id, {
+      focus: () => true, append: () => true, replace: () => true, attach,
+    })
+    let bubbles: Array<{ id: string; text: string }> = []
+    const renderChat = () => (
+      <div className="ms-doc-chat-native">
+        {bubbles.map(item => <div key={item.id} className="msg-row"><div className="bubble">{item.text}</div></div>)}
+      </div>
+    )
+    await act(async () => {
+      root.render(<DocCanvas api={api} work={work} onBack={vi.fn()} onWork={vi.fn()} autoFocus={false} zh renderChat={renderChat} />)
+    })
+    await act(async () => { await read.mock.results[0].value })
+    await act(async () => {
+      await vi.waitFor(() => {
+        expect(frame()?.contentDocument?.querySelector('.doc-content p')?.textContent).toBe('西湖春晓风光正好。')
+      })
+    })
+    const idoc = frame().contentDocument!
+    // 1. Double-click an image inside the article to open the fullscreen lightbox.
+    const img = idoc.querySelector<HTMLImageElement>('.doc-content img')!
+    await act(async () => {
+      img.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))
+    })
+    const dialog = container.querySelector<HTMLElement>('.ms-doc-lightbox[role="dialog"]')
+    expect(dialog).not.toBeNull()
+    expect(dialog?.querySelector('img')?.getAttribute('alt')).toBe('西湖全景')
+    await act(async () => {
+      dialog!.querySelector<HTMLButtonElement>('button[aria-label="关闭"]')!.click()
+    })
+    expect(container.querySelector('.ms-doc-lightbox')).toBeNull()
+
+    // 2. Quote text and send a user message; the sent quote card attaches directly above the user bubble.
+    const text = idoc.querySelector('.doc-content p')!.firstChild!
+    const range = idoc.createRange()
+    range.setStart(text, 0)
+    range.setEnd(text, 4)
+    await act(async () => {
+      selectRange(range)
+      idoc.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true }))
+    })
+    await act(async () => {
+      await vi.waitFor(() => expect(prepared).toHaveBeenCalledOnce())
+      await prepared.mock.results[0].value
+    })
+    bubbles = [{ id: 'u1', text: '请润色这句话' }]
+    entries.push(
+      { type: 'event', event: { type: 'turn/start', sessionId: 'session-sent', data: { turn: 1 } } },
+      { type: 'event', event: { type: 'user/message', sessionId: 'session-sent', data: {
+        turn: 1, message: { id: 'u1', content: [{ type: 'text', text: '请润色这句话' }] } } } },
+    )
+    await act(async () => {
+      root.render(<DocCanvas api={api} work={work} onBack={vi.fn()} onWork={vi.fn()} autoFocus={false} zh renderChat={renderChat} />)
+      notify()
+      await new Promise(resolve => requestAnimationFrame(resolve))
+    })
+    const firstBubble = container.querySelector('.msg-row:nth-child(1) .bubble')
+    const firstChip = firstBubble?.querySelector('.ms-doc-inline-quotes .ms-doc-q-chip')
+    expect(firstChip).not.toBeNull()
+    expect(firstChip?.textContent).toContain('西湖春晓')
+    expect(firstChip?.textContent).toContain('#1')
+    expect(firstBubble?.firstElementChild?.classList.contains('ms-doc-inline-quotes')).toBe(true)
+
+    // 3. Click an inline <img> inside the HTML document, quote it to chat, and send a second message.
+    img.getBoundingClientRect = () => ({ top: 60, left: 40, bottom: 160, right: 200, width: 160, height: 100 } as DOMRect)
+    await act(async () => {
+      img.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    const addImgBtn = container.querySelector<HTMLButtonElement>('.ms-doc-reader-bar button')
+    expect(addImgBtn?.textContent).toBe('添加到对话')
+    await act(async () => {
+      addImgBtn!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))
+    })
+    await act(async () => {
+      await vi.waitFor(() => expect(prepared).toHaveBeenCalledTimes(2))
+      await prepared.mock.results[1].value
+    })
+    expect(container.querySelector('.ms-doc-refs')?.textContent).toContain('图 1')
+    expect(attach).toHaveBeenCalledOnce()
+
+    bubbles = [...bubbles, { id: 'u2', text: '帮我分析这张图' }]
+    entries.push(
+      { type: 'event', event: { type: 'turn/start', sessionId: 'session-sent', data: { turn: 2 } } },
+      { type: 'event', event: { type: 'user/message', sessionId: 'session-sent', data: {
+        turn: 2, message: { id: 'u2', content: [{ type: 'text', text: '帮我分析这张图' }] } } } },
+    )
+    await act(async () => {
+      root.render(<DocCanvas api={api} work={work} onBack={vi.fn()} onWork={vi.fn()} autoFocus={false} zh renderChat={renderChat} />)
+      notify()
+      await new Promise(resolve => requestAnimationFrame(resolve))
+    })
+    const secondBubble = container.querySelector('.msg-row:nth-child(2) .bubble')
+    const secondChip = secondBubble?.querySelector('.ms-doc-inline-quotes .ms-doc-q-chip')
+    expect(secondChip).not.toBeNull()
+    expect(secondChip?.textContent).toContain('图1')
+    expect(secondChip?.textContent).toContain('西湖全景')
+    expect(secondBubble?.firstElementChild?.classList.contains('ms-doc-inline-quotes')).toBe(true)
+
+    // 4. Sliding-window mirror: even if entries.length stays constant (old entry dropped from front),
+    // sending clears the composer dock and mounts the inline quote chip on the new user bubble.
+    const range2 = idoc.createRange()
+    range2.setStart(text, 4)
+    range2.setEnd(text, 8)
+    await act(async () => {
+      selectRange(range2)
+      idoc.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true }))
+    })
+    await act(async () => {
+      await vi.waitFor(() => expect(prepared).toHaveBeenCalledTimes(3))
+      await prepared.mock.results[2].value
+    })
+    expect(container.querySelector('.ms-doc-refs')?.textContent).toContain('风光正好')
+    bubbles = [...bubbles, { id: 'u3', text: '这段文字格式化一下' }]
+    // Drop 2 old entries from front and push 2 new entries so entries.length is unchanged!
+    entries.splice(0, 2)
+    entries.push(
+      { type: 'event', event: { type: 'turn/start', sessionId: 'session-sent', seq: 99, data: { turn: 3 } } },
+      { type: 'event', event: { type: 'user/message', sessionId: 'session-sent', seq: 100, data: {
+        turn: 3, message: { id: 'u3', content: [{ type: 'text', text: '这段文字格式化一下' }] } } } },
+    )
+    await act(async () => {
+      root.render(<DocCanvas api={api} work={work} onBack={vi.fn()} onWork={vi.fn()} autoFocus={false} zh renderChat={renderChat} />)
+      notify()
+      await new Promise(resolve => requestAnimationFrame(resolve))
+    })
+    expect(container.querySelector('.ms-doc-refs')).toBeNull()
+    const thirdBubble = container.querySelector('.msg-row:nth-child(3) .bubble')
+    expect(thirdBubble?.querySelector('.ms-doc-inline-quotes .ms-doc-q-chip')?.textContent).toContain('风光正好')
+    release()
+  } finally {
+    act(() => root.unmount())
+    container.remove()
+    await rm(profileDir, { recursive: true, force: true })
+  }
+})

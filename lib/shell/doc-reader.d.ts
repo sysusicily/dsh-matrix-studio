@@ -21,7 +21,7 @@ interface Props {
     zoom?: number;
     ranges?: Anchor[];
     images?: ImageRef[];
-    onAppend?: (ranges: Anchor[], images: ImageRef[]) => void;
+    onAppend?: (ranges: Anchor[], images: ImageRef[], inlineImageUrls?: ReadonlyMap<string, string>) => void;
 }
 /** Render the whole standalone page, with stored images inlined. */
 export declare function documentHtml(api: StudioApi, doc: DocDocument, title: string, options?: {

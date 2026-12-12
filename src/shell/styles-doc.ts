@@ -288,6 +288,68 @@ export const docStyles = `
 .ms-doc .ms-doc-reading img { display:block; max-width:100%; height:auto; margin:1.4em auto; border-radius:8px }
 .ms-doc .ms-doc-reading figcaption { text-align:center; font-size:.88em; color:var(--dsw-alias-label-tertiary); margin-top:.5em }
 
+/* --- Cursor-style inline quote chips inside sent user message bubbles --- */
+.ms-doc-inline-quotes {
+  display:inline; vertical-align:baseline;
+}
+.ms-doc-q-chip {
+  display:inline-flex; align-items:center; gap:4px; max-width:220px;
+  margin:0 6px 2px 0; padding:1px 6px 1px 4px; border-radius:6px; border:0;
+  background:color-mix(in srgb, var(--ms-brand) 9%, transparent);
+  color:var(--dsw-alias-link, #3b82f6); font:500 12.5px/1.45 inherit;
+  vertical-align:baseline; cursor:pointer; text-decoration:none;
+  transition:background-color 120ms ease;
+}
+.ms-doc-q-chip:hover {
+  background:color-mix(in srgb, var(--ms-brand) 16%, transparent);
+}
+.ms-doc-q-ico {
+  flex:none; font-size:11px; line-height:1; opacity:.65;
+  color:var(--dsw-alias-label-secondary);
+}
+.ms-doc-q-label {
+  overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+  color:var(--dsw-alias-link, #3b82f6);
+}
+.ms-doc-q-tag {
+  flex:none; font-size:11px; font-weight:500; opacity:.72;
+  color:var(--dsw-alias-label-tertiary);
+}
+
+/* --- Fullscreen image lightbox in reading view -------------------------- */
+.ms-doc-lightbox {
+  position:fixed; inset:0; z-index:40; display:flex; flex-direction:column;
+  align-items:center; justify-content:center; gap:12px; padding:54px 24px 48px;
+  background:rgba(8, 12, 20, 0.84); backdrop-filter:blur(8px);
+}
+.ms-doc-lightbox-tools {
+  position:fixed; top:14px; right:18px; display:flex; align-items:center; gap:8px; z-index:2;
+}
+.ms-doc-lightbox-tools button {
+  min-width:34px; height:34px; padding:0 12px; border-radius:999px; cursor:pointer;
+  border:1px solid rgba(255,255,255,.22); background:rgba(15,23,42,.72); color:#f8fafc;
+  font:600 13px/1 inherit; backdrop-filter:blur(6px);
+}
+.ms-doc-lightbox-tools button:hover { background:rgba(30,41,59,.92); border-color:rgba(255,255,255,.4) }
+.ms-doc-lightbox-stage {
+  max-width:94vw; max-height:80vh; overflow:auto; display:grid; place-items:center;
+  border-radius:12px;
+}
+.ms-doc-lightbox-stage img {
+  display:block; max-width:92vw; max-height:78vh; width:auto; height:auto;
+  object-fit:contain; border-radius:12px; cursor:zoom-in;
+  box-shadow:0 24px 64px rgba(0,0,0,.55);
+}
+.ms-doc-lightbox-stage img[data-actual="true"] {
+  max-width:none; max-height:none; cursor:zoom-out;
+}
+.ms-doc-lightbox-foot {
+  display:flex; flex-direction:column; align-items:center; gap:3px; text-align:center;
+  color:rgba(241,245,249,.9); font-size:12.5px; max-width:min(680px, 90vw);
+}
+.ms-doc-lightbox-alt { font-weight:600 }
+.ms-doc-lightbox-hint { font-size:11.5px; color:rgba(203,213,225,.72) }
+
 /* --- Version dialog ------------------------------------------------------ */
 .ms-doc-dialog {
   width:min(760px,calc(100vw - 32px)); max-height:85vh; border-radius:16px; border:1px solid var(--ms-line);

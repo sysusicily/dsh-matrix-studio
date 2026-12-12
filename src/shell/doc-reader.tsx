@@ -17,6 +17,16 @@ export interface DocReaderHandle {
   reveal(id: string): void
 }
 
+interface PickedImage {
+  key: string
+  blockId: string
+  assetId?: string
+  src: string
+  alt: string
+  width: number
+  height: number
+}
+
 interface Props {
   api: StudioApi
   doc: DocDocument
@@ -25,12 +35,13 @@ interface Props {
   zoom?: number
   ranges?: Anchor[]
   images?: ImageRef[]
-  onAppend?: (ranges: Anchor[], images: ImageRef[]) => void
+  onAppend?: (ranges: Anchor[], images: ImageRef[], inlineImageUrls?: ReadonlyMap<string, string>) => void
 }
 
 const READER_EXTRA_CSS = `
 ::highlight(doc-ref){background:color-mix(in srgb,var(--doc-accent,#2563eb) 26%,transparent)}
-img[data-asset]{cursor:pointer;transition:outline-color .15s ease}
+img{cursor:zoom-in;transition:outline-color .15s ease}
+img[data-asset]{cursor:pointer}
 img[data-attached]{outline:2px solid #d09c2e;outline-offset:3px}
 img[data-picked]{outline:2px solid var(--doc-accent,#2563eb);outline-offset:3px}
 .doc-empty-hint{margin:2.4em 0;padding:1.8em 1.6em;border-radius:16px;border:1.5px dashed var(--doc-line);background:var(--doc-wash);text-align:center;color:var(--doc-ink-faint);font-size:.95em;line-height:1.75}
@@ -125,7 +136,8 @@ export const DocReader = React.forwardRef<DocReaderHandle, Props>(function DocRe
   const t = (cn: string, en: string) => zh ? cn : en
   const [state, setState] = useState<string | 'loading' | 'error'>('loading')
   const [bar, setBar] = useState<{ top: number; left: number }>()
-  const [pickedImage, setPickedImage] = useState<string>()
+  const [pickedImage, setPickedImage] = useState<PickedImage>()
+  const [lightbox, setLightbox] = useState<{ src: string; alt: string; actual: boolean }>()
   const [notice, setNotice] = useState('')
   const containerRef = useRef<HTMLDivElement>(null)
   const frameRef = useRef<HTMLIFrameElement>(null)
@@ -134,7 +146,7 @@ export const DocReader = React.forwardRef<DocReaderHandle, Props>(function DocRe
   const rangesRef = useRef(ranges)
   const imagesRef = useRef(images)
   const onAppendRef = useRef(onAppend)
-  const pickedImageRef = useRef<string>()
+  const pickedImageRef = useRef<PickedImage>()
   const quotingRef = useRef(false)
   docRef.current = doc
   rangesRef.current = ranges
@@ -152,11 +164,15 @@ export const DocReader = React.forwardRef<DocReaderHandle, Props>(function DocRe
     const root = contentRoot()
     if (!idoc || !root) return
     const attachedAssets = new Set(imagesRef.current.map(item => item.assetId))
-    for (const img of Array.from(root.querySelectorAll<HTMLImageElement>('img[data-asset]'))) {
-      const id = img.dataset.asset ?? ''
-      if (attachedAssets.has(id)) img.dataset.attached = ''
+    const attachedBlocks = new Set(imagesRef.current.map(item => item.blockId))
+    for (const img of Array.from(root.querySelectorAll<HTMLImageElement>('img'))) {
+      const assetId = img.dataset.asset ?? ''
+      const blockId = img.closest<HTMLElement>('[data-block]')?.dataset.block ?? ''
+      const key = assetId || `${blockId}:${img.getAttribute('src') ?? ''}`
+      const isAttached = (assetId && attachedAssets.has(assetId)) || (!assetId && blockId && attachedBlocks.has(blockId))
+      if (isAttached) img.dataset.attached = ''
       else delete img.dataset.attached
-      if (pickedImage === id) img.dataset.picked = ''
+      if (pickedImage?.key === key) img.dataset.picked = ''
       else delete img.dataset.picked
     }
     const win = idoc.defaultView as (Window & { CSS?: { highlights?: Map<string, unknown> }; Highlight?: new (...ranges: Range[]) => unknown }) | null
@@ -189,6 +205,7 @@ export const DocReader = React.forwardRef<DocReaderHandle, Props>(function DocRe
       const image = imagesRef.current.find(item => item.refId === id)
       if (image) {
         const img = root.querySelector<HTMLElement>(`img[data-asset="${CSS.escape(image.assetId)}"]`)
+          ?? root.querySelector<HTMLElement>(`[data-block="${CSS.escape(image.blockId)}"] img`)
         img?.scrollIntoView({ block: 'center', behavior: 'smooth' })
       }
     },
@@ -246,19 +263,44 @@ export const DocReader = React.forwardRef<DocReaderHandle, Props>(function DocRe
     try {
       const picked = pickedImageRef.current
       if (picked) {
-        const block = docRef.current.blocks.find(b => b.kind === 'image' && b.assetId === picked)
-        if (!block || block.kind !== 'image') return
+        const block = docRef.current.blocks.find(b => b.id === picked.blockId)
+        if (!block) return
         if (imagesRef.current.some(item => item.blockId === block.id)) {
           throw new Error(t('该图片已引用', 'Image already attached'))
         }
         if (imagesRef.current.length >= 4) {
           throw new Error(t('最多引用 4 张图', 'Limit: four images'))
         }
-        const asset = await api.getDocAsset(docRef.current.workId, block.assetId)
         const ordinal = [1, 2, 3, 4].find(n => !imagesRef.current.some(item => item.ordinal === n))!
-        setPickedImage(undefined)
-        setBar(undefined)
-        append([], [{ ...asset, ordinal, refId: docId(), blockId: block.id, baseRevision: block.revision }])
+        if (block.kind === 'image' && picked.assetId) {
+          const asset = await api.getDocAsset(docRef.current.workId, block.assetId)
+          setPickedImage(undefined)
+          setBar(undefined)
+          append([], [{ ...asset, ordinal, refId: docId(), blockId: block.id, baseRevision: block.revision }])
+          return
+        }
+        if (block.kind === 'html') {
+          const mimeMatch = /^data:(image\/(?:png|jpeg|webp));base64,/i.exec(picked.src)
+          const mime = (mimeMatch?.[1]?.toLowerCase() ?? 'image/png') as ImageRef['mime']
+          const refId = docId()
+          const imageRef: ImageRef = {
+            refId,
+            ordinal,
+            blockId: block.id,
+            baseRevision: block.revision,
+            assetId: block.id,
+            sha256: '0'.repeat(64),
+            mime,
+            width: Math.max(1, Math.round(picked.width)),
+            height: Math.max(1, Math.round(picked.height)),
+            alt: picked.alt,
+          }
+          const inlineUrls = picked.src ? new Map([[refId, picked.src]]) : undefined
+          setPickedImage(undefined)
+          setBar(undefined)
+          append([], [imageRef], inlineUrls)
+          return
+        }
         return
       }
       const range = paperRange(root) ?? bookmarkRef.current
@@ -294,6 +336,15 @@ export const DocReader = React.forwardRef<DocReaderHandle, Props>(function DocRe
   }, [ranges, images, pickedImage, state, syncHighlights])
 
   useEffect(() => {
+    if (!lightbox) return
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setLightbox(undefined)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [lightbox])
+
+  useEffect(() => {
     if (state === 'loading' || state === 'error') return
     let cleanup: (() => void) | undefined
     const attach = () => {
@@ -310,17 +361,43 @@ export const DocReader = React.forwardRef<DocReaderHandle, Props>(function DocRe
         } else if (event.key === 'Escape') {
           setBar(undefined)
           setPickedImage(undefined)
+          setLightbox(undefined)
+        }
+      }
+      const onDblClick = (event: MouseEvent) => {
+        const target = event.target as Node | null
+        if (target && target.nodeType === 1 && (target as Element).matches('img')) {
+          const img = target as HTMLImageElement
+          const src = img.currentSrc || img.getAttribute('src') || ''
+          if (src) {
+            event.preventDefault()
+            idoc.getSelection()?.removeAllRanges()
+            setBar(undefined)
+            setLightbox({ src, alt: img.getAttribute('alt') ?? '', actual: false })
+          }
         }
       }
       const onClick = (event: MouseEvent) => {
         const target = event.target as Node | null
-        if (target && target.nodeType === 1 && (target as Element).matches('img[data-asset]')) {
-          const assetId = (target as HTMLElement).dataset.asset
-          if (assetId) {
+        if (target && target.nodeType === 1 && (target as Element).matches('img')) {
+          const img = target as HTMLImageElement
+          const blockEl = img.closest<HTMLElement>('[data-block]')
+          const blockId = blockEl?.dataset.block
+          if (blockId) {
+            const assetId = img.dataset.asset
+            const src = img.currentSrc || img.getAttribute('src') || ''
             idoc.getSelection()?.removeAllRanges()
             bookmarkRef.current = undefined
-            setPickedImage(assetId)
-            measureBar((target as Element).getBoundingClientRect())
+            setPickedImage({
+              key: assetId || `${blockId}:${img.getAttribute('src') ?? ''}`,
+              blockId,
+              assetId,
+              src,
+              alt: img.getAttribute('alt') ?? '',
+              width: img.naturalWidth || img.width || 1,
+              height: img.naturalHeight || img.height || 1,
+            })
+            measureBar(img.getBoundingClientRect())
             return
           }
         }
@@ -335,6 +412,7 @@ export const DocReader = React.forwardRef<DocReaderHandle, Props>(function DocRe
       idoc.addEventListener('selectionchange', onSelectionChange)
       idoc.addEventListener('keydown', onKeyDown)
       idoc.addEventListener('click', onClick)
+      idoc.addEventListener('dblclick', onDblClick)
       idoc.defaultView?.addEventListener('scroll', onScroll, { passive: true })
       cleanup = () => {
         idoc.removeEventListener('mouseup', onPointerUp)
@@ -342,6 +420,7 @@ export const DocReader = React.forwardRef<DocReaderHandle, Props>(function DocRe
         idoc.removeEventListener('selectionchange', onSelectionChange)
         idoc.removeEventListener('keydown', onKeyDown)
         idoc.removeEventListener('click', onClick)
+        idoc.removeEventListener('dblclick', onDblClick)
         idoc.defaultView?.removeEventListener('scroll', onScroll)
       }
     }
@@ -392,6 +471,32 @@ export const DocReader = React.forwardRef<DocReaderHandle, Props>(function DocRe
         >
           {t('添加到对话', 'Add to chat')}
         </button>
+      </div>}
+      {lightbox && <div
+        className="ms-doc-lightbox"
+        role="dialog"
+        aria-modal="true"
+        aria-label={t('图片预览', 'Image preview')}
+        onClick={() => setLightbox(undefined)}
+      >
+        <div className="ms-doc-lightbox-tools" onClick={e => e.stopPropagation()}>
+          <button type="button" onClick={() => setLightbox(prev => prev && { ...prev, actual: !prev.actual })}>
+            {lightbox.actual ? t('适应窗口', 'Fit') : t('原始尺寸', '100%')}
+          </button>
+          <button type="button" aria-label={t('关闭', 'Close')} onClick={() => setLightbox(undefined)}>×</button>
+        </div>
+        <div className="ms-doc-lightbox-stage" onClick={e => e.stopPropagation()}>
+          <img
+            src={lightbox.src}
+            alt={lightbox.alt}
+            data-actual={lightbox.actual ? 'true' : 'false'}
+            onDoubleClick={() => setLightbox(prev => prev && { ...prev, actual: !prev.actual })}
+          />
+        </div>
+        <div className="ms-doc-lightbox-foot" onClick={e => e.stopPropagation()}>
+          {lightbox.alt && <span className="ms-doc-lightbox-alt">{lightbox.alt}</span>}
+          <span className="ms-doc-lightbox-hint">{t('双击切换缩放 · 点击空白或按 Esc 关闭', 'Double-click to zoom · Click outside or press Esc to close')}</span>
+        </div>
       </div>}
     </div>
   )

@@ -1,0 +1,299 @@
+/**
+ * Cursor-style inline quote chips prepended inside each sent user message
+ * bubble in the native chat transcript.
+ *
+ * When the user quotes passages or images from the reading view and sends a
+ * prompt (e.g. "解释下"), the host injects the full protocol silently on
+ * `agent/pre-step`. This module pairs that sent turn with its quoted items and
+ * portals compact inline chips (`≡ 摘录… #1  ≡ 摘录… #2  解释下`) directly at
+ * the start of that exact user message bubble.
+ */
+import { useLayoutEffect, useState, type RefObject } from 'react'
+import { createPortal } from 'react-dom'
+import type { Anchor, ImageRef } from '../shared/doc.js'
+import { asRecord, type MirrorEntry } from './session-mirror.js'
+
+export type SentQuoteItem =
+  | { kind: 'text'; rangeId: string; quote: string }
+  | { kind: 'image'; refId: string; ordinal: number; alt: string }
+
+export interface SentQuoteRecord {
+  id: string
+  messageId?: string
+  messageText: string
+  items: SentQuoteItem[]
+}
+
+const STORAGE_PREFIX = 'ms-doc-sent-quotes:'
+
+export function loadSentQuotes(sessionId: string | undefined): SentQuoteRecord[] {
+  if (!sessionId) return []
+  try {
+    const raw = globalThis.sessionStorage?.getItem(`${STORAGE_PREFIX}${sessionId}`)
+    if (!raw) return []
+    const parsed = JSON.parse(raw)
+    return Array.isArray(parsed) ? parsed as SentQuoteRecord[] : []
+  } catch {
+    return []
+  }
+}
+
+export function saveSentQuotes(sessionId: string | undefined, records: readonly SentQuoteRecord[]): void {
+  if (!sessionId) return
+  try {
+    globalThis.sessionStorage?.setItem(`${STORAGE_PREFIX}${sessionId}`, JSON.stringify(records.slice(-30)))
+  } catch { /* Private browsing or unavailable storage is non-fatal. */ }
+}
+
+export function quoteItemsOf(ranges: readonly Anchor[], images: readonly ImageRef[]): SentQuoteItem[] {
+  return [
+    ...ranges.map(item => ({ kind: 'text' as const, rangeId: item.rangeId, quote: item.quote })),
+    ...images.map(item => ({ kind: 'image' as const, refId: item.refId, ordinal: item.ordinal, alt: item.alt })),
+  ]
+}
+
+/** Extract message id and plain text from a `user/message` mirror entry, if present. */
+export function extractUserMessageMeta(entries: readonly MirrorEntry[], fromIndex: number): { messageId?: string; messageText: string } {
+  for (let i = fromIndex; i < entries.length; i++) {
+    const event = entries[i]?.event
+    if (event?.type !== 'user/message') continue
+    const data = asRecord(event.data)
+    const message = asRecord(data?.message)
+    const rawId = message?.id ?? data?.id ?? data?.messageId
+    const messageId = typeof rawId === 'string' && rawId.length > 0 ? rawId : undefined
+    const content = message?.content ?? data?.content ?? data?.text
+    if (typeof content === 'string' && content.trim()) return { messageId, messageText: content.trim() }
+    if (Array.isArray(content)) {
+      const text = content
+        .map(part => {
+          const block = asRecord(part)
+          return block?.type === 'text' && typeof block.text === 'string' ? block.text : ''
+        })
+        .join('')
+        .trim()
+      if (text || messageId) return { messageId, messageText: text }
+    }
+    if (messageId) return { messageId, messageText: '' }
+  }
+  return { messageText: '' }
+}
+
+function insideExcluded(el: Element): boolean {
+  return el.closest('[contenteditable="true"], textarea, button, svg, .ms-doc-refs, .ms-doc-inline-quotes') !== null
+}
+
+function normalize(text: string): string {
+  return text.replace(/\s+/g, ' ').trim()
+}
+
+/** Visible text of an element excluding any already-injected inline quote chips. */
+function ownText(el: HTMLElement): string {
+  let out = ''
+  const walker = el.ownerDocument.createTreeWalker(el, NodeFilter.SHOW_TEXT)
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const parent = node.parentElement
+    if (parent && parent.closest('.ms-doc-inline-quotes')) continue
+    out += node.nodeValue ?? ''
+  }
+  return normalize(out)
+}
+
+/** Descend into the innermost text-bearing block (`<p>` / `<div>` / `<span>`) so chips sit inline before the prompt. */
+function innermostTextTarget(container: HTMLElement, needle: string): HTMLElement {
+  if (!needle) return container
+  const walker = container.ownerDocument.createTreeWalker(container, NodeFilter.SHOW_TEXT)
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const parent = node.parentElement
+    if (!parent || parent.closest('.ms-doc-inline-quotes') || parent.closest('button, svg')) continue
+    if (!normalize(node.nodeValue ?? '')) continue
+    const block = parent.closest<HTMLElement>('p, div, span, li, pre, blockquote')
+    if (block && container.contains(block) && ownText(block).includes(needle)) return block
+    return parent
+  }
+  return container
+}
+
+/** Locate the exact inline text target inside the matching user message bubble. */
+function findUserMessageTarget(native: HTMLElement, record: SentQuoteRecord, occurrence: number): HTMLElement | undefined {
+  const needle = normalize(record.messageText)
+
+  // 1. Exact message ID match if the host stamps `data-message-id` / `data-id` / `id`.
+  if (record.messageId) {
+    const escaped = typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+      ? CSS.escape(record.messageId)
+      : record.messageId.replace(/["\\]/g, '\\$&')
+    const byId = native.querySelector<HTMLElement>(
+      `[data-message-id="${escaped}"], [data-id="${escaped}"], #${escaped}`,
+    )
+    if (byId && !insideExcluded(byId)) return innermostTextTarget(byId, needle)
+  }
+
+  const seen = new Set<HTMLElement>()
+  const explicitMatches: HTMLElement[] = []
+
+  // 2. Explicit user-role containers in the host chat DOM.
+  const explicit = native.querySelectorAll<HTMLElement>(
+    '[data-role="user"], [data-message-role="user"], [data-sender="user"], [data-author="user"], '
+    + '[class*="user-message" i], [class*="userMessage"], [class*="UserMessage"], [class*="message-user" i]',
+  )
+  for (const el of Array.from(explicit)) {
+    if (insideExcluded(el)) continue
+    const text = ownText(el)
+    if ((!needle || text.includes(needle)) && !seen.has(el)) {
+      seen.add(el)
+      explicitMatches.push(el)
+    }
+  }
+  const pickedExplicit = explicitMatches[occurrence] ?? (!needle ? explicitMatches.at(-1) : undefined)
+  if (pickedExplicit) return innermostTextTarget(pickedExplicit, needle)
+  if (!needle) return undefined
+
+  // 3. Fallback: walk text nodes outside the composer and pick the tightest
+  // element matching the sent user message text.
+  const candidates: HTMLElement[] = []
+  const walker = native.ownerDocument.createTreeWalker(native, NodeFilter.SHOW_TEXT)
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const parent = node.parentElement
+    if (!parent || insideExcluded(parent)) continue
+    if (!normalize(node.nodeValue ?? '')) continue
+    let el: HTMLElement | null = parent
+    while (el && el !== native) {
+      if (el.matches('p, div, span, article, li, section, blockquote, pre')) {
+        const text = ownText(el)
+        if (text === needle || (text.includes(needle) && text.length <= needle.length + 60)) {
+          const hasTighterChild = Array.from(el.children).some(child =>
+            child.nodeType === 1
+            && !(child as Element).classList.contains('ms-doc-inline-quotes')
+            && ownText(child as HTMLElement).includes(needle))
+          if (!hasTighterChild && !seen.has(el)) {
+            seen.add(el)
+            candidates.push(el)
+          }
+          break
+        }
+        if (text.length > needle.length + 120) break
+      }
+      el = el.parentElement
+    }
+  }
+  return candidates[occurrence] ?? candidates.at(-1)
+}
+
+function clampLabel(text: string, max = 18): string {
+  const clean = text.replace(/\s+/g, ' ').trim()
+  const chars = Array.from(clean)
+  return chars.length <= max ? clean : `${chars.slice(0, max).join('')}…`
+}
+
+function InlineQuoteChips({ record, zh, onLocate }: {
+  record: SentQuoteRecord
+  zh: boolean
+  onLocate?: (item: SentQuoteItem) => void
+}) {
+  return <>
+    {record.items.map((item, idx) => (
+      item.kind === 'text'
+        ? <button
+          key={item.rangeId}
+          type="button"
+          className="ms-doc-q-chip"
+          data-sent-quote={record.id}
+          title={item.quote}
+          onClick={e => { e.stopPropagation(); onLocate?.(item) }}
+        >
+          <span className="ms-doc-q-ico" aria-hidden="true">≡</span>
+          <span className="ms-doc-q-label">{clampLabel(item.quote)}</span>
+          <span className="ms-doc-q-tag">#{idx + 1}</span>
+        </button>
+        : <button
+          key={item.refId}
+          type="button"
+          className="ms-doc-q-chip"
+          data-sent-quote={record.id}
+          title={item.alt || (zh ? `图 ${item.ordinal}` : `Image ${item.ordinal}`)}
+          onClick={e => { e.stopPropagation(); onLocate?.(item) }}
+        >
+          <span className="ms-doc-q-ico" aria-hidden="true">🖼</span>
+          <span className="ms-doc-q-label">{clampLabel(item.alt || (zh ? '文档图片' : 'Image'), 14)}</span>
+          <span className="ms-doc-q-tag">{zh ? `图${item.ordinal}` : `Img${item.ordinal}`}</span>
+        </button>
+    ))}
+  </>
+}
+
+/**
+ * Portal Cursor-style inline quote chips directly into the start of each
+ * matching user message bubble in the native chat transcript.
+ */
+export function SentQuotesOverlay({ stageRef, records, zh, onLocate }: {
+  stageRef: RefObject<HTMLDivElement | null>
+  records: readonly SentQuoteRecord[]
+  zh: boolean
+  onLocate?: (item: SentQuoteItem) => void
+}) {
+  const [mounts, setMounts] = useState<Map<string, HTMLElement>>(() => new Map())
+
+  useLayoutEffect(() => {
+    const stage = stageRef.current
+    if (!stage || records.length === 0) {
+      setMounts(prev => (prev.size === 0 ? prev : new Map()))
+      return
+    }
+    const native = stage.querySelector<HTMLElement>('.ms-doc-chat-native') ?? stage
+    const hosts = new Map<string, HTMLElement>()
+
+    const sync = () => {
+      const next = new Map<string, HTMLElement>()
+      const counts = new Map<string, number>()
+      for (const record of records) {
+        const key = record.messageId || normalize(record.messageText)
+        const occurrence = counts.get(key) ?? 0
+        counts.set(key, occurrence + 1)
+        const target = findUserMessageTarget(native, record, occurrence)
+        if (!target) continue
+        let host = hosts.get(record.id)
+        if (!host) {
+          host = document.createElement('span')
+          host.className = 'ms-doc-inline-quotes'
+          host.dataset.sentHost = record.id
+          hosts.set(record.id, host)
+        }
+        if (host.parentElement !== target || target.firstChild !== host) {
+          target.insertBefore(host, target.firstChild)
+        }
+        next.set(record.id, host)
+      }
+      for (const [id, host] of hosts) {
+        if (!next.has(id)) {
+          host.remove()
+          hosts.delete(id)
+        }
+      }
+      setMounts(prev => {
+        if (prev.size === next.size && Array.from(next.entries()).every(([k, v]) => prev.get(k) === v)) return prev
+        return next
+      })
+    }
+
+    sync()
+    const raf = requestAnimationFrame(sync)
+    const mo = typeof MutationObserver === 'function' ? new MutationObserver(() => sync()) : undefined
+    mo?.observe(native, { childList: true, subtree: true, characterData: true })
+    return () => {
+      cancelAnimationFrame(raf)
+      mo?.disconnect()
+      for (const host of hosts.values()) host.remove()
+    }
+  }, [records, stageRef])
+
+  return <>
+    {records.map(record => {
+      const host = mounts.get(record.id)
+      return host ? createPortal(
+        <InlineQuoteChips key={record.id} record={record} zh={zh} onLocate={onLocate} />,
+        host,
+        record.id,
+      ) : null
+    })}
+  </>
+}
