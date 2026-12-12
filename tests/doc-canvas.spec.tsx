@@ -128,3 +128,86 @@ it('renders only read/source views, quotes from reading mode, injects selection 
     await rm(profileDir, { recursive: true, force: true })
   }
 })
+
+it('quotes table cells and rich HTML blocks by clicking the floating Add to chat button', async () => {
+  const profileDir = await mkdtemp(join(tmpdir(), 'doc-canvas-quote-'))
+  const container = document.createElement('div')
+  document.body.append(container)
+  const root = createRoot(container)
+  const frame = () => container.querySelector<HTMLIFrameElement>('iframe.ms-doc-reader-frame')!
+  try {
+    const ctx = new Context()
+    const remote = apply(ctx, { profileDir })
+    const { work } = await remote.createDocWork('new-rich', 'html', '报表', 'session-rich')
+    const richHtml = '<header class="hero theme-ocean"><h1>季度报告</h1><p class="lead">核心增长亮点</p></header>'
+      + '<table><tr><th>指标</th><th>数值</th></tr><tr><td>转化率</td><td>42%</td></tr></table>'
+    await remote.writeDocBodies(work.id, 'seed', 1, parseHtml(richHtml), true)
+    const api = Object.assign(remote, { mirror: {
+      exists: () => true, retain: () => () => {}, prompt: vi.fn(async () => {}),
+      window: () => ({ entries: [], revision: 0, hasMore: false }),
+      subscribe: () => () => {},
+    } }) as unknown as StudioApi
+    const prepared = vi.spyOn(api, 'prepareDocTurn')
+    const read = vi.spyOn(api, 'readDoc')
+    const release = registerChat(work.id, {
+      focus: () => true, append: () => true, replace: () => true, attach: () => true,
+    })
+    await act(async () => {
+      root.render(<DocCanvas api={api} work={work} onBack={vi.fn()} onWork={vi.fn()} autoFocus={false} zh
+        renderChat={() => <div data-chat="native" />} />)
+    })
+    await act(async () => { await read.mock.results[0].value })
+    await act(async () => {
+      await vi.waitFor(() => {
+        expect(frame()?.contentDocument?.querySelector('.doc-content td')?.textContent).toBe('转化率')
+      })
+    })
+    const idoc = frame().contentDocument!
+    const cellText = idoc.querySelector('.doc-content td')!.firstChild!
+    const range = idoc.createRange()
+    range.setStart(cellText, 0)
+    range.setEnd(cellText, 3)
+    // Simulate a non-zero bounding rect so the floating button appears in happy-dom.
+    range.getBoundingClientRect = () => ({ top: 40, left: 40, bottom: 60, right: 120, width: 80, height: 20 } as DOMRect)
+    await act(async () => {
+      selectRange(range)
+      idoc.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }))
+    })
+    const addButton = container.querySelector<HTMLButtonElement>('.ms-doc-reader-bar button')
+    expect(addButton?.textContent).toBe('添加到对话')
+    await act(async () => {
+      addButton!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))
+    })
+    await act(async () => {
+      await vi.waitFor(() => expect(prepared).toHaveBeenCalledOnce())
+      await prepared.mock.results[0].value
+    })
+    expect(container.querySelector('.ms-doc-refs')?.textContent).toContain('转化率')
+
+    // Also quote text from the rich hero HTML block.
+    const leadText = idoc.querySelector('.doc-content .lead')!.firstChild!
+    const heroRange = idoc.createRange()
+    heroRange.setStart(leadText, 0)
+    heroRange.setEnd(leadText, 6)
+    heroRange.getBoundingClientRect = () => ({ top: 20, left: 20, bottom: 40, right: 120, width: 100, height: 20 } as DOMRect)
+    await act(async () => {
+      selectRange(heroRange)
+      idoc.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }))
+    })
+    const addButton2 = container.querySelector<HTMLButtonElement>('.ms-doc-reader-bar button')
+    expect(addButton2?.textContent).toBe('添加到对话')
+    await act(async () => {
+      addButton2!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))
+    })
+    await act(async () => {
+      await vi.waitFor(() => expect(prepared).toHaveBeenCalledTimes(2))
+      await prepared.mock.results[1].value
+    })
+    expect(container.querySelector('.ms-doc-refs')?.textContent).toContain('核心增长亮点')
+    release()
+  } finally {
+    act(() => root.unmount())
+    container.remove()
+    await rm(profileDir, { recursive: true, force: true })
+  }
+})

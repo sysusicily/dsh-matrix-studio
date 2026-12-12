@@ -1,6 +1,11 @@
 import { docId, type Anchor, type DocBlock } from '../shared/doc.js'
 import { htmlBlockText, leaves, leafText } from '../shared/doc-sanitize.js'
 
+/** Cross-realm element check (works for nodes inside an iframe document). */
+function isElement(node: unknown): node is HTMLElement {
+  return node !== null && typeof node === 'object' && (node as Node).nodeType === 1
+}
+
 export function paperRange(root: HTMLElement): Range | undefined {
   const selection = root.ownerDocument.getSelection()
   if (!selection?.rangeCount) return
@@ -73,7 +78,7 @@ export function leafRange(el: HTMLElement, start: number, end: number) {
 // to the leaf (not to its old parent or to a global text index).
 export function bookmarkLeaves(root: HTMLElement, range: Range) {
   function save(node: Node, index: number) {
-    const el = (node instanceof Element ? node : node.parentElement)?.closest<HTMLElement>('[data-leaf]')
+    const el = (isElement(node) ? node : node.parentElement)?.closest<HTMLElement>('[data-leaf]')
     if (!el) return
     return { id: el.dataset.leaf, at: offset(el, node, index, 0) }
   }
@@ -106,7 +111,7 @@ export function captureRanges(root: HTMLElement, blocks: DocBlock[], range: Rang
     const block = byId.get(top.getAttribute('data-block')!)
     if (!block || !range.intersectsNode(top)) continue
     if (block.kind === 'html') {
-      if (!(top instanceof HTMLElement)) continue
+      if (!isElement(top)) continue
       const text = htmlBlockText(block.html)
       if (!text.trim()) continue
       const start = offset(top, range.startContainer, range.startOffset, 0)
@@ -129,7 +134,7 @@ export function captureRanges(root: HTMLElement, blocks: DocBlock[], range: Rang
     const elements = top.hasAttribute('data-leaf') ? [top] : top.querySelectorAll('[data-leaf]')
     for (const [i, el] of Array.from(elements).entries()) {
       const leaf = parts[i]
-      if (!(el instanceof HTMLElement) || !leaf || !range.intersectsNode(el)) continue
+      if (!isElement(el) || !leaf || !range.intersectsNode(el)) continue
       const text = leafText(leaf)
       const start = offset(el, range.startContainer, range.startOffset, 0)
       const end = offset(el, range.endContainer, range.endOffset, text.length)

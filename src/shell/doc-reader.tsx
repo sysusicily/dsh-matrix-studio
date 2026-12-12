@@ -134,10 +134,13 @@ export const DocReader = React.forwardRef<DocReaderHandle, Props>(function DocRe
   const rangesRef = useRef(ranges)
   const imagesRef = useRef(images)
   const onAppendRef = useRef(onAppend)
+  const pickedImageRef = useRef<string>()
+  const quotingRef = useRef(false)
   docRef.current = doc
   rangesRef.current = ranges
   imagesRef.current = images
   onAppendRef.current = onAppend
+  pickedImageRef.current = pickedImage
 
   const frameDoc = () => {
     try { return frameRef.current?.contentDocument ?? undefined } catch { return undefined }
@@ -176,7 +179,9 @@ export const DocReader = React.forwardRef<DocReaderHandle, Props>(function DocRe
         const range = findHighlight(root, docRef.current.blocks, anchor)
         if (range) {
           selectRange(range)
-          const target = range.startContainer instanceof Element ? range.startContainer : range.startContainer.parentElement
+          const target = range.startContainer.nodeType === 1
+            ? (range.startContainer as Element)
+            : range.startContainer.parentElement
           target?.scrollIntoView({ block: 'center', behavior: 'smooth' })
         }
         return
@@ -222,21 +227,26 @@ export const DocReader = React.forwardRef<DocReaderHandle, Props>(function DocRe
     if (range && !range.collapsed && range.toString().trim().length > 0) {
       bookmarkRef.current = range.cloneRange()
       setPickedImage(undefined)
-      measureBar(range.getBoundingClientRect())
+      const rect = range.getBoundingClientRect()
+      const box = (rect.width === 0 && rect.height === 0 ? range.getClientRects()[0] : undefined) ?? rect
+      measureBar(box)
       return
     }
     bookmarkRef.current = undefined
-    if (!pickedImage) setBar(undefined)
-  }, [measureBar, pickedImage])
+    if (!pickedImageRef.current) setBar(undefined)
+  }, [measureBar])
 
   const quoteCurrent = useCallback(async () => {
+    if (quotingRef.current) return
+    quotingRef.current = true
     const append = onAppendRef.current
     const root = contentRoot()
-    if (!append || !root) return
+    if (!append || !root) { quotingRef.current = false; return }
     setNotice('')
     try {
-      if (pickedImage) {
-        const block = docRef.current.blocks.find(b => b.kind === 'image' && b.assetId === pickedImage)
+      const picked = pickedImageRef.current
+      if (picked) {
+        const block = docRef.current.blocks.find(b => b.kind === 'image' && b.assetId === picked)
         if (!block || block.kind !== 'image') return
         if (imagesRef.current.some(item => item.blockId === block.id)) {
           throw new Error(t('该图片已引用', 'Image already attached'))
@@ -261,8 +271,10 @@ export const DocReader = React.forwardRef<DocReaderHandle, Props>(function DocRe
       append(selected, [])
     } catch (error) {
       setNotice(error instanceof Error ? error.message : String(error))
+    } finally {
+      quotingRef.current = false
     }
-  }, [api, pickedImage, zh])
+  }, [api, zh])
 
   const bindFrame = useCallback(() => {
     const idoc = frameDoc()
@@ -301,14 +313,14 @@ export const DocReader = React.forwardRef<DocReaderHandle, Props>(function DocRe
         }
       }
       const onClick = (event: MouseEvent) => {
-        const target = event.target
-        if (target instanceof HTMLElement && target.matches('img[data-asset]')) {
-          const assetId = target.dataset.asset
+        const target = event.target as Node | null
+        if (target && target.nodeType === 1 && (target as Element).matches('img[data-asset]')) {
+          const assetId = (target as HTMLElement).dataset.asset
           if (assetId) {
             idoc.getSelection()?.removeAllRanges()
             bookmarkRef.current = undefined
             setPickedImage(assetId)
-            measureBar(target.getBoundingClientRect())
+            measureBar((target as Element).getBoundingClientRect())
             return
           }
         }
@@ -373,7 +385,11 @@ export const DocReader = React.forwardRef<DocReaderHandle, Props>(function DocRe
         referrerPolicy="no-referrer"
       />
       {bar && onAppend && <div className="ms-doc-reader-bar" role="group" aria-label={t('选区操作', 'Selection')} style={bar}>
-        <button type="button" onMouseDown={e => e.preventDefault()} onClick={() => void quoteCurrent()}>
+        <button
+          type="button"
+          onMouseDown={e => { e.preventDefault(); e.stopPropagation(); void quoteCurrent() }}
+          onClick={e => { if (e.detail === 0) void quoteCurrent() }}
+        >
           {t('添加到对话', 'Add to chat')}
         </button>
       </div>}
