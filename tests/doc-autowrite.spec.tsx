@@ -77,9 +77,13 @@ it('writes a plain answer into a blank document without asking for review', asyn
     const body = written.blocks.map(block => block.kind).join(',')
     expect(body).toContain('heading')
     expect(JSON.stringify(written)).toContain('从北山街出发')
-    // And the reader sees them without a second click.
-    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
-    expect(host.querySelector('[contenteditable=true]')?.textContent).toContain('从北山街出发')
+    // And the reader iframe renders them without a second click.
+    await act(async () => {
+      await vi.waitFor(() => {
+        const frame = host.querySelector<HTMLIFrameElement>('iframe.ms-doc-reader-frame')
+        expect(frame?.getAttribute('srcdoc')).toContain('从北山街出发')
+      })
+    })
     expect(entries).toHaveLength(3)
   } finally {
     await rm(profile, { recursive: true, force: true })

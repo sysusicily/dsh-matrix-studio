@@ -1,5 +1,5 @@
 import { docId, type Anchor, type DocBlock } from '../shared/doc.js'
-import { leaves, leafText } from '../shared/doc-sanitize.js'
+import { htmlBlockText, leaves, leafText } from '../shared/doc-sanitize.js'
 
 export function paperRange(root: HTMLElement): Range | undefined {
   const selection = root.ownerDocument.getSelection()
@@ -18,16 +18,26 @@ export function selectRange(range: Range) {
 // Flatten inline markup only; never count separators between two leaves.
 function units(node: Node): number {
   if (node.nodeType === Node.TEXT_NODE) return node.nodeValue!.length
+  if (node.nodeName === 'STYLE' || node.nodeName === 'SCRIPT') return 0
   if (node.nodeName === 'BR') return 1
   let length = 0
   for (const child of node.childNodes) length += units(child)
   return length
 }
 
+function insideIgnored(el: HTMLElement, node: Node): boolean {
+  let cur: Node | null = node
+  while (cur && cur !== el) {
+    if (cur.nodeName === 'STYLE' || cur.nodeName === 'SCRIPT') return true
+    cur = cur.parentNode
+  }
+  return false
+}
+
 function offset(el: HTMLElement, node: Node, index: number, outside: number) {
   if (!el.contains(node)) return outside
-  let n = node.nodeType === Node.TEXT_NODE ? index : 0
-  if (node.nodeType !== Node.TEXT_NODE) {
+  let n = node.nodeType === Node.TEXT_NODE ? (insideIgnored(el, node) ? 0 : index) : 0
+  if (node.nodeType !== Node.TEXT_NODE && !insideIgnored(el, node)) {
     for (let i = 0; i < index; i++) n += units(node.childNodes[i])
   }
   while (node !== el) {
@@ -40,6 +50,7 @@ function offset(el: HTMLElement, node: Node, index: number, outside: number) {
 function point(el: HTMLElement, n: number): [Node, number] {
   const walker = el.ownerDocument.createTreeWalker(el, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT)
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    if (insideIgnored(el, node)) continue
     if (node.nodeType === Node.TEXT_NODE) {
       if (n <= node.nodeValue!.length) return [node, n]
       n -= node.nodeValue!.length
@@ -94,6 +105,26 @@ export function captureRanges(root: HTMLElement, blocks: DocBlock[], range: Rang
   for (const top of root.children) {
     const block = byId.get(top.getAttribute('data-block')!)
     if (!block || !range.intersectsNode(top)) continue
+    if (block.kind === 'html') {
+      if (!(top instanceof HTMLElement)) continue
+      const text = htmlBlockText(block.html)
+      if (!text.trim()) continue
+      const start = offset(top, range.startContainer, range.startOffset, 0)
+      const end = offset(top, range.endContainer, range.endOffset, text.length)
+      const quote = text.slice(start, end)
+      if (!quote.trim()) continue
+      if (!boundary(text, start) || !boundary(text, end)) {
+        throw new Error(zh ? '请选取完整字符' : 'Select complete characters')
+      }
+      for (const a of existing) {
+        if (a.blockId !== block.id || a.leafId !== block.id || end <= a.start || start >= a.end) continue
+        if (a.start === start && a.end === end) throw new Error(zh ? '已引用' : 'Already attached')
+        throw new Error(zh ? '选区与已有引用重叠' : 'Selection overlaps a reference')
+      }
+      result.push({ rangeId: docId(), blockId: block.id, baseRevision: block.revision,
+        leafId: block.id, start, end, quote })
+      continue
+    }
     const parts = leaves(block)
     const elements = top.hasAttribute('data-leaf') ? [top] : top.querySelectorAll('[data-leaf]')
     for (const [i, el] of Array.from(elements).entries()) {
@@ -122,6 +153,14 @@ export function captureRanges(root: HTMLElement, blocks: DocBlock[], range: Rang
 export function findHighlight(root: HTMLElement, blocks: DocBlock[], anchor: Anchor) {
   const block = blocks.find(b => b.id === anchor.blockId)
   if (!block || block.revision !== anchor.baseRevision) return
+  if (block.kind === 'html') {
+    const text = htmlBlockText(block.html)
+    if (anchor.leafId !== block.id || text.slice(anchor.start, anchor.end) !== anchor.quote) return
+    const el = Array.from(root.querySelectorAll<HTMLElement>('[data-block]'))
+      .find(node => node.dataset.block === block.id)
+    if (el) return leafRange(el, anchor.start, anchor.end)
+    return
+  }
   const leaf = leaves(block).find(l => l.id === anchor.leafId)
   if (!leaf || leafText(leaf).slice(anchor.start, anchor.end) !== anchor.quote) return
   const el = Array.from(root.querySelectorAll<HTMLElement>('[data-leaf]'))

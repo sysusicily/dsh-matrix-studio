@@ -8,8 +8,7 @@ import { lastTurnScope, latestWrite, type LatestWrite } from './chat-proposals.j
 import { chatFor } from './doc-chat-bridge.js'
 import { selectionContext, selectionTurn } from './doc-context.js'
 import { committed, DocDraft } from './doc-draft.js'
-import { DocPaper, type DocPaperHandle } from './doc-paper.js'
-import { DocReader, documentHtml, openDocument } from './doc-reader.js'
+import { DocReader, documentHtml, openDocument, type DocReaderHandle } from './doc-reader.js'
 import { docStyles } from './styles-doc.js'
 import { readDocView, writeDocView } from './view-state.js'
 
@@ -116,7 +115,7 @@ function findComposer(stage: HTMLElement): HTMLElement | undefined {
   return best
 }
 
-function Workspace({ api, work, onBack, onWork, zh, autoFocus, beforeLeave, renderChat }: Props) {
+function Workspace({ api, work, onBack, onWork, zh, beforeLeave, renderChat }: Props) {
   const t = (cn: string, en: string) => zh ? cn : en
   const id = work.id
   const [, redraw] = useReducer(n => n + 1, 0)
@@ -124,7 +123,7 @@ function Workspace({ api, work, onBack, onWork, zh, autoFocus, beforeLeave, rend
   const [attempt, retry] = useReducer(n => n + 1, 0)
   const [notice, setNotice] = useState('')
   const [view, setView] = useState(readDocView)
-  const [pane, setPane] = useState<'edit' | 'read' | 'source'>('edit')
+  const [pane, setPane] = useState<'read' | 'source'>('read')
   const [title, setTitle] = useState<string>()
   const [versions, setVersions] = useState<DocVersion[]>([])
   const [snapshot, setSnapshot] = useState<DocDocument>()
@@ -141,7 +140,7 @@ function Workspace({ api, work, onBack, onWork, zh, autoFocus, beforeLeave, rend
    * the banner a one-click path instead of lost text.
    */
   const [pending, setPending] = useState<{ text: string; note: string; take?: () => void }>()
-  const paper = useRef<DocPaperHandle>(null)
+  const reader = useRef<DocReaderHandle>(null)
   const chatStage = useRef<HTMLDivElement>(null)
   const [refsDock, setRefsDock] = useState<{ bottom: number; left: number; right: number }>()
   /** Turns whose selection context is prepared, keyed by request id. */
@@ -247,7 +246,6 @@ function Workspace({ api, work, onBack, onWork, zh, autoFocus, beforeLeave, rend
   const flush = useCallback(async () => {
     const current = live.current
     if (current === undefined) throw new Error('missing')
-    paper.current?.flush()
     return current.flush()
   }, [])
 
@@ -730,10 +728,13 @@ function Workspace({ api, work, onBack, onWork, zh, autoFocus, beforeLeave, rend
       </div>
       <div className="ms-doc-head-tools">
         <div className="ms-doc-views" role="tablist" aria-label={t('视图', 'View')}>
-          <button role="tab" aria-selected={pane === 'edit'} onClick={() => setPane('edit')}>{t('编辑', 'Edit')}</button>
           <button role="tab" aria-selected={pane === 'read'} onClick={() => setPane('read')}>{t('阅读', 'Read')}</button>
           <button role="tab" aria-selected={pane === 'source'} onClick={() => setPane('source')}>{t('源码', 'Source')}</button>
         </div>
+        {(draft.undo.length > 0 || draft.redo.length > 0) && <>
+          <button type="button" disabled={busy || !draft.undo.length} title={t('撤销', 'Undo')} onClick={() => void restore('undo')}>↶</button>
+          <button type="button" disabled={busy || !draft.redo.length} title={t('重做', 'Redo')} onClick={() => void restore('redo')}>↷</button>
+        </>}
         <button className="ms-doc-open" disabled={busy} onClick={() => void openBrowser()}
           title={t('在浏览器中打开这一页', 'Open this page in a browser')}>
           <span aria-hidden="true">↗</span><span className="ms-doc-open-label">{t('在浏览器打开', 'Open in browser')}</span>
@@ -813,14 +814,14 @@ function Workspace({ api, work, onBack, onWork, zh, autoFocus, beforeLeave, rend
             </div>
             <div className="ms-doc-refs-list">
               {ranges.map((item, index) => <div key={item.rangeId} className="ms-doc-chip" title={item.quote}>
-                <button type="button" onClick={() => { setPane('edit'); requestAnimationFrame(() => paper.current?.reveal(item.rangeId)) }}>
+                <button type="button" onClick={() => { setPane('read'); requestAnimationFrame(() => reader.current?.reveal(item.rangeId)) }}>
                   <span className="ms-doc-chip-idx">#{index + 1}</span>
                   <span className="ms-doc-chip-text">{Array.from(item.quote.replace(/\s+/g, ' ').trim()).slice(0, 36).join('')}</span>
                 </button>
                 <button type="button" className="ms-doc-chip-del" aria-label={t('移除引用', 'Remove reference')} onClick={() => void removeRef(item.rangeId)}>×</button>
               </div>)}
               {images.map(image => <div key={image.refId} className="ms-doc-chip">
-                <button type="button" onClick={() => { setPane('edit'); requestAnimationFrame(() => paper.current?.reveal(image.refId)) }}>
+                <button type="button" onClick={() => { setPane('read'); requestAnimationFrame(() => reader.current?.reveal(image.refId)) }}>
                   <span className="ms-doc-chip-idx">{t(`图 ${image.ordinal}`, `Img ${image.ordinal}`)}</span>
                   <span className="ms-doc-chip-text">{t('只读参考', 'Read only')}</span>
                 </button>
@@ -858,20 +859,15 @@ function Workspace({ api, work, onBack, onWork, zh, autoFocus, beforeLeave, rend
             ? <p>{proposed?.length ? proposed.map(plainTextOf).join('\n') : t('建议内容无效', 'Invalid proposal')}</p>
             : patch.proposal.edits.map(edit => {
               const a = refs?.ranges.find(r => r.rangeId === edit.rangeId)
-              return <p key={edit.rangeId}><button onClick={() => paper.current?.reveal(edit.rangeId)}>
+              return <p key={edit.rangeId}><button onClick={() => { setPane('read'); requestAnimationFrame(() => reader.current?.reveal(edit.rangeId)) }}>
                 #{doc.blocks.findIndex(b => b.id === a?.blockId) + 1} · v{edit.baseRevision}</button> {t('原文', 'Original')} <del>{a?.quote}</del>
                 {' → '}{t('建议', 'Proposed')} <ins>{edit.replacementText || t('删除', 'Delete')}</ins></p>
             })}
         </aside>}
         {pane === 'source' && <Source doc={doc} title={work.title} zh={zh} />}
         <div className="ms-doc-paper-pane" style={{ display: pane === 'source' ? 'none' : 'flex' }}>
-          {pane === 'read'
-            ? <DocReader api={api} doc={doc} title={work.title} zh={zh} />
-            : <DocPaper ref={paper} api={api} document={doc} zh={zh} zoom={view.zoom} autoFocus={autoFocus}
-              readOnly={busy} ranges={refs?.ranges ?? ranges} images={refs?.images ?? images}
-              onChange={blocks => draft.change(blocks)} onAppend={append}
-              onSave={() => { void draft.flush().catch(fail) }}
-              onUndo={() => void restore('undo')} onRedo={() => void restore('redo')} />}
+          <DocReader ref={reader} api={api} doc={doc} title={work.title} zh={zh} zoom={view.zoom}
+            ranges={refs?.ranges ?? ranges} images={refs?.images ?? images} onAppend={append} />
         </div>
       </div>
     </div>

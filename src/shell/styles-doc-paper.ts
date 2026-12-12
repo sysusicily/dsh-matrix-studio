@@ -1,3 +1,5 @@
+import { componentCss, scopedThemeCss } from '../shared/doc-theme.js'
+
 export const docPaperStyles = `
 .doc-paper {
   --paper:var(--dsw-alias-bg-base,Canvas);
@@ -128,4 +130,36 @@ export const docPaperStyles = `
     padding:8px;background:var(--paper);box-shadow:0 4px 12px #0002;border-radius:8px;
   }
 }
+/* Design tokens the shared component sheet reads, mapped to the host's colours. */
+.doc-paper .dp-body {
+  --doc-ink:var(--ink);--doc-paper:var(--paper);--doc-line:color-mix(in srgb,var(--line) 85%,transparent);
+  --doc-ink-soft:color-mix(in srgb,var(--ink) 78%,transparent);--doc-ink-faint:color-mix(in srgb,var(--ink) 58%,transparent);
+  --doc-wash:color-mix(in srgb,var(--ink) 3%,var(--paper));
+  --theme-a:var(--focus);--theme-b:color-mix(in srgb,#7c3aed 84%,var(--ink));
+  --doc-accent:var(--theme-a);--doc-accent-2:var(--theme-b);
+  --doc-accent-soft:color-mix(in srgb,var(--doc-accent) 10%,transparent);
+  --doc-heading-font:inherit;
+  overflow:hidden;
+}
+.doc-paper .dp-body::after {
+  content:"";position:absolute;inset:0 0 auto;height:4px;pointer-events:none;
+  background:linear-gradient(90deg,var(--doc-accent),var(--doc-accent-2));
+}
+.doc-paper .dp-body [data-html] {white-space:normal}
+.doc-paper .dp-body :is(h1,h2,h3) {font-family:var(--doc-heading-font)}
+.doc-paper .dp-body > h2 {position:relative;padding-left:.75em;border-bottom:0}
+.doc-paper .dp-body > h2::before {
+  content:"";position:absolute;left:0;top:.2em;bottom:.2em;width:5px;border-radius:5px;
+  background:linear-gradient(180deg,var(--doc-accent),var(--doc-accent-2));
+}
+.doc-paper .dp-body > h3 {color:color-mix(in srgb,var(--doc-accent) 30%,var(--ink))}
+.doc-paper .dp-body ul > li::marker {color:var(--doc-accent)}
+.doc-paper .dp-body ol > li::marker {color:var(--doc-accent);font-weight:700}
+.doc-paper .dp-body th {
+  background:color-mix(in srgb,var(--doc-accent) 9%,var(--paper));
+  color:color-mix(in srgb,var(--doc-accent) 55%,var(--ink));
+}
+.doc-paper .dp-body strong {color:color-mix(in srgb,var(--doc-accent) 18%,var(--ink))}
+${scopedThemeCss('.doc-paper .dp-body')}
+${componentCss('.doc-paper .dp-body ')}
 `

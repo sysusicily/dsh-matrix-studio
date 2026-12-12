@@ -4,7 +4,9 @@ export { leaves, leafText };
 export declare function validateBody(value: unknown): Body;
 type AssetUrl = (id: string) => string;
 export declare function renderBody(body: Body, assetUrl?: AssetUrl): string;
-export declare function renderDocument(doc: DocDocument, title: string, assetUrl?: AssetUrl): string;
+export declare function renderDocument(doc: DocDocument, title: string, assetUrl?: AssetUrl, options?: {
+    annotate?: boolean;
+}): string;
 /**
  * Assert that one HTML string is a single element this package may store.
  * Walks the parsed tree without rebuilding, so validating a document on read
@@ -26,6 +28,8 @@ export declare function checkFragment(html: string): void;
 export declare function sanitizeFragment(html: string): string;
 /** Untrusted HTML cannot mint asset references or import persistent IDs. */
 export declare function parseHtml(html: string): Body[];
+/** Visible text of a stored HTML fragment, skipping `<style>` declarations. */
+export declare function htmlBlockText(html: string): string;
 /** The document snapshot is informational: only touched blocks and epoch must still match. */
 export declare function validateSelection(doc: DocDocument, s: DocSelection): void;
 export declare function applyRanges(doc: DocDocument, s: DocSelection, p: Extract<Proposal, {

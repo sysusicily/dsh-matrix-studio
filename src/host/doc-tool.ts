@@ -18,6 +18,7 @@
  * `output` that can render one value — the shape below.
  */
 import { DOC_TOOL_NAME, parseProposal, type Proposal } from '../shared/doc.js'
+import { DOC_STYLE_GUIDE } from '../shared/doc-theme.js'
 
 /** The model-facing name of the HTML document tool. */
 export const HTML_TOOL_NAME = DOC_TOOL_NAME
@@ -64,7 +65,8 @@ export const HTML_VOCABULARY = [
   '行内：strong b em i u s strike del ins code mark sub sup small big kbd samp var abbr cite q dfn time',
   '         span label output meter progress data bdi bdo ruby rt rp wbr br',
   '控件：input button select option optgroup textarea datalist',
-  '链接与媒体：a（http/https/mailto）；img 只接受本 profile 已持有的 data:/blob: 图片',
+  '样式与图形：style（自定义 CSS，禁止 @import 与外部 URL）、行内 style、class/id、内联 svg 矢量图表与插画',
+  '链接与媒体：a（http/https/mailto/#锚点）；img 只接受本 profile 已持有的 data:/blob: 图片',
 ].join('\n')
 
 /** Why a proposal was refused, spelled out so the model can correct itself. */
@@ -115,7 +117,7 @@ export const DOC_TOOL_DEFINITION: HostToolDefinition = {
   description: '把对当前 **HTML 文档** 的写入建议交给工作台。用户要求起草、改写、续写或重写时调用它一次，'
     + '不要在回复正文里复述 HTML。整篇写入用 kind="document"，局部改写用 kind="ranges"。'
     + 'requestId 与 baseRevision 必须原样取自对话中的【文档编辑上下文】，不要自己编造。\n'
-    + `html 可以是标准 HTML 的任何内容标签，不必迁就编辑器的简化格式：\n${HTML_VOCABULARY}`,
+    + `html 可以是标准 HTML 的任何内容标签，并支持丰富的视觉样式与排版组件：\n${HTML_VOCABULARY}\n\n${DOC_STYLE_GUIDE}`,
   parameters: {
     type: 'object',
     properties: {
@@ -125,7 +127,8 @@ export const DOC_TOOL_DEFINITION: HostToolDefinition = {
       html: {
         type: 'string',
         description: 'kind=document 时的完整 HTML 正文。支持标准内容标签（结构、列表、表格、figure/details 等块，'
-          + 'mark/sub/sup/kbd 等行内标记，以及表单控件）；不支持脚本、样式表、iframe、媒体播放器与事件属性。',
+          + 'mark/sub/sup/kbd 等行内标记，以及表单控件）、内置主题与组件 class、自定义 <style> / 行内 style 与内联 <svg>；'
+          + '不支持脚本、iframe、媒体播放器与事件属性。请设计美观、色彩丰富、层次分明的 HTML 页面。',
       },
       edits: { type: 'array', description: 'kind=ranges 时的改写列表，每个 rangeId 恰好一次。', items: editItem },
     },

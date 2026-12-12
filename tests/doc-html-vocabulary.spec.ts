@@ -63,21 +63,37 @@ describe('a document keeps the standard tag vocabulary', () => {
 })
 
 describe('nothing executable or remote is ever stored', () => {
-  it('drops active subtrees whole, keeping their neighbours', () => {
-    const out = sanitizeFragment('<div>keep<script>evil()</script><style>p{}</style>'
-      + '<iframe src="x"></iframe><svg><text>t</text></svg>also</div>')
-    expect(out).toBe('<div>keepalso</div>')
+  it('drops active subtrees whole, keeping safe styles, inline svg, and neighbours', () => {
+    const out = sanitizeFragment('<div>keep<script>evil()</script><style>p{color:blue}@import url(https://evil.test/x.css);</style>'
+      + '<iframe src="x"></iframe><svg viewBox="0 0 10 10"><foreignObject><p>bad</p></foreignObject><text>ok</text></svg>also</div>')
+    expect(out).not.toMatch(/<script|<iframe|foreignObject|evil\.test|@import/i)
+    expect(out).toContain('<style>p{color:blue}</style>')
+    expect(out).toContain('<svg viewBox="0 0 10 10"><text>ok</text></svg>')
+    expect(out).toContain('keep')
+    expect(out).toContain('also')
   })
 
-  it('strips every attribute that could act', () => {
+  it('strips every attribute that could act while keeping safe styling hooks', () => {
     const out = sanitizeFragment('<div><a href="javascript:evil()">a</a>'
-      + '<input type="text" onfocus="evil()" formaction="https://x" style="color:red" class="c" id="i">'
+      + '<input type="text" onfocus="evil()" formaction="https://x" style="color:red;background:url(https://evil.test/t.png);position:fixed" class="card doc-sheet" id="sec-1">'
+      + '<span class="badge tone-info" id="intro" style="color:#2563eb">ok</span>'
       + '<img src="https://tracker.test/p.gif" alt="远"><img src="data:image/png;base64,AA" alt="近"></div>')
-    expect(out).not.toMatch(/onfocus|javascript:|formaction|style=|class=|id=/)
-    // A remote image would be fetched on open, telling a third party who reads
-    // what; only bytes this profile already holds load.
-    expect(out).not.toContain('tracker.test')
+    expect(out).not.toMatch(/onfocus|javascript:|formaction|tracker\.test|evil\.test|position:fixed|doc-sheet|sec-1/)
+    expect(out).toContain('class="card"')
+    expect(out).toContain('class="badge tone-info"')
+    expect(out).toContain('id="intro"')
+    expect(out).toContain('style="color:#2563eb"')
     expect(out).toContain('data:image/png;base64,AA')
+  })
+
+  it('applies document themes and keeps styled hero headers without duplicating the title', () => {
+    const bodies = parseHtml('<header class="hero theme-ocean"><h1>年度总结</h1><p class="lead">亮点回顾</p></header>'
+      + '<div class="stats"><div class="stat"><span class="stat-value">99%</span><span class="stat-label">满意度</span></div></div>')
+    const rendered = renderDocument(doc(bodies), '年度总结')
+    expect(rendered).toContain('data-doc-style="ocean"')
+    expect(rendered).toContain('class="hero theme-ocean"')
+    expect(rendered).toContain('class="stats"')
+    expect(rendered).not.toContain('class="doc-doc-title"')
   })
 
   it('rewrites an external link so it cannot reach back', () => {

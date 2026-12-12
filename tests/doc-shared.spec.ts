@@ -33,15 +33,28 @@ const image: Body = { kind: 'image', assetId: 'a1', alt: '湖', caption: { id: '
 
 describe('document whitelist', () => {
   it('rebuilds markup with fresh IDs, strips active subtrees and never trusts an imported image', () => {
-    const html = `<section><p id=x data-leaf=evil onclick="evil()" style="color:red">
+    const html = `<section><p data-leaf=evil onclick="evil()">
       <b>甲</b><strong>乙</strong><i>字</i><a href="jav&#x61;script:evil()">文本</a>
-      <script>evil</script><svg><text>evil</text></svg><form>evil</form><style>evil</style>
+      <script>evil</script><iframe src="https://evil"></iframe>
       <img src="https://evil" data-asset-id="evil"><a href="/evil">本地</a></p></section>`
     const [body] = parseHtml(html)
     const output = renderBody(body)
-    expect(output).not.toMatch(/evil|onclick|style|<a |<img|script|data-/)
+    expect(output).not.toMatch(/evil|onclick|<a |<img|script|iframe|data-/)
     expect(output).toContain('<strong>甲乙</strong><em>字</em>文本')
     expect(leaves(body)[0].id).not.toBe(leaves(parseHtml(html)[0])[0].id)
+  })
+  it('supports quoting and range edits inside rich HTML blocks', () => {
+    const [hero] = parseHtml('<header class="hero theme-sunset"><h1>西湖十景</h1><p class="lead">苏堤春晓</p></header>')
+    const doc = documentOf(hero)
+    const selection: DocSelection = {
+      id: docId(), workId: doc.workId, epoch: doc.epoch, revisionSnapshot: doc.revision, createdAt: now, images: [],
+      ranges: [{ rangeId: 'r0', blockId: 'b0', leafId: 'b0', baseRevision: 3, start: 4, end: 8, quote: '苏堤春晓' }],
+    }
+    validateSelection(doc, selection)
+    const changes = applyRanges(doc, selection, edits('断桥残雪'))
+    expect(changes).toHaveLength(1)
+    expect(renderBody(changes[0]!.body)).toContain('断桥残雪')
+    expect(renderBody(changes[0]!.body)).toContain('class="hero theme-sunset"')
   })
   it('round trips semantic blocks, inline code, links, escaping, breaks and indentation', () => {
     const html = '<h3>标题</h3><blockquote><u>引</u><s>用</s></blockquote><pre><code>  a\n b</code></pre>' +

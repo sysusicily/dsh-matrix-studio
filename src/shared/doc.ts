@@ -277,6 +277,7 @@ export function docContextText(turn: TurnContext, doc: DocDocument | undefined, 
       // the only path a write can take there.
       + '工具不可用时只输出一个 ```doc-edit-v1 围栏，内含该 JSON。')
     if (scope.mode === 'document') {
+      lines.push('【排版】请生成视觉美观、色彩丰富、层次清晰的 HTML 文档（善用封面 hero、主题配色 theme-*、卡片 grid/card、数据卡 stats、提示框 callout、步骤/时间线、表格、自定义 <style> 或内联 <svg> 图表），不要输出单调的白底黑字纯段落。')
       lines.push('【格式】不要在回复里粘贴 HTML 全文，用一两句话说明改了什么即可。')
     } else {
       lines.push('【范围】只改引用，每个 rangeId 恰好一次，沿用 baseRevision；纯文本不换行，空串表示删除。')

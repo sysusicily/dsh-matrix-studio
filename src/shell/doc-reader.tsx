@@ -1,26 +1,55 @@
 /**
  * The reading face of a document: the same page the export writes, drawn in a
- * real browser document instead of in the editor.
+ * real browser document inside a scriptless iframe.
  *
- * A styled `<div>` inherits the studio's chrome; an iframe does not. That is
- * the point. The page gets its own width, its own scroll, its own typography
- * and its own light/dark reading theme, so what is on screen is what the
- * reader receives when the file is opened in a browser. The sandbox keeps the
- * document inert: images and links work, scripts do not.
+ * The sandbox keeps the document inert (`allow-scripts` is never granted),
+ * while `allow-same-origin` lets this shell read the user's text selection so
+ * any passage — inside headings, cards, callouts, tables, or custom HTML — can
+ * be quoted directly into the conversation.
  */
-import { useEffect, useState, type ReactNode } from 'react'
+import React, { useCallback, useEffect, useImperativeHandle, useRef, useState, type ReactNode } from 'react'
+import { docId, type Anchor, type DocDocument, type ImageRef } from '../shared/doc.js'
 import { renderDocument } from '../shared/doc-sanitize.js'
-import type { DocDocument } from '../shared/doc.js'
 import type { StudioApi } from './api.js'
+import { captureRanges, findHighlight, paperRange, selectRange } from './doc-selection.js'
+
+export interface DocReaderHandle {
+  reveal(id: string): void
+}
+
+interface Props {
+  api: StudioApi
+  doc: DocDocument
+  title: string
+  zh: boolean
+  zoom?: number
+  ranges?: Anchor[]
+  images?: ImageRef[]
+  onAppend?: (ranges: Anchor[], images: ImageRef[]) => void
+}
+
+const READER_EXTRA_CSS = `
+::highlight(doc-ref){background:color-mix(in srgb,var(--doc-accent,#2563eb) 26%,transparent)}
+img[data-asset]{cursor:pointer;transition:outline-color .15s ease}
+img[data-attached]{outline:2px solid #d09c2e;outline-offset:3px}
+img[data-picked]{outline:2px solid var(--doc-accent,#2563eb);outline-offset:3px}
+.doc-empty-hint{margin:2.4em 0;padding:1.8em 1.6em;border-radius:16px;border:1.5px dashed var(--doc-line);background:var(--doc-wash);text-align:center;color:var(--doc-ink-faint);font-size:.95em;line-height:1.75}
+.doc-empty-hint strong{display:block;margin-bottom:.35em;color:var(--doc-ink-soft);font-size:1.05em}
+`
 
 /** Render the whole standalone page, with stored images inlined. */
-export async function documentHtml(api: StudioApi, doc: DocDocument, title: string): Promise<string> {
+export async function documentHtml(
+  api: StudioApi,
+  doc: DocDocument,
+  title: string,
+  options?: { annotate?: boolean },
+): Promise<string> {
   const urls = new Map<string, string>()
   for (const block of doc.blocks) {
     if (block.kind !== 'image') continue
     urls.set(block.assetId, await api.getDocThumbnail(doc.workId, block.assetId).catch(() => ''))
   }
-  return renderDocument(doc, title, id => urls.get(id) ?? '')
+  return renderDocument(doc, title, id => urls.get(id) ?? '', options)
 }
 
 /**
@@ -29,8 +58,6 @@ export async function documentHtml(api: StudioApi, doc: DocDocument, title: stri
  */
 export function openDocument(html: string): void {
   const url = URL.createObjectURL(new Blob([html], { type: 'text/html;charset=utf-8' }))
-  // An anchor click is not a popup: it opens from the same user gesture, and
-  // `noopener` keeps the new tab from holding a handle on the studio.
   const link = document.createElement('a')
   link.href = url
   link.target = '_blank'
@@ -68,33 +95,252 @@ function hostTheme(): 'light' | 'dark' {
   return window.matchMedia?.('(prefers-color-scheme: dark)').matches === true ? 'dark' : 'light'
 }
 
-/**
- * Pin the page to the studio's theme so the reading face does not flip, and
- * send links to a new tab so a click never replaces the document being read.
- */
-function themeHtml(html: string): string {
-  const theme = hostTheme()
-  return html
-    .replace('<html ', `<html data-doc-theme="${theme}" `)
-    .replaceAll('<a ', '<a target="_blank" rel="noopener noreferrer" ')
+function isBlankDoc(doc: DocDocument): boolean {
+  return doc.blocks.every(block => block.kind === 'paragraph' && block.leaf.runs.every(run => 'break' in run ? false : run.text.trim().length === 0))
 }
 
-export function DocReader({ api, doc, title, zh }: {
-  api: StudioApi
-  doc: DocDocument
-  title: string
-  zh: boolean
-}): ReactNode {
+/**
+ * Pin the page to the studio's theme, inject reader-only highlight styles, and
+ * send external links to a new tab so a click never replaces the document.
+ */
+function prepareReaderHtml(html: string, doc: DocDocument, zh: boolean): string {
+  const theme = hostTheme()
+  let out = html
+    .replace('<html ', `<html data-doc-theme="${theme}" `)
+    .replace('</style>', `${READER_EXTRA_CSS}</style>`)
+    .replace(/<a ([^>]*href="(?:https?:|mailto:))/gi, '<a target="_blank" rel="noopener noreferrer" $1')
+  if (isBlankDoc(doc)) {
+    const hint = zh
+      ? '<div class="doc-empty-hint"><strong>准备开始创作</strong>在左侧向写作助手描述你想生成的文档，AI 会自动排版出色彩丰富、层次清晰的 HTML 页面。<br>生成后，选中页面中任意文字即可「添加到对话」继续局部修改。</div>'
+      : '<div class="doc-empty-hint"><strong>Ready to create</strong>Describe the document you want in the chat panel. Select any text in the rendered page to quote it into the conversation.</div>'
+    out = out.replace('<div class="doc-content">', `<div class="doc-content">${hint}`)
+  }
+  return out
+}
+
+export const DocReader = React.forwardRef<DocReaderHandle, Props>(function DocReader(
+  { api, doc, title, zh, zoom = 100, ranges = [], images = [], onAppend },
+  ref,
+): ReactNode {
+  const t = (cn: string, en: string) => zh ? cn : en
   const [state, setState] = useState<string | 'loading' | 'error'>('loading')
+  const [bar, setBar] = useState<{ top: number; left: number }>()
+  const [pickedImage, setPickedImage] = useState<string>()
+  const [notice, setNotice] = useState('')
+  const containerRef = useRef<HTMLDivElement>(null)
+  const frameRef = useRef<HTMLIFrameElement>(null)
+  const bookmarkRef = useRef<Range>()
+  const docRef = useRef(doc)
+  const rangesRef = useRef(ranges)
+  const imagesRef = useRef(images)
+  const onAppendRef = useRef(onAppend)
+  docRef.current = doc
+  rangesRef.current = ranges
+  imagesRef.current = images
+  onAppendRef.current = onAppend
+
+  const frameDoc = () => {
+    try { return frameRef.current?.contentDocument ?? undefined } catch { return undefined }
+  }
+  const contentRoot = () => frameDoc()?.querySelector<HTMLElement>('.doc-content') ?? undefined
+
+  const syncHighlights = useCallback(() => {
+    const idoc = frameDoc()
+    const root = contentRoot()
+    if (!idoc || !root) return
+    const attachedAssets = new Set(imagesRef.current.map(item => item.assetId))
+    for (const img of Array.from(root.querySelectorAll<HTMLImageElement>('img[data-asset]'))) {
+      const id = img.dataset.asset ?? ''
+      if (attachedAssets.has(id)) img.dataset.attached = ''
+      else delete img.dataset.attached
+      if (pickedImage === id) img.dataset.picked = ''
+      else delete img.dataset.picked
+    }
+    const win = idoc.defaultView as (Window & { CSS?: { highlights?: Map<string, unknown> }; Highlight?: new (...ranges: Range[]) => unknown }) | null
+    const registry = win?.CSS?.highlights
+    const HighlightCtor = win?.Highlight ?? (globalThis as { Highlight?: new (...ranges: Range[]) => unknown }).Highlight
+    if (!registry || !HighlightCtor) return
+    const found = rangesRef.current
+      .map(anchor => findHighlight(root, docRef.current.blocks, anchor))
+      .filter((r): r is Range => r !== undefined)
+    if (found.length > 0) registry.set('doc-ref', new HighlightCtor(...found))
+    else registry.delete('doc-ref')
+  }, [pickedImage])
+
+  useImperativeHandle(ref, () => ({
+    reveal(id: string) {
+      const root = contentRoot()
+      if (!root) return
+      const anchor = rangesRef.current.find(item => item.rangeId === id)
+      if (anchor) {
+        const range = findHighlight(root, docRef.current.blocks, anchor)
+        if (range) {
+          selectRange(range)
+          const target = range.startContainer instanceof Element ? range.startContainer : range.startContainer.parentElement
+          target?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+        }
+        return
+      }
+      const image = imagesRef.current.find(item => item.refId === id)
+      if (image) {
+        const img = root.querySelector<HTMLElement>(`img[data-asset="${CSS.escape(image.assetId)}"]`)
+        img?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+      }
+    },
+  }))
+
   useEffect(() => {
     let alive = true
     setState('loading')
-    void documentHtml(api, doc, title).then(
-      html => { if (alive) setState(themeHtml(html)) },
+    setBar(undefined)
+    setPickedImage(undefined)
+    void documentHtml(api, doc, title, { annotate: true }).then(
+      html => { if (alive) setState(prepareReaderHtml(html, doc, zh)) },
       () => { if (alive) setState('error') },
     )
     return () => { alive = false }
-  }, [api, doc, title])
+  }, [api, doc, title, zh])
+
+  const measureBar = useCallback((rect: DOMRect) => {
+    const container = containerRef.current
+    const frame = frameRef.current
+    if (!container || !frame) return
+    const cBox = container.getBoundingClientRect()
+    const fBox = frame.getBoundingClientRect()
+    if (rect.width === 0 && rect.height === 0) { setBar(undefined); return }
+    const rawTop = fBox.top - cBox.top + rect.top - 42
+    const top = Math.max(8, Math.min(cBox.height - 44, rawTop < 8 ? fBox.top - cBox.top + rect.bottom + 8 : rawTop))
+    const rawLeft = fBox.left - cBox.left + rect.left + rect.width / 2 - 58
+    const left = Math.max(8, Math.min(Math.max(8, cBox.width - 136), rawLeft))
+    setBar({ top, left })
+  }, [])
+
+  const updateSelection = useCallback(() => {
+    const root = contentRoot()
+    if (!root) { setBar(undefined); return }
+    const range = paperRange(root)
+    if (range && !range.collapsed && range.toString().trim().length > 0) {
+      bookmarkRef.current = range.cloneRange()
+      setPickedImage(undefined)
+      measureBar(range.getBoundingClientRect())
+      return
+    }
+    bookmarkRef.current = undefined
+    if (!pickedImage) setBar(undefined)
+  }, [measureBar, pickedImage])
+
+  const quoteCurrent = useCallback(async () => {
+    const append = onAppendRef.current
+    const root = contentRoot()
+    if (!append || !root) return
+    setNotice('')
+    try {
+      if (pickedImage) {
+        const block = docRef.current.blocks.find(b => b.kind === 'image' && b.assetId === pickedImage)
+        if (!block || block.kind !== 'image') return
+        if (imagesRef.current.some(item => item.blockId === block.id)) {
+          throw new Error(t('该图片已引用', 'Image already attached'))
+        }
+        if (imagesRef.current.length >= 4) {
+          throw new Error(t('最多引用 4 张图', 'Limit: four images'))
+        }
+        const asset = await api.getDocAsset(docRef.current.workId, block.assetId)
+        const ordinal = [1, 2, 3, 4].find(n => !imagesRef.current.some(item => item.ordinal === n))!
+        setPickedImage(undefined)
+        setBar(undefined)
+        append([], [{ ...asset, ordinal, refId: docId(), blockId: block.id, baseRevision: block.revision }])
+        return
+      }
+      const range = paperRange(root) ?? bookmarkRef.current
+      if (!range || range.collapsed) throw new Error(t('请先选中文字或图片', 'Select text or an image first'))
+      const selected = captureRanges(root, docRef.current.blocks, range, rangesRef.current, zh)
+      if (!selected.length) throw new Error(t('请先选中正文中的文字', 'Select text inside the document'))
+      frameDoc()?.getSelection()?.removeAllRanges()
+      bookmarkRef.current = undefined
+      setBar(undefined)
+      append(selected, [])
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : String(error))
+    }
+  }, [api, pickedImage, zh])
+
+  const bindFrame = useCallback(() => {
+    const idoc = frameDoc()
+    if (!idoc) return
+    idoc.documentElement.style.zoom = zoom === 100 ? '' : `${zoom}%`
+    syncHighlights()
+  }, [syncHighlights, zoom])
+
+  useEffect(() => {
+    const idoc = frameDoc()
+    if (!idoc) return
+    idoc.documentElement.style.zoom = zoom === 100 ? '' : `${zoom}%`
+  }, [zoom, state])
+
+  useEffect(() => {
+    syncHighlights()
+  }, [ranges, images, pickedImage, state, syncHighlights])
+
+  useEffect(() => {
+    if (state === 'loading' || state === 'error') return
+    let cleanup: (() => void) | undefined
+    const attach = () => {
+      cleanup?.()
+      const idoc = frameDoc()
+      if (!idoc) return
+      bindFrame()
+      const onPointerUp = () => updateSelection()
+      const onSelectionChange = () => updateSelection()
+      const onKeyDown = (event: KeyboardEvent) => {
+        if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
+          event.preventDefault()
+          void quoteCurrent()
+        } else if (event.key === 'Escape') {
+          setBar(undefined)
+          setPickedImage(undefined)
+        }
+      }
+      const onClick = (event: MouseEvent) => {
+        const target = event.target
+        if (target instanceof HTMLElement && target.matches('img[data-asset]')) {
+          const assetId = target.dataset.asset
+          if (assetId) {
+            idoc.getSelection()?.removeAllRanges()
+            bookmarkRef.current = undefined
+            setPickedImage(assetId)
+            measureBar(target.getBoundingClientRect())
+            return
+          }
+        }
+        setPickedImage(undefined)
+      }
+      const onScroll = () => {
+        if (bookmarkRef.current) measureBar(bookmarkRef.current.getBoundingClientRect())
+        else setBar(undefined)
+      }
+      idoc.addEventListener('mouseup', onPointerUp)
+      idoc.addEventListener('keyup', onPointerUp)
+      idoc.addEventListener('selectionchange', onSelectionChange)
+      idoc.addEventListener('keydown', onKeyDown)
+      idoc.addEventListener('click', onClick)
+      idoc.defaultView?.addEventListener('scroll', onScroll, { passive: true })
+      cleanup = () => {
+        idoc.removeEventListener('mouseup', onPointerUp)
+        idoc.removeEventListener('keyup', onPointerUp)
+        idoc.removeEventListener('selectionchange', onSelectionChange)
+        idoc.removeEventListener('keydown', onKeyDown)
+        idoc.removeEventListener('click', onClick)
+        idoc.defaultView?.removeEventListener('scroll', onScroll)
+      }
+    }
+    const frame = frameRef.current
+    frame?.addEventListener('load', attach)
+    attach()
+    return () => {
+      frame?.removeEventListener('load', attach)
+      cleanup?.()
+    }
+  }, [state, bindFrame, updateSelection, quoteCurrent, measureBar])
 
   if (state === 'loading') {
     return (
@@ -113,14 +359,24 @@ export function DocReader({ api, doc, title, zh }: {
     )
   }
   return (
-    <div className="ms-doc-reader" data-reader="ready">
+    <div className="ms-doc-reader" data-reader="ready" ref={containerRef}>
+      {notice && <div className="ms-doc-reader-note" role="status">
+        <span>{notice}</span>
+        <button type="button" aria-label={t('关闭', 'Dismiss')} onClick={() => setNotice('')}>×</button>
+      </div>}
       <iframe
+        ref={frameRef}
         className="ms-doc-reader-frame"
         title={zh ? `阅读视图 · ${title}` : `Reading view · ${title}`}
         srcDoc={state}
-        sandbox="allow-popups allow-popups-to-escape-sandbox"
+        sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"
         referrerPolicy="no-referrer"
       />
+      {bar && onAppend && <div className="ms-doc-reader-bar" role="group" aria-label={t('选区操作', 'Selection')} style={bar}>
+        <button type="button" onMouseDown={e => e.preventDefault()} onClick={() => void quoteCurrent()}>
+          {t('添加到对话', 'Add to chat')}
+        </button>
+      </div>}
     </div>
   )
-}
+})

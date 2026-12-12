@@ -268,16 +268,16 @@ describe('DocPaper', () => {
     expect(blocks[1]).toBe(doc.blocks[1])
   })
 
-  it('refuses to point at a kept fragment instead of reporting an empty selection', async () => {
+  it('quotes text inside a kept HTML fragment', async () => {
     const paper = setup('<dl><dt>词</dt><dd>释</dd></dl>')
     const term = paper.querySelector('dt')!.firstChild!
     select(term, 0, term, 1)
     key(paper, 'Enter')
     await act(async () => { await Promise.resolve() })
-    // There is no character anchor inside a kept fragment, so saying so is the
-    // honest answer; "select something first" would be wrong.
-    expect(mount.textContent).toContain('保留的原始 HTML')
-    expect(callbacks.onAppend).not.toHaveBeenCalled()
+    expect(callbacks.onAppend).toHaveBeenCalledWith(
+      [expect.objectContaining({ quote: '词', start: 0, end: 1 })],
+      [],
+    )
   })
 
   it('never converts a kept fragment into a paragraph when restyling', () => {
