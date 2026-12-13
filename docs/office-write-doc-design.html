@@ -482,7 +482,7 @@
     <section id="screens" aria-labelledby="screens-title">
       <div class="eyebrow">Interface atlas　 /　 01 — 16</div>
       <h2 id="screens-title">创作 · 完整界面图集</h2>
-      <p class="muted">以《西湖漫游手册》为例，逐屏展示从新建到交付的过程。以下是设计图，不是线上截图。点图放大，或下载单张 SVG 查看细节。</p>
+      <p class="muted">以《西湖漫游手册》为例，按当前作品表、<code>DocCanvas</code> 与阅读页逐屏重画。这些是界面示意，不是线上截图。点图放大，或下载单张 SVG 查看细节。</p>
       <div id="plates-nav" role="group" aria-label="选择界面图"></div>
       <div class="line" id="plate-control">
         <b id="plate-status" aria-live="polite"></b>
@@ -775,7 +775,7 @@
       </table></div>
       <div class="callout"><b>例子：</b>正文「周五发布。周六整理反馈。」只框选「周五」并要求改成「下周一」，预览必须是「<del>周五</del> <ins>下周一</ins>发布。周六整理反馈。」同段其他文字、后一句的链接及格式不变。若有两个「周五」，也只按坐标命中所选的那一个。</div>
       <h4 id="flow-image">4.3.1 选图提问与图文联合改写</h4>
-      <p>从 <a href="#screens">图集 05–12</a> 可连续查看以下过程。<b>选中、追加、发送、采用是四个独立动作。</b>选中不会发送，追加不会改文档，发送问题不会授权写入，只有采用有效提案才更新作品。</p>
+      <p>下方路径 A / B 仍是页首交互原型。当前画布见 <a href="#screens">图集 05–14</a>：选中不会发送，追加不会改文档；工具校验通过后直接写入。只有落点不安全，或非空文档上的纯文本回答，才需要人再确认。</p>
       <div class="grid2">
         <div class="card"><h4>路径 A · 问一张图片</h4><p>点击西湖插画 → 追加到对话 → 输入「画里有什么？用一句话描述」→ 发送。左侧回复「青山映着夕阳，一叶小帆驶过湖面，远处的塔掩在岸边树影里。」右侧图片、文字、文件版本完全不变。</p></div>
         <div class="card"><h4>路径 B · 用图片改一句话</h4><p>追加同一张图和「沿着西湖慢慢走一走」→ 确认「局部修改 · 只改 1 处」→「参考图中景物改写」→ 采用「沿湖看青山、帆影与落日」。图片仍在原位，选区外的句号由原文保留。</p></div>
@@ -1912,167 +1912,402 @@ takeDocImage(workId, requestId, handle) → 图片字节
   mark();
   commit('初始样例');
 
-  // Vector UI plates. All copy and geometry below are authored examples, independent of user input.
+  // Plates follow DocList, NewDocDialog, DocCanvas and DocReader.
+  // 01 list  02 create  03 blank  04 applied  05 select  06 refs
+  // 07 pick  08 table   09 image  10 mixed    11 sent    12 prose
+  // 13 review 14 stale  15 history 16 source
   const scenes = [
-    ['文档列表','办公 / 创作','进入办公后只展示当前作品。标题打开正文，右上角新建；返回时保留搜索条件和列表位置。'],
-    ['选择格式','新建文档 · 六种格式','先选格式、填标题，再创建。HTML 默认选中，其他五项展示完整名称与开放状态；取消不创建作品或会话。'],
-    ['空白起稿','第一次打开 · 直接写或让助手起草','正文先获得光标，用户不必启动对话。左栏直接输入写作需求，不提供预设提示按钮；右栏可直接打字或插入配图。'],
-    ['双写工作台','左侧对话 · 右侧渲染编辑','工具栏紧靠纸面，文档标题、保存、历史和导出在顶栏。输入框保持可见，正文与对话独立滚动。'],
-    ['选择图片','选择一张图 · 尚未发送','单击插画显示选框，悬浮条靠近图片上沿。点击「追加到对话」才附加；查看大图和取消都不改变上下文。'],
-    ['图片入框','仅提问 · 发送前确认','缩略图、图号与只读范围同时可见。点缩略图回到图片，× 仅移除引用。首次发送说明会传递图片副本。'],
-    ['看图问答','图片问答 · 正文保持 v3','回答保留在消息中。没有文字目标就没有采用按钮；若要把回答写入文件，还需指定一段文字作为修改目标。'],
-    ['选中原文','渲染态选词 · 句中也可精确定位','这里仅选了首句中的「沿着西湖慢慢走一走」。句首、标点和后一整句都在范围外。支持键盘追加与跨段选取。'],
-    ['图文混合','图片是参考 · 文字是唯一写入目标','图片卡标明只读，文字卡与右侧高亮一一对应。可切换为「仅提问」，不必重新选择图片和文字。'],
-    ['实时起草','生成中 · 右侧预览','左侧可停止，右侧下方展示尚未写入的草稿。此时仍可编辑其他段；停止后已保存正文不变。'],
-    ['局部对照','采用前 · 只比较选中的词句','上方保留真实正文，下方只列原文和建议；整段不重复显示。采用前复核范围、修订与参考图，放弃不会产生版本。'],
-    ['已局部保存','保存成功 · v3 → v4','宿主确认提交后才显示已保存。只有选中文字段变化，图片、句首、句号和后续段落保持不变；可撤销或查看历史。'],
-    ['冲突保护','另一条路径 · 人工先改了原文','同一块的人工输入使旧建议失效，不显示可执行的采用按钮。可复制建议或基于最新原文重新选取，不能自动覆盖。'],
-    ['版本恢复','只读预览 · 恢复为新版本','侧栏列出版本来源与时间，旧版只读。确认恢复后创建 v5，v4 仍可访问；历史消息不会重新发起改写。'],
-    ['导出文件','交付 · 保存独立 HTML','明确导出的是哪个版本、包含哪些资源。默认保留配图，不包含助手消息、引用、修改痕迹和内部标识。'],
-    ['窄屏布局','390 px · 文档和对话之间切换','同一作品的三个滚动位置。文档在上、对话在下；追加后跳至输入框，「查看原文」带回原位置，审阅时不遮挡采用按钮。']
+    ['作品表','办公 / 创作 · 作品列表','目录里「创作」直接挂在「办公」下，不出现渠道名。顶栏标题是创作，主按钮是新建文档。行内是标题、HTML、状态、时间和更多菜单。'],
+    ['新建文档','六种格式 · 只有 HTML 可创建','名称可空。HTML 为已选，说明是可直接编辑、导出；其余五项可见且禁用，文案各自写着二期开放。取消或 Esc 不创建作品。'],
+    ['空白画布','阅读页空态 · 从左侧开口','打开作品后工作室顶栏让位。右侧是同一份渲染页，空文档只显示准备开始创作，不能在纸面上打字。左侧标题是写作助手。'],
+    ['直接成稿','工具写入后整页刷新','校验通过的编辑直接提交。顶栏给出已写入正文和撤销，右侧整页重绘。这一条会留到下一次版本变化。没有采用这一步。'],
+    ['划选文字','阅读页选区 · 浮动条只有追加','划选后浮动条只有添加到对话。此时范围仍是全文，输入框也不会被改写。'],
+    ['引用入框','芯片贴在宿主输入框上方','追加后出现已附引用，可点回原文、移除或清空。范围条改为已引用 1 段。下一条消息才带上它，不会自动发送。'],
+    ['拾取区块','虚线框 · 单击卡片','拾取按下后，悬停出虚线框和类型。单击卡片，浮动条为添加卡片到对话，需要时可升到外层。Esc 退出拾取。'],
+    ['表格范围','单元格、整行、整列或整表','点表格且没有拖选文字时，浮动条给出四种范围。这里选中的是第 2 行，其他格子不变。'],
+    ['点图引用','单击选中 · 双击才看大图','单击图片出现描边和添加到对话。同一张不重复引用，最多 4 张。双击才打开灯箱，可在适应窗口和原始尺寸之间切换。'],
+    ['图文同引','一段文字加一张图','文字芯片和图片芯片同时贴在输入框上，范围条写成已引用 1 段 · 1 图。两者都还没发送。'],
+    ['发送写入','气泡里留下引用芯片','发送后，输入框上方的引用撤下，改在用户气泡开头显示摘录。工具提交成功后再次出现已写入正文，只替换引用到的文字。'],
+    ['待写入','纯文本回答不覆盖现稿','非空文档上的纯文本回答留在对话里。横幅提供写入正文、复制和预览。点写入之前，右侧页面不变。'],
+    ['建议对照','落点不安全 · 尚未写入','右侧上方是建议 · 尚未写入，用删除线对照。左侧底栏是建议待确认、放弃和采用。阅读页正文保持原样。'],
+    ['原文已变化','旧建议不能覆盖新版本','提案的基线版本已经对不上。采用禁用，仍可复制或放弃。预览里仍是当初引用的句子，页面上已是后来的文字。'],
+    ['版本历史','只读预览 · 恢复写成新版本','点顶栏版本号打开。版本横排，选中的一版在下方只读显示。恢复不会把版本号倒退，而是再写一版。'],
+    ['只读源码','源码页与导出是同一份 HTML','切到源码后拾取区块隐藏。这里是渲染结果，图片地址写成 ../assets/，不能改字。导出按钮直接下载该文件，没有导出对话框。']
   ];
   function drawScreen(n) {
     const ink='#18352e', sub='#597169', jade='#11654f', mint='#e1f3ea', edge='#d9e4df', white='#fff', fog='#f4f7f5';
+    const blue='#d6e6fb', amber='#fff0d8', rose='#a63d2f', warn='#8a4b12';
     const r=(x,y,w,h,fill=white,rad=0,stroke='none')=>
       `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${rad}" fill="${fill}" stroke="${stroke}"/>`;
     const t=(x,y,s,size=16,color=ink,weight=400,align='start')=>
       `<text x="${x}" y="${y}" font-size="${size}" font-weight="${weight}" fill="${color}" text-anchor="${align}">${s}</text>`;
-    const lines=(x,y,strings,size=16,color=ink,dy=28)=>strings.map((s,i)=>t(x,y+dy*i,s,size,color)).join('');
-    const btn=(x,y,w,s,active=false,h=38)=>r(x,y,w,h,active?jade:white,9,active?jade:edge)+t(x+w/2,y+h/2+5,s,15,active?white:ink,550,'middle');
-    const chip=(x,y,s,w=64)=>r(x,y,w,26,mint,7)+t(x+w/2,y+18,s,13,jade,600,'middle');
+    const b30=(x,y,w,s,active=false)=>r(x,y,w,30,active?jade:white,8,active?jade:edge)+t(x+w/2,y+20,s,13,active?white:ink,600,'middle');
+    const chip=(x,y,s,w=64)=>r(x,y,w,26,mint,7)+t(x+w/2,y+18,s,12,jade,650,'middle');
     const lake=(x,y,w,h)=>`<svg x="${x}" y="${y}" width="${w}" height="${h}" viewBox="0 0 560 104" preserveAspectRatio="xMidYMid slice"><use href="#land"/></svg>`;
-    const icon=(x,y,s='✧',color=jade)=>r(x,y,32,32,color,9)+t(x+16,y+23,s,20,white,650,'middle');
-    const mask='<rect width="1280" height="800" fill="#0e2822" opacity=".35"/>';
-    const old='沿着西湖慢慢走一走', replacement='沿湖看青山、帆影与落日';
-    const prefix='第一次来杭州，不妨留出半天时间，';
-    const mixed='参考这张图，只改选中的几个字。';
-    const title='西湖漫游手册';
-    const check=n===12 || n===13 || n===15;
-    let svg=r(0,0,1280,800,fog);
-    if(n<=2) {
-      svg+=r(0,0,214,800,white)+r(214,0,1,800,edge)+icon(24,24,'M')+t(68,48,'矩阵工坊',21,jade,650)
-        +t(24,108,'工作空间',14,sub)+t(28,158,'⌄   办公',17,ink,650)
-        +r(18,176,178,40,mint,9)+t(48,202,'创作',16,jade,650)
-        +lines(28,248,['›   自媒体','›   股票','›   电商'],17,ink,54)
-        +t(26,765,'个人工作区',15,sub)
-        +t(258,52,'办公    /    创作',16,sub)+t(258,131,'我的文档',32,ink,700)
-        +btn(1076,93,154,'＋  新建文档',true,46)
-        +r(258,170,354,45,white,10,edge)+t(277,199,'搜索文档标题…',16,sub)+btn(1076,173,154,'最近编辑优先  ⌄')
-        +r(258,246,972,455,white,16,edge);
-      ['文档名称','格式','状态','最近编辑','操作'].forEach((s,i)=>svg+=t([286,656,790,932,1144][i],289,s,15,sub));
-      [title,'产品设计周会纪要','冬日城市散步路线','新同事协作指南','品牌访谈提纲'].forEach((s,i)=>{
-        const y=312+i*76;
-        svg+=r(280,y,928,1,edge)+icon(284,y+21,'H')+t(332,y+44,s,17,ink,550)+chip(654,y+25,'HTML')
-          +t(790,y+44,'已保存',15,jade)+t(932,y+44,['今天 14:30','昨天 10:41','12 月 8 日','12 月 3 日','11 月 29 日'][i],15,sub)+t(1150,y+42,'•••',18,sub);
+    const oldPhrase='沿着西湖慢慢走一走', replacement='沿湖看青山、帆影与落日';
+    const wrap=(body)=>`<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="800" viewBox="0 0 1280 800" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif"><title>${scenes[n-1][1]}</title><defs><g id="land">${art.innerHTML}</g></defs>${body}</svg>`;
+
+    if (n<=2) return wrap(drawList());
+    return wrap(drawCanvas());
+
+    function drawList() {
+      let s=r(0,0,1280,800,fog);
+      s+=r(0,0,232,800,'#f7faf8')+r(231,0,1,800,edge);
+      s+=r(18,22,28,28,jade,8)+t(32,42,'M',15,white,700,'middle');
+      s+=t(54,42,'矩阵工坊',16,jade,700);
+      s+=r(16,62,200,1,edge);
+      s+=t(24,98,'▾',12,sub)+t(44,100,'办公',15,ink,650);
+      s+=r(36,114,180,34,mint,8)+t(52,136,'创作',14,jade,650);
+      s+=t(24,176,'▸',12,sub)+t(44,178,'自媒体',15);
+      s+=t(24,218,'▸',12,sub)+t(44,220,'股票',15);
+      s+=t(24,260,'▸',12,sub)+t(44,262,'电商',15);
+      s+=t(260,52,'创作',26,ink,700)+t(260,78,'办公',13,sub);
+      s+=b30(1064,34,180,'＋  新建文档',true);
+      s+=t(260,132,'我的文档',18,ink,650);
+      s+=r(390,108,250,40,white,10,edge)+t(406,133,'搜索文档',14,sub);
+      s+=b30(656,113,132,'最近编辑 ⌄');
+      const rows=[
+        ['西湖漫游手册','创作中','2026年12月13日 14:30',jade],
+        ['设计周会纪要','待确认','2026年12月12日 10:41',sub],
+        ['冬日城市散步','已交付','2026年12月8日 09:12',sub],
+        ['品牌访谈提纲','待复核','2026年12月3日 16:05',sub]
+      ];
+      rows.forEach((row,i)=>{
+        const y=168+i*76;
+        s+=r(248,y,1000,1,edge);
+        s+=t(260,y+44,row[0],16,ink,650);
+        s+=t(620,y+44,'HTML',13,sub);
+        s+=t(710,y+44,row[1],13,row[3],600);
+        s+=t(820,y+44,row[2],13,sub);
+        s+=t(1188,y+42,'•••',16,sub);
       });
-      if(n===2) {
-        svg+=mask+r(350,90,580,620,white,22)+t(386,148,'新建文档',26,ink,700)+t(876,148,'×',23,sub)
-          +t(386,198,'文档名称',16,ink,600)+r(386,212,508,48,white,9,jade)+t(401,243,title,17)+r(506,224,2,24,jade)
-          +t(386,302,'选择格式',16,ink,600)+t(894,302,'当前仅开放 HTML',14,sub,400,'end');
-        const choices=[['HTML 文档','网页 · 图文双写','H'],['Word 文档','.docx · 二期开放','W'],['PPT 演示','.pptx · 二期开放','P'],['金山文档（AP）','在线 · 二期开放','K'],['飞书在线文档','在线 · 二期开放','F'],['腾讯在线文档','在线 · 二期开放','T']];
-        choices.forEach(([s,d,k],i)=>{
-          const x=386+i%2*260,y=320+Math.floor(i/2)*92;
-          svg+=r(x,y,248,80,i?fog:mint,11,i?edge:jade)+icon(x+13,y+23,k,i?'#93a8a0':jade)
-            +t(x+56,y+33,s,16,i?sub:jade,600)+t(x+56,y+57,d,14,sub)+t(x+217,y+45,i?'○':'◉',20,i?'#90a59e':jade);
-        });
-        svg+=r(386,608,508,1,edge)+btn(650,634,90,'取消')+btn(752,634,142,'创建 HTML',true);
+      if (n===1) {
+        s+=r(1068,214,148,120,'#e4ece8',10)+r(1066,212,148,120,white,10,edge);
+        s+=t(1084,248,'重命名',14)+t(1084,280,'复制',14)+t(1084,312,'删除',14,rose);
       }
-    } else if (n<16) {
-      const blank=n===3, image=[5,6,9,10,11,13].includes(n), range=[8,9,10,11].includes(n);
-      const sent=n>=10 && n<=13, review=n===10 || n===11 || n===13;
-      svg+=r(0,0,1280,72,white)+r(0,72,440,728,white)+r(440,72,840,58,white)
-        +r(0,71,1280,1,edge)+r(439,72,1,728,edge)+r(0,129,1280,1,edge)+r(438,395,4,38,'#a2b9ae',2)
-        +t(22,44,'‹  我的文档',16,sub)+t(145,45,title,22,ink,650)+chip(293,24,'HTML')
-        +t(382,44,'✓ 已保存',15,jade)+btn(787,17,125,'＋ 新建文档')+btn(924,17,116,'历史  v'+(blank?1:check||n===14?4:3))
-        +btn(1052,17,82,'源码')+btn(1146,17,110,'导出  ↓',true)
-        +icon(22,85)+t(67,108,'写作助手',18,ink,650)+t(410,107,n===10?'正在生成…':'●  会话已连接',14,jade,500,'end')
-        +t(467,107,'↶    ↷      │      正文  ⌄      │      B      I      U      │     列表      链接      图片',16,sub)
-        +t(1250,107,'100%  ⌄',15,sub,500,'end');
-      if(blank) {
-        svg+=t(32,210,'想写点什么？',24,ink,650)+lines(32,250,['告诉我主题、读者和语气，','或直接在右侧开始写作。'],17,sub)
-          +r(474,158,772,642,white,10,edge)+r(528,214,2,36,jade)+t(540,241,'开始写作，或请左侧助手起草…',22,'#748881');
-      } else {
-        svg+=r(86,159,326,94,mint,14)+lines(105,194,['帮我写一份西湖半日漫游手册，','适合第一次到杭州的朋友。'])
-          +t(28,296,'✧  Agent',16,jade,650)+lines(28,331,['初稿在右边，从北山街出发，','到孤山喝茶，再沿白堤看日落。']);
-        if(n===7 || sent) {
-          svg+=r(72,390,340,104,mint,13)+lake(88,403,84,44)+t(183,430,sent?'图 1  ·  文字 1 处':'图 1  ·  西湖山水',14,jade)
-            +t(88,477,sent?mixed:'画里有什么？用一句话描述。',16)
-            +t(28,532,'✧  Agent',16,jade,650);
-          if(n===7) svg+=lines(28,567,['青山映着夕阳，一叶小帆驶过湖面，','远处的塔掩在岸边树影里。']);
-          else svg+=lines(28,567,[({10:'正在结合配图起草…',11:'已给出 1 处改写，等你确认。',12:'已更新 1 处，保存为 v4。',13:'原文已变化，旧建议未写入。'})[n],'图片和选区外的内容保持不变。']);
-        } else if(n===6 || n===9) {
-          svg+=t(28,439,'本轮会发送选中图片的副本。',15,sub)+t(28,467,'点击缩略图可以回看原图。',15,sub);
-        }
-        svg+=r(474,158,772,642,white,10,edge)+lake(528,202,664,124)
-          +t(528,384,'西湖半日漫游',32,ink,700)+t(528,436,prefix,18);
-        const phrase=n===12?replacement:n===13?'慢慢走到孤山':old;
-        if(range || check && n!==15) svg+=r(816,413,phrase.length*18,32,n===8?'#cce3ff':n===13?'#fff0d8':mint,4);
-        svg+=t(816,436,phrase+'。',18,n===12?jade:ink)+t(528,472,'一路不赶景点，只看湖光、树影和日落。',18);
-        if(!review) {
-          svg+=t(528,539,'01　从北山街出发',23,ink,650)+lines(528,583,['午后两点，在断桥边往西走。沿街的梧桐把阳光筛成碎片，','湖就在左手边。'],18,ink,34)
-            +t(528,685,'02　孤山喝茶，白堤看晚霞',23,ink,650)+t(528,728,'在孤山找间临湖茶室，点一杯龙井。',18);
-        }
-        if(image) svg+=`<rect x="523" y="197" width="674" height="134" rx="8" fill="none" stroke="${jade}" stroke-width="3"/>`+chip(539,212,n===5?'✓ 已选中':'图 1 · 只读',96);
-        if(n===5 || n===8) {
-          const x=n===5?850:762,y=n===5?143:355;
-          svg+=r(x,y,342,46,ink,11)+t(x+17,y+29,'＋ 追加到对话',16,white,600)+t(x+162,y+29,n===5?'查看大图':'复制选区',15,white)+t(x+300,y+29,'×',21,white);
-        }
-      }
-      const composeY=n===9?506:n===6?558:636;
-      svg+=r(22,composeY,394,778-composeY,white,16,'#99b8ab');
-      if(n===6 || n===9) svg+=r(37,composeY+16,364,56,fog,8)+lake(45,composeY+22,78,44)+t(136,composeY+50,'图 1 · 西湖山水   只读参考',15,jade)+t(374,composeY+50,'×',18,sub);
-      if(n===9) svg+=r(37,590,364,40,mint,7)+t(49,616,'文字 1  「'+old+'」',15,jade)+t(374,616,'×',18,sub);
-      svg+=t(41,681,n===9?mixed:n===6?'画里有什么？用一句话描述。':'输入想法或引用右侧内容…',16,n===6||n===9?ink:sub)
-        +t(41,747,n===9?'局部修改  ⌄   ·   只改 1 处':n===6?'仅提问  ·  不改文档':review?'正在处理本轮建议':'全文  ·  确认后写入',14,sub)
-        +btn(331,722,66,n===10?'停止':'发送',n===6||n===9);
-      if(review) {
-        svg+=r(440,510,840,290,'#f7fcfa',0,edge)+t(479,552,n===13?'原文已变化 · 无法采用':n===10?'同步预览 · 尚未写入':'局部修改 · 1 处',20,n===13?'#924512':jade,650);
-        if(n===10) svg+=lines(479,612,['沿湖看青山、帆影与…','仍可在纸面上编辑，完成后再确认。'],18,sub,49);
-        else svg+=r(479,576,760,49,'#fceee9',7)+t(496,607,(n===13?'当前    慢慢走到孤山':'原文    '+old),17,'#92442f')
-          +r(479,637,760,49,mint,7)+t(496,668,'建议    '+replacement,17,jade)
-          +t(479,748,'参考：图 1  ·  不更改图片',15,sub)
-          +btn(955,722,120,n===13?'复制建议':'放弃')+btn(1088,722,148,n===13?'重新选取':'采用建议',true);
-      }
-      if(n===12) svg+=r(645,713,452,58,ink,12)+t(668,749,'✓   已保存 v4    ·    仅修改了 1 处',17,white)+t(1022,749,'撤销',17,'#adf4ce',650);
-      if(n===14) {
-        svg+=mask+r(220,96,840,610,white,20)+t(254,148,'版本历史',25,ink,650)+t(1004,146,'×',24,sub)
-          +r(250,180,210,490,fog,10)+t(270,227,'v4   当前版本',17,ink,600)+t(270,257,'14:38 · 局部改写',14,sub)
-          +r(260,280,190,83,mint,9)+t(270,311,'v3   插入配图',17,jade,600)+t(270,342,'14:30 · 人工编辑',14,sub)
-          +t(270,413,'v2   采用初稿',17)+t(270,453,'v1   新建',17)
-          +t(505,218,'v3  ·  只读预览',16,sub)+lake(505,246,506,94)+t(505,390,'西湖半日漫游',25,ink,650)
-          +lines(505,440,[prefix,old+'。一路不赶景点，只看湖光、树影和日落。'],17,ink,34)
-          +t(505,578,'恢复会新增 v5，当前版本仍可查看。',15,sub)+btn(730,620,100,'取消')+btn(844,620,166,'恢复为新版本',true);
-      }
-      if(n===15) {
-        svg+=mask+r(354,190,572,420,white,18)+t(392,248,'导出 HTML',25,ink,650)+t(867,246,'×',24,sub)
-          +r(392,286,496,82,fog,10)+icon(409,311,'H')+t(459,319,'西湖漫游手册.html',18,ink,600)+t(459,347,'当前版本 v4  ·  包含 1 张配图',15,sub)
-          +lines(392,419,['✓   独立网页，图片与样式内嵌','✓   不包含聊天、建议与版本记录'],17,jade,38)
-          +btn(632,530,100,'取消')+btn(744,530,144,'下载 HTML',true);
-      }
-    } else {
-      ['01   文档 · 选择图片','02   对话 · 图文引用','03   文档 · 局部审阅'].forEach((label,i)=>{
-        const x=26+416*i;
-        svg+=t(x+6,52,label,20,ink,650)+r(x,80,390,685,white,20,edge)
-          +t(x+18,128,'‹   西湖漫游手册',18,ink,650)+t(x+294,127,'v3    ···',16,sub)
-          +btn(x+16,154,174,'文档',i!==1)+btn(x+200,154,174,'对话',i===1);
-        if(i===1) {
-          svg+=icon(x+22,232)+t(x+66,255,'写作助手',17,ink,650)+lines(x+22,311,['已引用图 1 和一处文字。','只会修改选中文字。'],17)
-            +r(x+15,408,360,324,white,15,jade)+lake(x+31,434,90,54)+t(x+134,468,'图 1 · 只读参考       ×',15,jade)
-            +r(x+31,507,328,44,mint,8)+t(x+43,536,'「'+old+'」       ×',16,jade)
-            +t(x+31,590,mixed,16)+t(x+31,634,'查看原文  ↗',15,jade)+t(x+31,698,'局部修改  ⌄',16)+btn(x+271,674,88,'发送',true);
-        } else {
-          svg+=lake(x+20,224,350,123)+t(x+20,400,'西湖半日漫游',25,ink,650)+t(x+20,450,prefix,17)
-            +r(x+20,466,161,28,mint,4)+t(x+20,487,old+'。',17);
-          if(i===0) svg+=chip(x+29,235,'✓ 已选中',94)+t(x+20,554,'图 1 · 西湖山水',17,jade)+btn(x+20,597,350,'＋ 追加到对话',true,48)+btn(x+20,659,350,'查看大图',false,48);
-          else svg+=r(x+14,525,362,214,fog,14)+t(x+32,565,'仅改 1 处',18,jade,650)+t(x+32,604,'原文   '+old,16,'#92442f')+t(x+32,642,'建议   '+replacement,16,jade)+btn(x+34,674,120,'放弃')+btn(x+166,674,188,'采用建议',true);
-        }
-      });
+      if (n===2) s+=drawDialog();
+      return s;
     }
-    return `<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="800" viewBox="0 0 1280 800" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif"><title>${scenes[n-1][1]}</title><defs><g id="land">${art.innerHTML}</g></defs>${svg}</svg>`;
+    function drawDialog() {
+      const x=330,y=86,w=620,h=600;
+      let s=`<rect width="1280" height="800" fill="#142824" opacity="0.46"/>`;
+      s+=r(x,y,w,h,white,16,edge);
+      s+=t(x+28,y+48,'新建文档',24,ink,700);
+      s+=t(x+28,y+92,'文档名称',14,ink,600);
+      s+=r(x+28,y+104,w-56,46,white,9,jade);
+      s+=t(x+44,y+133,'西湖漫游手册',16)+r(x+196,y+116,2,22,jade);
+      s+=t(x+28,y+186,'文档格式',14,ink,600);
+      const formats=[
+        ['HTML ✓','可直接编辑、导出',true],
+        ['Word（.docx）','二期开放 · Word 文档',false],
+        ['PPT（.pptx）','二期开放 · 演示文稿',false],
+        ['金山文档（AP）','二期开放 · 金山在线编辑',false],
+        ['飞书文档','二期开放 · 飞书在线编辑',false],
+        ['腾讯文档','二期开放 · 腾讯在线编辑',false]
+      ];
+      formats.forEach(([name,hint,on],i)=>{
+        const cx=x+28+(i%2)*292, cy=y+206+Math.floor(i/2)*96;
+        s+=r(cx,cy,276,84,on?mint:fog,10,on?jade:edge);
+        s+=`<circle cx="${cx+22}" cy="${cy+42}" r="7" fill="${on?jade:'none'}" stroke="${on?jade:'#93a39c'}" stroke-width="1.6"/>`;
+        if (on) s+=`<circle cx="${cx+22}" cy="${cy+42}" r="3" fill="${white}"/>`;
+        s+=t(cx+40,cy+34,name,15,on?jade:sub,650);
+        s+=t(cx+40,cy+58,hint,12,sub);
+      });
+      s+=r(x+28,y+508,w-56,1,edge);
+      s+=b30(x+w-248,y+536,96,'取消');
+      s+=b30(x+w-140,y+536,112,'创建 HTML',true);
+      return s;
+    }
+    function drawCanvas() {
+      const saved=n===4||n===11, pending=n===12, review=n===13||n===14, source=n===16, blank=n===3;
+      const rev=n===3?1:(n===11||n===14||n>=15)?3:2;
+      const phrase=n===11||n===15?replacement:n===14?'慢慢走到孤山':oldPhrase;
+      const phraseColor=(n===11||n===15)?jade:ink;
+      const bannerH=(saved?40:0)+(pending?74:0);
+      const bodyY=53+bannerH;
+      const previewH=review?136:0;
+      const pageTop=bodyY+(review?previewH+8:16);
+      const gx=436, gw=808;
+      const imgY=pageTop+108, imgH=84;
+      const phraseY=pageTop+250;
+      const cardY=pageTop+352, cardH=60;
+      const tableY=pageTop+484;
+      const actionH=review?48:0;
+      const composeY=800-14-actionH-56;
+      const refItems=n===6?[['#1','沿着西湖慢慢走一走',28]]:n===10?[['#1','沿着西湖慢慢走一走',28],['图 1','西湖山水',40]]:null;
+      const refsH=refItems?36+refItems.length*34:0;
+      const refsY=composeY-8-refsH;
+      let s=r(0,0,1280,800,fog);
+      s+=head(rev,source,n===7,n!==3);
+      if (saved) {
+        s+=r(0,52,1280,40,'#e7f6ef')+r(0,91,1280,1,edge);
+        s+=t(18,77,'已写入正文',14,jade,650)+b30(132,57,64,'撤销');
+      }
+      if (pending) {
+        s+=r(0,52,1280,74,'#e7f6ef')+r(0,125,1280,1,edge);
+        s+=t(18,80,'这条回答留在对话里。要写进正文就点「写入正文」。',14,ink,600);
+        s+=b30(900,62,108,'写入正文',true)+b30(1016,62,64,'复制')+b30(1088,62,36,'×');
+        s+=t(18,112,'▸  查看待写入内容预览（湖风很轻。先别赶路。把日落留在白堤的尽头…）',12,sub);
+      }
+      s+=r(0,bodyY,400,800-bodyY,white);
+      s+=r(408,bodyY,872,800-bodyY,white);
+      s+=r(400,bodyY,1,800-bodyY,edge);
+      s+=r(403,bodyY+220,5,36,'#b7c9c0',3);
+      s+=chatHead(bodyY,n===6||n===10);
+      s+=chatThread(bodyY+56);
+      if (refItems) s+=refsCard(refsY,refItems);
+      s+=composer(composeY,n===6?'把这一句写得更具体。':n===10?'参考这张图，只改选中的这句。':'');
+      if (review) s+=reviewBar(800-actionH,n===14);
+      if (review) s+=previewPane(bodyY,n===14);
+      if (blank) s+=blankPage(pageTop,gx,gw);
+      else if (source) s+=sourcePage(bodyY);
+      else s+=docPage();
+      if (n===5) s+=floatBar(gx+gw-150,phraseY-30,[[ '添加到对话',132,true ]]);
+      if (n===7) s+=floatBar(gx+gw-250,cardY+10,[[ '添加卡片到对话',156,true ],[ '↑ 外层',72,false ]]);
+      if (n===8) s+=floatBar(gx,tableY-58,[[ '添加第 2 行到对话',156,true ],[ '单元格',64,false ],[ '整行',52,'on' ],[ '整列',52,false ],[ '整表',52,false ]]);
+      if (n===9) s+=floatBar(gx+gw-132,imgY+8,[[ '添加到对话',120,true ]]);
+      if (n===15) s+=historyDialog();
+      return s;
+
+      function docPage() {
+        let p=chip(gx,pageTop, 'HTML',52)+t(gx+64,pageTop+18,'约 1 分钟阅读 · 186 字',13,sub);
+        p+=r(gx,pageTop+36,168,28,fog,8,edge)+t(gx+12,pageTop+55,'▸  目录大纲 · 2 节',12,sub);
+        p+=t(gx,pageTop+96,'西湖半日漫游',26,ink,700);
+        p+=lake(gx,imgY,gw,imgH);
+        if (n===9) p+=`<rect x="${gx-3}" y="${imgY-3}" width="${gw+6}" height="${imgH+6}" rx="8" fill="none" stroke="#2563eb" stroke-width="2.5"/>`;
+        if (n===10) p+=`<rect x="${gx-3}" y="${imgY-3}" width="${gw+6}" height="${imgH+6}" rx="8" fill="none" stroke="#d09c2e" stroke-width="2.5"/>`;
+        p+=t(gx,pageTop+220,'第一次来杭州，不妨留出半天时间，',15);
+        const mark=n===5||n===6||n===10||n===13||n===14;
+        const pw=phrase.length*15+10;
+        if (mark) p+=r(gx-4,phraseY-18,pw,26,n===5?blue:n===14?amber:'#d9efe4',4);
+        p+=t(gx,phraseY,phrase+'。',15,phraseColor,(n===11||n===15)?650:450);
+        p+=t(gx+pw+6,phraseY,'一路不赶景点，只看湖光、树影和日落。',15);
+        p+=t(gx,pageTop+292,'从北山街出发',20,ink,650);
+        p+=t(gx,pageTop+320,'午后两点，沿湖往西，湖在左手边。',15);
+        p+=r(gx,cardY,gw,cardH,'#f6fbf8',12,edge);
+        p+=t(gx+16,cardY+26,'孤山茶室',16,ink,650);
+        p+=t(gx+16,cardY+48,'临湖坐下，点一杯龙井。',13,sub);
+        if (n===7) {
+          p+=`<rect x="${gx-3}" y="${cardY-3}" width="${gw+6}" height="${cardH+6}" rx="8" fill="#2563eb" opacity="0.08"/>`;
+          p+=`<rect x="${gx-3}" y="${cardY-3}" width="${gw+6}" height="${cardH+6}" rx="8" fill="none" stroke="#2563eb" stroke-width="2" stroke-dasharray="5 4"/>`;
+          p+=r(gx-3,cardY-24,46,20,'#2563eb',4)+t(gx+20,cardY-10,'卡片',11,white,700,'middle');
+        }
+        p+=tableAt(gx,tableY,Math.min(420,gw),n===8?1:-1);
+        return p;
+      }
+    }
+    function head(rev,source,pick,undo) {
+      const gap=6, specs=[];
+      specs.push(['views',112]);
+      if (!source) specs.push(['pick',108]);
+      if (undo) { specs.push(['undo',32]); specs.push(['redo',32]); }
+      specs.push(['open',136],['ver',48],['zoom',62],['export',64]);
+      const width=specs.reduce((sum,it)=>sum+it[1],0)+gap*(specs.length-1);
+      let x=1216-width;
+      let s=r(0,0,1280,52,white)+r(0,51,1280,1,edge);
+      s+=t(16,32,'←  作品表',14,sub);
+      s+=t(104,33,'西湖漫游手册',16,ink,650);
+      s+=chip(214,13,'HTML',48);
+      s+=`<circle cx="276" cy="26" r="3.5" fill="${jade}"/>`;
+      s+=t(286,31,'已保存',12,sub);
+      for (const [kind,w] of specs) {
+        if (kind==='views') {
+          s+=r(x,11,112,30,'#eef3f0',9,edge);
+          s+=r(source?x+58:x+3,14,50,24,white,7);
+          s+=t(x+28,31,'阅读',12,source?sub:ink,650,'middle');
+          s+=t(x+84,31,'源码',12,source?ink:sub,650,'middle');
+        } else if (kind==='pick') {
+          s+=r(x,11,w,30,pick?mint:white,8,pick?jade:edge);
+          s+=t(x+w/2,31,'⬚ 拾取区块',12,pick?jade:ink,pick?650:550,'middle');
+        } else if (kind==='undo') s+=b30(x,11,w,'↶');
+        else if (kind==='redo') s+=b30(x,11,w,'↷');
+        else if (kind==='open') {
+          s+=r(x,11,w,30,'#e7f3ee',8,'#b7d7cb');
+          s+=t(x+w/2,31,'↗ 在浏览器打开',12,jade,650,'middle');
+        } else if (kind==='ver') s+=b30(x,11,w,'v'+rev);
+        else if (kind==='zoom') s+=b30(x,11,w,'100%');
+        else s+=b30(x,11,w,'导出');
+        x+=w+gap;
+      }
+      return s;
+    }
+    function chatHead(y,active) {
+      const label=n===6?'已引用 1 段':n===10?'已引用 1 段 · 1 图':'全文上下文 · 选中可引用';
+      const w=label.length*11+18, px=300-w;
+      let s=r(0,y,400,42,'#f7faf8')+r(0,y+41,400,1,edge);
+      s+=`<circle cx="18" cy="${y+21}" r="7" fill="${jade}" opacity="0.16"/>`;
+      s+=`<circle cx="18" cy="${y+21}" r="3.5" fill="${jade}"/>`;
+      s+=t(32,y+26,'写作助手',13,ink,650);
+      s+=r(px,y+10,w,22,active?mint:'#eef2f0',11,active?'#b7d7cb':edge);
+      s+=t(px+w/2,y+25,label,11,active?jade:sub,active?650:500,'middle');
+      s+=r(308,y+9,80,24,white,12,edge)+t(348,y+25,'清空上下文',10,sub,550,'middle');
+      return s;
+    }
+    function chatThread(top) {
+      if (n===3) return '';
+      if (n===11) {
+        let s=r(24,top,360,92,mint,12);
+        s+=r(36,top+12,188,24,white,6)+t(46,top+28,'#1  沿着西湖…',12,jade,600);
+        s+=r(232,top+12,132,24,white,6)+t(244,top+28,'图 1  西湖山水',12,jade,600);
+        s+=t(36,top+58,'把这句改得更像画面里的景色。',14);
+        s+=t(24,top+118,'助手',12,jade,700);
+        s+=t(24,top+142,'已按引用改了这一句，其余段落没动。',14);
+        return s;
+      }
+      if (n===12) {
+        let s=bubble(24,top,300,['再用三句话写一段开场。']);
+        s+=t(24,top+78,'助手',12,jade,700);
+        s+=t(24,top+102,'湖风很轻。先别赶路。',14);
+        s+=t(24,top+126,'把日落留在白堤的尽头。',14);
+        return s;
+      }
+      if (n===13) {
+        return t(24,top,'助手',12,jade,700)+t(24,top+26,'这处建议还没写入。',14)+t(24,top+50,'请看右侧对照，确认后再采用。',14);
+      }
+      if (n===14) {
+        return t(24,top,'助手',12,jade,700)+t(24,top+26,'原文已经变了，这条建议不能采用。',14)+t(24,top+50,'可以复制后按现在的句子重写。',14);
+      }
+      let s=bubble(36,top,340,['帮我写一份西湖半日漫游手册，','适合第一次来的朋友。']);
+      s+=t(20,top+96,'助手',12,jade,700);
+      s+=t(20,top+120,'已写好右侧页面：从北山街出发，',14);
+      s+=t(20,top+144,'到孤山喝茶，再沿白堤看日落。',14);
+      return s;
+    }
+    function bubble(x,y,w,lines) {
+      const h=18+lines.length*24;
+      let s=r(x,y,w,h,mint,12);
+      lines.forEach((line,i)=>s+=t(x+14,y+24+i*24,line,14));
+      return s;
+    }
+    function refsCard(y,items) {
+      const h=36+items.length*34;
+      let s=r(12,y,376,h,white,12,'#9dceba');
+      s+=t(24,y+22,`已附 ${items.length} 处引用（下条消息自动携带）`,11,sub);
+      s+=t(348,y+22,'清空',11,sub);
+      items.forEach((item,i)=>{
+        const iy=y+32+i*34;
+        s+=r(24,iy,352,28,white,8,'#b7d7cb');
+        s+=t(34,iy+18,item[0],11,jade,700);
+        s+=t(40+item[2],iy+18,item[1],12,ink);
+        s+=t(356,iy+18,'×',14,sub);
+      });
+      return s;
+    }
+    function composer(y,draft) {
+      let s=r(12,y,376,56,white,12,edge);
+      s+=t(26,y+33,draft,14,draft?ink:'#9aada6');
+      s+=r(318,y+12,58,32,draft?jade:'#eef3f0',8,draft?jade:edge);
+      s+=t(347,y+33,'发送',13,draft?white:sub,650,'middle');
+      return s;
+    }
+    function reviewBar(y,stale) {
+      let s=r(0,y,400,48,mint)+r(0,y,400,1,edge);
+      s+=t(14,y+29,stale?'原文已变化':'建议待确认',13,stale?warn:ink,650);
+      if (stale) {
+        s+=b30(146,y+9,84,'复制建议');
+        s+=b30(236,y+9,64,'放弃');
+        s+=r(306,y+9,80,30,'#e7ece9',8,edge)+t(346,y+29,'采用',13,'#8aa099',650,'middle');
+      } else {
+        s+=b30(250,y+9,64,'放弃');
+        s+=b30(322,y+9,64,'采用',true);
+      }
+      return s;
+    }
+    function previewPane(y,stale) {
+      let s=r(408,y,872,150,'#f7fcfa')+r(408,y+148,872,2,jade);
+      s+=t(432,y+32,'建议 · 尚未写入',16,jade,700);
+      s+=b30(432,y+52,78,'#2 · v2');
+      s+=t(522,y+72,'原文',13,sub);
+      s+=t(566,y+72,oldPhrase,15,rose);
+      s+=r(566,y+66,oldPhrase.length*15,1.5,rose);
+      s+=t(522,y+108,'建议',13,sub);
+      s+=t(566,y+108,replacement,15,jade,650);
+      s+=t(432,y+136,stale?'基线版本已变，采用已停用':'阅读页正文仍是现在这一版',13,sub);
+      return s;
+    }
+    function blankPage(top,x,w) {
+      let s=chip(x,top,'HTML',52)+t(x+64,top+18,'约 1 分钟阅读 · 0 字',13,sub);
+      s+=t(x,top+64,'西湖漫游手册',26,ink,700);
+      const y=top+88;
+      s+=`<rect x="${x}" y="${y}" width="${w}" height="168" rx="16" fill="#f3faf6" stroke="${edge}" stroke-dasharray="6 5"/>`;
+      const cx=x+w/2;
+      s+=t(cx,y+48,'准备开始创作',20,ink,700,'middle');
+      s+=t(cx,y+82,'在左侧向写作助手描述你想生成的文档，',14,sub,400,'middle');
+      s+=t(cx,y+108,'AI 会自动排版出色彩丰富、层次清晰的 HTML 页面。',14,sub,400,'middle');
+      s+=t(cx,y+134,'生成后，选中任意文字即可「添加到对话」继续局部修改。',14,sub,400,'middle');
+      return s;
+    }
+    function sourcePage(top) {
+      const lines=[
+        ['&lt;!doctype html&gt;',sub],
+        ['&lt;title&gt;西湖漫游手册&lt;/title&gt;',ink],
+        ['&lt;header class="doc-meta"&gt;HTML · 约 1 分钟阅读&lt;/header&gt;',sub],
+        ['&lt;h1&gt;西湖半日漫游&lt;/h1&gt;',ink],
+        ['&lt;img src="../assets/8f3c….webp" alt="西湖山水"&gt;',jade],
+        ['&lt;p&gt;第一次来杭州，不妨留出半天时间，',ink],
+        ['沿湖看青山、帆影与落日。&lt;/p&gt;',ink],
+        ['&lt;h2&gt;从北山街出发&lt;/h2&gt;',ink]
+      ];
+      let s=r(408,top,872,800-top,'#f7f8f7');
+      s+=t(436,top+36,'只读 · 与导出同一份渲染结果',13,sub);
+      lines.forEach((line,i)=>{
+        s+=`<text x="436" y="${top+72+i*28}" font-size="14" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="${line[1]}">${line[0]}</text>`;
+      });
+      return s;
+    }
+    function tableAt(x,y,w,hi) {
+      const rh=30, rows=[['时段','地点'],['上午','北山街'],['下午','白堤']];
+      let s=r(x,y,w,rh*3,white,8,edge);
+      rows.forEach((row,i)=>{
+        const ry=y+i*rh;
+        if (i===0) s+=r(x+1,ry+1,w-2,rh-1,fog,6);
+        if (i===hi) s+=r(x+2,ry+2,w-4,rh-3,blue,4);
+        if (i) s+=`<line x1="${x}" y1="${ry}" x2="${x+w}" y2="${ry}" stroke="${edge}"/>`;
+        s+=t(x+16,ry+20,row[0],14,i?ink:sub,i?550:650);
+        s+=t(x+w*0.36,ry+20,row[1],14,i?ink:sub,i?550:650);
+      });
+      return s;
+    }
+    function floatBar(x,y,items) {
+      const gap=4, pad=5;
+      const width=pad*2+items.reduce((sum,it)=>sum+it[1],0)+gap*(items.length-1);
+      let s=r(x,y,width,38,white,10,edge);
+      let cx=x+pad;
+      for (const [label,w,kind] of items) {
+        const on=kind===true||kind==='on';
+        s+=r(cx,y+4,w,30,on?jade:'#eef3f0',7);
+        s+=t(cx+w/2,y+24,label,12,on?white:sub,650,'middle');
+        cx+=w+gap;
+      }
+      return s;
+    }
+    function historyDialog() {
+      const x=250,y=78,w=780,h=640;
+      let s=`<rect width="1280" height="800" fill="#142824" opacity="0.46"/>`;
+      s+=r(x,y,w,h,white,16,edge);
+      s+=t(x+24,y+40,'版本历史',22,ink,700);
+      const vers=[['v3 · agent','12/13 14:41',false],['v2 · agent','12/13 14:30',true],['v1 · human','12/13 14:02',false]];
+      vers.forEach((v,i)=>{
+        const vx=x+24+i*184;
+        s+=r(vx,y+64,172,58,v[2]?mint:white,8,v[2]?jade:edge);
+        s+=t(vx+12,y+88,v[0],14,v[2]?jade:ink,650);
+        s+=t(vx+12,y+110,v[1],12,sub);
+      });
+      s+=r(x+24,y+142,w-48,360,fog,12);
+      s+=t(x+44,y+176,'v2 · 只读',13,sub);
+      s+=lake(x+44,y+196,w-88,86);
+      s+=t(x+44,y+314,'西湖半日漫游',20,ink,650);
+      s+=t(x+44,y+348,'第一次来杭州，不妨留出半天时间，',14);
+      s+=t(x+44,y+374,oldPhrase+'。',14);
+      s+=t(x+44,y+408,'从北山街出发',16,ink,650);
+      s+=b30(x+w-292,y+560,88,'关闭');
+      s+=b30(x+w-192,y+560,160,'恢复为新版本',true);
+      return s;
+    }
   }
   const gallery=$('plates'), zoom=$('plate-zoom');
   const number=i=>String(i+1).padStart(2,'0');
-  let current=1, all=false;
+  let current=0, all=false;
   const cards=scenes.map(([short,title,description],i)=>{
     const figure=node('figure',undefined,'plate');
     const src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(drawScreen(i+1));

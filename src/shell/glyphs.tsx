@@ -35,10 +35,12 @@ const FILLED: Partial<Record<GlyphName, ReactNode>> = {
   ),
   stock: (
     <>
-      <path opacity="0.4" d="M4.15 4.3h1.6V18.2h14.2v1.6H4.15Z" />
-      <path opacity="0.28" d="M7.3 17.5 10.7 12.6 13.4 14.7 19.1 8.3v9.2H7.3Z" />
-      <path fill="none" stroke="currentColor" strokeWidth="2.05" strokeLinecap="round" strokeLinejoin="round" d="M7.3 17.2 10.7 12.6 13.4 14.7 19.1 8.3" />
-      <circle cx="19.1" cy="8.3" r="1.5" />
+      <rect x="5.62" y="9.15" width="1.16" height="9.7" rx="0.58" />
+      <rect x="4.25" y="11.7" width="3.9" height="4.65" rx="0.55" />
+      <rect x="11.42" y="3.7" width="1.16" height="15.9" rx="0.58" />
+      <rect x="10.05" y="6.85" width="3.9" height="7.05" rx="0.55" />
+      <rect x="17.22" y="5.85" width="1.16" height="10.35" rx="0.58" />
+      <rect x="15.85" y="8.3" width="3.9" height="4.8" rx="0.55" />
     </>
   ),
   office: (
