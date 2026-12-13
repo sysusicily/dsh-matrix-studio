@@ -18,6 +18,7 @@
  * `output` that can render one value — the shape below.
  */
 import { type Proposal } from '../shared/doc.js';
+import type { DocStore } from './doc-store.js';
 /** The model-facing name of the HTML document tool. */
 export declare const HTML_TOOL_NAME = "matrix_studio_edit_doc";
 /** Why a proposal could not be produced, in words the model can act on. */
@@ -56,21 +57,18 @@ export interface HostToolDefinition {
  * hosts, media players, and event-handler or `javascript:` attributes.
  */
 export declare const HTML_VOCABULARY: string;
-/**
- * Validate one tool call as a proposal.
- * @param input - model-supplied arguments.
- * @returns the proposal, unchanged.
- * @throws DocProposalError when the arguments are not a complete proposal.
- */
 export declare function proposeDocEdit(input: unknown): Proposal;
 /** One rendered line per proposal, so the transcript reads like an answer. */
-export declare function describeProposal(proposal: Proposal): string;
+export declare function describeProposal(proposal: Proposal & {
+    applied?: boolean;
+    revision?: number;
+}): string;
 /**
- * Tool definition for an HTML document conversation.
- *
- * `parameters` goes to the model as JSON Schema. `output.render` is the line the
- * user reads, and `presentationMeta` carries the machine-readable proposal so
- * the canvas applies it without scraping prose.
+ * Build the tool definition for an HTML document conversation.
+ * When `docs` is supplied, `execute()` validates, imports images, and commits
+ * directly in `DocStore` (`author: 'agent'`), returning actionable errors in
+ * the same turn so the model can self-repair.
  */
+export declare function createDocToolDefinition(docs?: DocStore): HostToolDefinition;
 export declare const DOC_TOOL_DEFINITION: HostToolDefinition;
 //# sourceMappingURL=doc-tool.d.ts.map

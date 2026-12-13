@@ -19,6 +19,8 @@ export type LatestWrite = {
     kind: 'proposal';
     key: string;
     proposal: Proposal;
+    applied?: boolean;
+    revision?: number;
 } | {
     kind: 'answer';
     key: string;

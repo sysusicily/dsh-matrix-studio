@@ -32,14 +32,30 @@ export interface DocDocument {
   schemaVersion: 1; workId: string; format: DocFormat; lang: string
   revision: number; epoch: number; blocks: DocBlock[]; updatedAt: string
 }
+export type TableScope = 'cell' | 'row' | 'col' | 'table'
+export interface ElementLocator {
+  path: number[]
+  tag: string
+}
+export interface TableLocator {
+  scope: TableScope
+  rowIndex?: number
+  colIndex?: number
+  rowCount?: number
+  colCount?: number
+  tablePath?: number[]
+}
 export interface Anchor {
   rangeId: string; blockId: string; leafId: string; baseRevision: number
   start: number; end: number; quote: string; html?: string
+  domPath?: ElementLocator
+  table?: TableLocator
 }
 export interface ImageRef {
   refId: string; ordinal: number; blockId: string; baseRevision: number
   assetId: string; sha256: string; mime: 'image/png' | 'image/jpeg' | 'image/webp'
   width: number; height: number; alt: string
+  domPath?: ElementLocator
 }
 export type DocAsset = Omit<ImageRef, 'refId' | 'ordinal' | 'blockId' | 'baseRevision'>
 export type DocVersion = { revision: number; updatedAt: string; author: DocAuthor; source: string }
@@ -53,11 +69,25 @@ export type Scope = { mode: 'ask'; selection: DocSelection }
 export interface TurnContext {
   workId: string; sessionId: string; requestId: string; scope: Scope
 }
+export interface ReplaceEdit {
+  target?: number
+  text?: string
+  html?: string
+  cells?: string[]
+  imageSrc?: string
+  alt?: string
+  caption?: string
+}
 export type Proposal =
   | { kind: 'ranges'; requestId: string; edits: Array<{
       rangeId: string; baseRevision: number; replacementText: string
     }> }
+  | { kind: 'blocks'; requestId: string; blocks: Array<{
+      blockId: string; baseRevision: number; html: string
+    }> }
   | { kind: 'document'; requestId: string; baseDocRevision: number; html: string }
+  | { mode: 'replace'; requestId?: string; edits: ReplaceEdit[] }
+  | { mode: 'regenerate'; requestId?: string; reason: string; html: string }
 export type DocPatch = { turn: TurnContext; proposal: Proposal; opId: string }
 export type DocEdit = {
   opId: string; epoch: number; baseDocRevision: number
@@ -145,6 +175,51 @@ export function fenceProposal(text: string): Proposal | null {
   try { return parseProposal(JSON.parse(body)) } catch { return null }
 }
 
+function parseReplaceEdit(raw: unknown): ReplaceEdit | null {
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const obj = raw as Record<string, unknown>
+  const allowed = new Set(['target', 'text', 'html', 'cells', 'imageSrc', 'alt', 'caption'])
+  for (const k of Object.keys(obj)) if (!allowed.has(k)) return null
+  const out: ReplaceEdit = {}
+  if (obj.target !== undefined) {
+    if (!isRevision(obj.target)) return null
+    out.target = obj.target
+  }
+  if (obj.text !== undefined) {
+    if (typeof obj.text !== 'string' || !fits(obj.text, BLOCK_BYTES) || /[\0\p{Cs}]/u.test(obj.text)) return null
+    out.text = obj.text
+  }
+  if (obj.html !== undefined) {
+    if (typeof obj.html !== 'string' || !fits(obj.html, BLOCK_BYTES) || !obj.html.trim() || /[\0\p{Cs}]/u.test(obj.html)) return null
+    out.html = obj.html
+  }
+  if (obj.cells !== undefined) {
+    if (!Array.isArray(obj.cells) || obj.cells.length === 0 || obj.cells.length > 500) return null
+    const cells: string[] = []
+    for (const c of obj.cells) {
+      if (typeof c !== 'string' || !fits(c, BLOCK_BYTES) || /[\0\p{Cs}]/u.test(c)) return null
+      cells.push(c)
+    }
+    out.cells = cells
+  }
+  if (obj.imageSrc !== undefined) {
+    if (typeof obj.imageSrc !== 'string' || !obj.imageSrc.trim() || obj.imageSrc.length > 12 * 1024 * 1024 || /[\0\p{Cs}]/u.test(obj.imageSrc)) return null
+    out.imageSrc = obj.imageSrc.trim()
+  }
+  if (obj.alt !== undefined) {
+    if (typeof obj.alt !== 'string' || !fits(obj.alt, 4096) || /[\0\p{Cs}]/u.test(obj.alt)) return null
+    out.alt = obj.alt
+  }
+  if (obj.caption !== undefined) {
+    if (typeof obj.caption !== 'string' || !fits(obj.caption, 4096) || /[\0\p{Cs}]/u.test(obj.caption)) return null
+    out.caption = obj.caption
+  }
+  const hasPayload = out.text !== undefined || out.html !== undefined || out.cells !== undefined
+    || out.imageSrc !== undefined || out.alt !== undefined || out.caption !== undefined
+  if (!hasPayload) return null
+  return out
+}
+
 /** Only a complete tool payload or a standalone fallback fence can become a proposal. */
 export function parseProposal(value: unknown): Proposal | null {
   if (typeof value === 'string') {
@@ -153,11 +228,68 @@ export function parseProposal(value: unknown): Proposal | null {
     if (!fence) return null
     try { value = JSON.parse(fence[1]) } catch { return null }
   }
+  if (value !== null && typeof value === 'object' && !Array.isArray(value) && 'mode' in value) {
+    const obj = value as Record<string, unknown>
+    const requestId = obj.requestId
+    if (requestId !== undefined && !isDocId(requestId)) return null
+    if (obj.mode === 'regenerate') {
+      const allowed = new Set(['mode', 'requestId', 'reason', 'html'])
+      for (const k of Object.keys(obj)) if (!allowed.has(k)) return null
+      if (typeof obj.reason !== 'string' || !obj.reason.trim() || !fits(obj.reason, 2000)) return null
+      if (typeof obj.html !== 'string' || !fits(obj.html, DOC_BYTES) || !obj.html.trim()) return null
+      return {
+        mode: 'regenerate',
+        ...(requestId !== undefined ? { requestId } : {}),
+        reason: obj.reason.trim(),
+        html: obj.html,
+      }
+    }
+    if (obj.mode === 'replace') {
+      if (Array.isArray(obj.edits)) {
+        const allowed = new Set(['mode', 'requestId', 'edits'])
+        for (const k of Object.keys(obj)) if (!allowed.has(k)) return null
+        if (!obj.edits.length || obj.edits.length > 50) return null
+        const edits: ReplaceEdit[] = []
+        const seenTargets = new Set<number>()
+        for (const item of obj.edits) {
+          const parsed = parseReplaceEdit(item)
+          if (!parsed) return null
+          if (parsed.target !== undefined) {
+            if (seenTargets.has(parsed.target)) return null
+            seenTargets.add(parsed.target)
+          }
+          edits.push(parsed)
+        }
+        return { mode: 'replace', ...(requestId !== undefined ? { requestId } : {}), edits }
+      }
+      // Single-target shorthand: { mode: 'replace', html/text/cells/imageSrc, ... }
+      const { mode: _m, requestId: _r, ...rest } = obj
+      const single = parseReplaceEdit(rest)
+      if (!single) return null
+      return { mode: 'replace', ...(requestId !== undefined ? { requestId } : {}), edits: [single] }
+    }
+    return null
+  }
   if (exact(value, ['kind', 'requestId', 'baseDocRevision', 'html'])) {
     const { kind, requestId, baseDocRevision, html } = value
     if (kind !== 'document' || !isDocId(requestId) || !isRevision(baseDocRevision)
       || typeof html !== 'string' || !fits(html, DOC_BYTES) || !html.trim()) return null
     return { kind, requestId, baseDocRevision, html }
+  }
+  if (exact(value, ['kind', 'requestId', 'blocks'])) {
+    const { kind, requestId, blocks } = value
+    if (kind !== 'blocks' || !isDocId(requestId) || !Array.isArray(blocks) || !blocks.length || blocks.length > 50) return null
+    const result: Extract<Proposal, { kind: 'blocks' }> = { kind, requestId, blocks: [] }
+    const ids = new Set<string>()
+    for (const item of blocks) {
+      if (!exact(item, ['blockId', 'baseRevision', 'html'])) return null
+      const { blockId, baseRevision, html } = item
+      if (!isDocId(blockId) || ids.has(blockId) || !isRevision(baseRevision)
+        || typeof html !== 'string' || !fits(html, BLOCK_BYTES) || !html.trim()) return null
+      ids.add(blockId)
+      result.blocks.push({ blockId, baseRevision, html })
+    }
+    return result
   }
   if (!exact(value, ['kind', 'requestId', 'edits'])) return null
   const { kind, requestId, edits } = value
@@ -187,7 +319,39 @@ export interface Outline {
 }
 
 function blockWords(body: Body): string {
+  if (body.kind === 'html') {
+    return body.html
+      .replace(/<style(?:\s[^>]*)?>[\s\S]*?<\/style\s*>/gi, ' ')
+      .replace(/<[^>]+>/g, ' ')
+  }
   return leaves(body).map(leafText).join(' ')
+}
+
+function escapeBrief(text: string): string {
+  return text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
+}
+
+/** Compact HTML snapshot of a quoted block so the model can patch it cleanly via `kind="blocks"`. */
+function blockSourceHtml(block: DocBlock): string {
+  switch (block.kind) {
+    case 'html': return block.html
+    case 'hr': return '<hr>'
+    case 'paragraph': return `<p>${escapeBrief(leafText(block.leaf))}</p>`
+    case 'heading': return `<h${block.level}>${escapeBrief(leafText(block.leaf))}</h${block.level}>`
+    case 'quote': return `<blockquote>${escapeBrief(leafText(block.leaf))}</blockquote>`
+    case 'code': return `<pre><code>${escapeBrief(leafText(block.leaf))}</code></pre>`
+    case 'list': {
+      const tag = block.ordered ? 'ol' : 'ul'
+      return `<${tag}>${block.items.map(i => `<li>${escapeBrief(leafText(i))}</li>`).join('')}</${tag}>`
+    }
+    case 'table':
+      return '<table>' + block.rows.map((row, r) => {
+        const tag = block.headers && !r ? 'th' : 'td'
+        return `<tr>${row.map(c => `<${tag}>${escapeBrief(leafText(c))}</${tag}>`).join('')}</tr>`
+      }).join('') + '</table>'
+    case 'image':
+      return `<figure><img alt="${escapeBrief(block.alt)}"><figcaption>${escapeBrief(leafText(block.caption))}</figcaption></figure>`
+  }
 }
 
 /** One rendered outline line for a block. */
@@ -248,31 +412,163 @@ const LOCAL_OUTLINE_LIMIT = 2400
  * @param tool - tool name the model must call to write back.
  * @returns the context block, starting with {@link DOC_CONTEXT_MARKER}.
  */
+/** Extract read-only `<style>` rules across the document so local edits match existing classes and tokens. */
+export function documentStyleSummary(doc: DocDocument, limit = 4000): string {
+  const parts: string[] = []
+  let used = 0
+  for (const block of doc.blocks) {
+    if (block.kind !== 'html') continue
+    for (const match of block.html.matchAll(/<style(?:\s[^>]*)?>([\s\S]*?)<\/style\s*>/gi)) {
+      const css = (match[1] ?? '').trim()
+      if (!css) continue
+      const remaining = limit - used
+      if (remaining <= 0) return parts.join('\n')
+      if (css.length <= remaining) {
+        parts.push(css)
+        used += css.length + 1
+      } else {
+        parts.push(`${css.slice(0, remaining)}\n/* ...truncated */`)
+        return parts.join('\n')
+      }
+    }
+  }
+  return parts.join('\n')
+}
+
+/** One numbered target in a selection turn, shared between context builder and host executor. */
+export type FrozenTarget =
+  | { target: number; kind: 'range'; anchor: Anchor }
+  | { target: number; kind: 'image'; image: ImageRef }
+
+/** Deterministic 1-based target list for a selection: ranges first, then images. */
+export function selectionTargets(selection: DocSelection): FrozenTarget[] {
+  const out: FrozenTarget[] = []
+  for (const anchor of selection.ranges) {
+    out.push({ target: out.length + 1, kind: 'range', anchor })
+  }
+  for (const image of selection.images) {
+    out.push({ target: out.length + 1, kind: 'image', image })
+  }
+  return out
+}
+
+function parentShellSummary(block: DocBlock | undefined): string | undefined {
+  if (!block || block.kind !== 'html') return undefined
+  const match = /^<([a-z][a-z0-9-]*)([^>]*)>/i.exec(block.html.trim())
+  if (!match) return undefined
+  const tag = match[1]!.toLowerCase()
+  const attrs = match[2] ?? ''
+  const cls = /\bclass="([^"]*)"/i.exec(attrs)?.[1]
+  return cls ? `<${tag} class="${cls}">` : `<${tag}>`
+}
+
+function targetKindLabel(item: FrozenTarget, block: DocBlock | undefined): string {
+  if (item.kind === 'image') return 'image'
+  const a = item.anchor
+  if (a.table) return `table-${a.table.scope}`
+  if (a.domPath) return 'element'
+  if (block?.kind === 'table' && a.leafId === block.id) return 'table'
+  if (block?.kind === 'html' && (a.html !== undefined || a.leafId === block.id)) return 'element'
+  return 'text'
+}
+
 export function docContextText(turn: TurnContext, doc: DocDocument | undefined, tool = DOC_TOOL_NAME): string {
   const scope = turn.scope
   const selection = scope.mode === 'document' ? undefined : scope.selection
-  const anchors = selection?.ranges.map(({ rangeId, blockId, leafId, baseRevision, start, end, quote }) =>
-    ({ rangeId, blockId, leafId, baseRevision, start, end, quote })) ?? []
-  const images = selection?.images.map(({ refId, ordinal, blockId, baseRevision }) =>
-    ({ refId, ordinal, blockId, baseRevision })) ?? []
+  const anchors = selection?.ranges.map(({ rangeId, blockId, leafId, baseRevision, start, end, quote, domPath, table }) => ({
+    rangeId, blockId, leafId, baseRevision, start, end, quote,
+    ...(domPath ? { domPath } : {}),
+    ...(table ? { table } : {}),
+  })) ?? []
+  const images = selection?.images.map(({ refId, ordinal, blockId, baseRevision, assetId, alt, width, height, domPath }) => ({
+    refId, ordinal, blockId, baseRevision, assetId, alt, width, height,
+    ...(domPath ? { domPath } : {}),
+  })) ?? []
   const mode = scope.mode === 'document' ? `document v${scope.baseDocRevision}` : scope.mode
+  const targets = selection ? selectionTargets(selection) : []
+  const hasLocalTargets = scope.mode === 'ranges' && targets.length > 0
+  const hasTableCol = targets.some(item => item.kind === 'range' && item.anchor.table?.scope === 'col')
+  const hasImageTarget = targets.some(item => item.kind === 'image')
+  const replaceExample = hasLocalTargets
+    ? JSON.stringify({
+      mode: 'replace',
+      edits: targets.map(item => {
+        if (item.kind === 'image') {
+          return { target: item.target, imageSrc: '<新图片本地路径或 data:image/*>', alt: item.image.alt || '图片描述' }
+        }
+        if (item.anchor.table?.scope === 'col') {
+          return { target: item.target, cells: ['<该列第1个单元格内容>', '<该列第2个单元格内容>'] }
+        }
+        const block = doc?.blocks.find(b => b.id === item.anchor.blockId)
+        const kind = targetKindLabel(item, block)
+        if (kind === 'text') {
+          return { target: item.target, text: '<替换后的纯文本（若需样式改传 html）>' }
+        }
+        return { target: item.target, html: '<更新后的该目标 HTML>' }
+      }),
+    })
+    : ''
   const shape = scope.mode === 'document'
     ? JSON.stringify({ kind: 'document', requestId: turn.requestId, baseDocRevision: scope.baseDocRevision, html: '<完整 HTML 正文>' })
-    : JSON.stringify({ kind: 'ranges', requestId: turn.requestId,
-      edits: anchors.map(anchor => ({ rangeId: anchor.rangeId, baseRevision: anchor.baseRevision, replacementText: '替换文本' })) })
+    : replaceExample
   const lines = [
     DOC_CONTEXT_MARKER,
-    JSON.stringify({ requestId: turn.requestId, scope: mode, ranges: anchors, images }),
+    JSON.stringify({
+      requestId: turn.requestId,
+      scope: mode,
+      ...(scope.mode === 'document' && doc !== undefined ? { baseDocRevision: doc.revision } : {}),
+      ranges: anchors,
+      images,
+    }),
   ]
   if (scope.mode !== 'ask' && doc !== undefined) {
-    const priority = new Set(anchors.map(anchor => anchor.blockId))
+    const priority = new Set([...anchors.map(anchor => anchor.blockId), ...images.map(image => image.blockId)])
     const outline = documentOutline(doc, scope.mode === 'document' ? undefined : LOCAL_OUTLINE_LIMIT, priority)
     lines.push(`【当前正文 · 只读，共 ${doc.blocks.length} 段${outline.truncated ? '，已截断' : ''}】`, outline.text)
+    if (hasLocalTargets) {
+      const targetDetails = targets.map(item => {
+        if (item.kind === 'image') {
+          const block = doc.blocks.find(b => b.id === item.image.blockId)
+          const parentShell = parentShellSummary(block)
+          return JSON.stringify({
+            target: item.target,
+            type: 'image',
+            blockId: item.image.blockId,
+            assetId: item.image.assetId,
+            alt: item.image.alt,
+            width: item.image.width,
+            height: item.image.height,
+            ...(parentShell ? { parent: parentShell } : {}),
+          })
+        }
+        const a = item.anchor
+        const block = doc.blocks.find(b => b.id === a.blockId)
+        const type = targetKindLabel(item, block)
+        const parentShell = a.domPath ? parentShellSummary(block) : undefined
+        const sourceHtml = (a.domPath !== undefined || a.table !== undefined) && a.html !== undefined
+          ? a.html.slice(0, 16000)
+          : (block ? blockSourceHtml(block).slice(0, 16000) : '')
+        return JSON.stringify({
+          target: item.target,
+          type,
+          blockId: a.blockId,
+          ...(parentShell ? { parent: parentShell } : {}),
+          ...(a.table ? { table: a.table } : {}),
+          quote: a.quote.slice(0, 400),
+          html: sourceHtml,
+        })
+      })
+      lines.push('【被引用目标明细 · 仅修改下列 target，非调整区严禁改动】', targetDetails.join('\n'))
+      const styleCss = documentStyleSummary(doc)
+      if (styleCss) {
+        lines.push('【当前文档全局样式 · 只读参考，请复用已有 class/变量，勿覆盖全局 body/html/.doc-sheet】', styleCss)
+      }
+    }
   }
   if (scope.mode === 'ask') {
     lines.push('【要求】只回答问题，不要提出编辑。')
   } else {
-    lines.push(`【要求】需要改正文时，只调用一次「${tool}」，参数为：${shape}。`
+    lines.push(`【要求】需要改正文时，调用「${tool}」，参数为：${shape}。`
       // A host without a tool registry still reads the answer, so the fence is
       // the only path a write can take there.
       + '工具不可用时只输出一个 ```doc-edit-v1 围栏，内含该 JSON。')
@@ -281,8 +577,16 @@ export function docContextText(turn: TurnContext, doc: DocDocument | undefined, 
       lines.push(`【自检】若「${tool}」返回【HTML 预校验未通过】错误，请勿直接结束回复，必须根据错误列表自动修复 HTML/CSS 后重新调用「${tool}」直到通过。`)
       lines.push('【格式】不要在回复里粘贴 HTML 全文，用一两句话说明改了什么即可。')
     } else {
-      lines.push('【范围】只改引用，每个 rangeId 恰好一次，沿用 baseRevision；纯文本不换行，空串表示删除。')
-      lines.push('【格式】调用工具后用一两句话向用户说明改了什么即可，不要在回复正文里粘贴原始 JSON。')
+      lines.push('【精准局部改写】默认使用 mode="replace" 按 target 序号精准替换目标区域，无需抄写 blockId/requestId/版本号；非调整区由系统物理锁定，绝不会被误改或丢失。')
+      if (hasTableCol) {
+        lines.push('【表格列改写】表格整列目标请传 cells 数组（与该列原有单元格数量严格一致），逐行替换该列单元格内容。')
+      }
+      if (hasImageTarget) {
+        lines.push('【图片替换】图片目标若需重新生成配图，请先生成新图片再将本地图片路径或 data:image/* 传入 imageSrc（也可用 html 传内联 <svg>）。')
+      }
+      lines.push('【兜底重生成】仅当局部替换确实无法完成（如必须重构全局多栏布局或整篇风格）时，才允许使用 mode="regenerate"（必填 reason 说明原因与完整 html；已有托管图片可用 asset:<assetId> 保留，且非调整区内容严禁丢失或擅自修改）。')
+      lines.push(`【自检】若「${tool}」返回校验错误，请根据报错自动修复后重新调用「${tool}」直到通过。`)
+      lines.push('【格式】调用工具后用一两句话向用户说明改了什么即可，不要在回复正文里粘贴原始 HTML 或 JSON。')
     }
   }
   return lines.join('\n')

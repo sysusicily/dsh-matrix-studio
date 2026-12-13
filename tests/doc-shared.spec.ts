@@ -55,6 +55,14 @@ describe('document whitelist', () => {
     expect(changes).toHaveLength(1)
     expect(renderBody(changes[0]!.body)).toContain('断桥残雪')
     expect(renderBody(changes[0]!.body)).toContain('class="hero theme-sunset"')
+    // Spanning multiple cards with plain-text ranges must be refused so cards are never hollowed into empty shells.
+    const [stats] = parseHtml('<div class="stats"><div class="stat">4类检查项</div><div class="stat">3种结论</div></div>')
+    const statsDoc = documentOf(stats)
+    const multi: DocSelection = {
+      id: docId(), workId: statsDoc.workId, epoch: statsDoc.epoch, revisionSnapshot: statsDoc.revision, createdAt: now, images: [],
+      ranges: [{ rangeId: 'r0', blockId: 'b0', leafId: 'b0', baseRevision: 3, start: 0, end: 9, quote: '4类检查项3种结论' }],
+    }
+    expect(() => applyRanges(statsDoc, multi, edits('合并文本'))).toThrow('invalid')
   })
   it('round trips semantic blocks, inline code, links, escaping, breaks and indentation', () => {
     const html = '<h3>标题</h3><blockquote><u>引</u><s>用</s></blockquote><pre><code>  a\n b</code></pre>' +

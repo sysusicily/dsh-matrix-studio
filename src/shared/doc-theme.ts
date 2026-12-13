@@ -130,6 +130,101 @@ export function isSafeCss(raw: string, inline = false): boolean {
   return true
 }
 
+const FORBIDDEN_GLOBAL_SELECTOR = /^(?:html|body|:root|\*|\.doc-sheet|\.doc-shell|\.doc-meta|\.doc-toc|\.doc-content)(?:[\s.:#\[>+~]|$)/i
+
+/**
+ * Scope every CSS rule in a local `<style>` fragment under `scopeSelector`
+ * (e.g. `[data-block="blk-1"]`), rejecting global selectors that could leak
+ * into non-adjusted areas of the document.
+ */
+export function scopeBlockCss(
+  rawCss: string,
+  scopeSelector: string,
+): { ok: true; css: string } | { ok: false; reason: string } {
+  const cleaned = sanitizeCss(rawCss, false).replace(/\/\*[\s\S]*?\*\//g, '')
+  if (!cleaned.trim()) return { ok: true, css: '' }
+
+  function rewriteBlock(input: string): { ok: true; out: string } | { ok: false; reason: string } {
+    let i = 0
+    const len = input.length
+    const parts: string[] = []
+    while (i < len) {
+      while (i < len && /\s/.test(input[i]!)) i++
+      if (i >= len) break
+      const headerStart = i
+      let inStr: string | null = null
+      while (i < len) {
+        const ch = input[i]!
+        if (inStr) {
+          if (ch === '\\') i += 2
+          else { if (ch === inStr) inStr = null; i++ }
+          continue
+        }
+        if (ch === '"' || ch === "'") { inStr = ch; i++; continue }
+        if (ch === '{' || ch === ';') break
+        i++
+      }
+      const header = input.slice(headerStart, i).trim()
+      if (i >= len || input[i] === ';') {
+        if (header) parts.push(`${header};`)
+        i++
+        continue
+      }
+      // Find matching '}'
+      const bodyStart = i + 1
+      let depth = 1
+      i = bodyStart
+      inStr = null
+      while (i < len && depth > 0) {
+        const ch = input[i]!
+        if (inStr) {
+          if (ch === '\\') i += 2
+          else { if (ch === inStr) inStr = null; i++ }
+          continue
+        }
+        if (ch === '"' || ch === "'") { inStr = ch; i++; continue }
+        if (ch === '{') depth++
+        else if (ch === '}') depth--
+        i++
+      }
+      if (depth !== 0) {
+        return { ok: false, reason: '局部 <style> 中的花括号 { } 未正确闭合，请修复 CSS 语法。' }
+      }
+      const body = input.slice(bodyStart, i - 1).trim()
+      if (header.startsWith('@')) {
+        if (/^@(?:media|supports|container)\b/i.test(header)) {
+          const inner = rewriteBlock(body)
+          if (!inner.ok) return inner
+          parts.push(`${header}{${inner.out}}`)
+        } else if (/^@(?:-webkit-)?keyframes\b/i.test(header)) {
+          parts.push(`${header}{${body}}`)
+        } else {
+          return { ok: false, reason: `局部 <style> 不支持全局规则 ${header.split(/\s/)[0]}，请改用普通选择器或行内 style。` }
+        }
+        continue
+      }
+      const selectors = header.split(',').map(s => s.trim()).filter(Boolean)
+      const scoped: string[] = []
+      for (const sel of selectors) {
+        if (FORBIDDEN_GLOBAL_SELECTOR.test(sel)) {
+          return {
+            ok: false,
+            reason: `局部 <style> 禁止覆盖全局选择器「${sel}」（会影响非调整区排版），请改用局部 class 或行内 style。`,
+          }
+        }
+        if (sel.startsWith(scopeSelector)) scoped.push(sel)
+        else scoped.push(`${scopeSelector} ${sel}`)
+      }
+      if (scoped.length > 0) parts.push(`${scoped.join(',')}{${body}}`)
+    }
+    return { ok: true, out: parts.join('\n') }
+  }
+
+  const res = rewriteBlock(cleaned)
+  if (!res.ok) return res
+  return { ok: true, css: res.out }
+}
+
 /**
  * The palette one document asks for: the first `theme-*` token in its markup.
  * @param html - concatenated stored fragments.
@@ -281,11 +376,12 @@ export function componentCss(scope = ''): string {
 
     // Stats.
     r('.stats', 'display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,140px),1fr));gap:12px;margin:1.5em 0'),
-    r('.stat', `margin:0;padding:1em 1.15em;border-radius:16px;border:1px solid color-mix(in srgb,${tone} 22%,var(--doc-line));`
+    r('.stats > *', 'min-width:0;overflow-wrap:anywhere'),
+    r('.stat', `margin:0;min-width:0;overflow-wrap:anywhere;padding:1em 1.15em;border-radius:16px;border:1px solid color-mix(in srgb,${tone} 22%,var(--doc-line));`
       + `background:linear-gradient(160deg,color-mix(in srgb,${tone} 12%,var(--doc-paper)),var(--doc-paper) 80%)`),
     r('.stat > *', 'margin:0'),
     r('.stat-value', `display:block;font-size:1.9em;font-weight:760;line-height:1.15;letter-spacing:-.025em;color:${tone};`
-      + 'font-variant-numeric:tabular-nums'),
+      + 'font-variant-numeric:tabular-nums;overflow-wrap:anywhere;word-break:break-word'),
     r('.stat-label', 'display:block;margin-top:.3em;font-size:.84em;color:var(--doc-ink-faint)'),
     r('.stat-delta', 'display:inline-block;margin-top:.45em;padding:.05em .55em;border-radius:999px;font-size:.76em;font-weight:680;'
       + `color:${tone};background:color-mix(in srgb,${tone} 12%,transparent)`),

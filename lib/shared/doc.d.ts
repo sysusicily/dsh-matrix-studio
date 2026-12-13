@@ -73,6 +73,19 @@ export interface DocDocument {
     blocks: DocBlock[];
     updatedAt: string;
 }
+export type TableScope = 'cell' | 'row' | 'col' | 'table';
+export interface ElementLocator {
+    path: number[];
+    tag: string;
+}
+export interface TableLocator {
+    scope: TableScope;
+    rowIndex?: number;
+    colIndex?: number;
+    rowCount?: number;
+    colCount?: number;
+    tablePath?: number[];
+}
 export interface Anchor {
     rangeId: string;
     blockId: string;
@@ -82,6 +95,8 @@ export interface Anchor {
     end: number;
     quote: string;
     html?: string;
+    domPath?: ElementLocator;
+    table?: TableLocator;
 }
 export interface ImageRef {
     refId: string;
@@ -94,6 +109,7 @@ export interface ImageRef {
     width: number;
     height: number;
     alt: string;
+    domPath?: ElementLocator;
 }
 export type DocAsset = Omit<ImageRef, 'refId' | 'ordinal' | 'blockId' | 'baseRevision'>;
 export type DocVersion = {
@@ -128,6 +144,15 @@ export interface TurnContext {
     requestId: string;
     scope: Scope;
 }
+export interface ReplaceEdit {
+    target?: number;
+    text?: string;
+    html?: string;
+    cells?: string[];
+    imageSrc?: string;
+    alt?: string;
+    caption?: string;
+}
 export type Proposal = {
     kind: 'ranges';
     requestId: string;
@@ -137,9 +162,26 @@ export type Proposal = {
         replacementText: string;
     }>;
 } | {
+    kind: 'blocks';
+    requestId: string;
+    blocks: Array<{
+        blockId: string;
+        baseRevision: number;
+        html: string;
+    }>;
+} | {
     kind: 'document';
     requestId: string;
     baseDocRevision: number;
+    html: string;
+} | {
+    mode: 'replace';
+    requestId?: string;
+    edits: ReplaceEdit[];
+} | {
+    mode: 'regenerate';
+    requestId?: string;
+    reason: string;
     html: string;
 };
 export type DocPatch = {
@@ -230,5 +272,19 @@ export declare function documentOutline(doc: DocDocument, limit?: number, priori
  * @param tool - tool name the model must call to write back.
  * @returns the context block, starting with {@link DOC_CONTEXT_MARKER}.
  */
+/** Extract read-only `<style>` rules across the document so local edits match existing classes and tokens. */
+export declare function documentStyleSummary(doc: DocDocument, limit?: number): string;
+/** One numbered target in a selection turn, shared between context builder and host executor. */
+export type FrozenTarget = {
+    target: number;
+    kind: 'range';
+    anchor: Anchor;
+} | {
+    target: number;
+    kind: 'image';
+    image: ImageRef;
+};
+/** Deterministic 1-based target list for a selection: ranges first, then images. */
+export declare function selectionTargets(selection: DocSelection): FrozenTarget[];
 export declare function docContextText(turn: TurnContext, doc: DocDocument | undefined, tool?: string): string;
 //# sourceMappingURL=doc.d.ts.map

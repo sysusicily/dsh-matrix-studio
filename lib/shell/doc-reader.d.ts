@@ -10,9 +10,17 @@
 import React from 'react';
 import { type Anchor, type DocDocument, type ImageRef } from '../shared/doc.js';
 import type { StudioApi } from './api.js';
+import type { QuoteKind } from './doc-sent-quotes.js';
 export interface DocReaderHandle {
     reveal(id: string): void;
 }
+export interface LayoutIssue {
+    kind: 'overflow' | 'collapsed' | 'broken-image';
+    blockId: string;
+    message: string;
+}
+/** Lightweight visual layout probe run inside the rendered reader iframe. */
+export declare function probeReaderLayout(root: HTMLElement, zh: boolean): LayoutIssue[];
 interface Props {
     api: StudioApi;
     doc: DocDocument;
@@ -21,7 +29,10 @@ interface Props {
     zoom?: number;
     ranges?: Anchor[];
     images?: ImageRef[];
-    onAppend?: (ranges: Anchor[], images: ImageRef[], inlineImageUrls?: ReadonlyMap<string, string>) => void;
+    pickMode?: boolean;
+    onPickModeChange?: (next: boolean) => void;
+    onLayoutIssue?: (issues: LayoutIssue[]) => void;
+    onAppend?: (ranges: Anchor[], images: ImageRef[], inlineImageUrls?: ReadonlyMap<string, string>, anchorKinds?: ReadonlyMap<string, QuoteKind>) => void;
 }
 /** Render the whole standalone page, with stored images inlined. */
 export declare function documentHtml(api: StudioApi, doc: DocDocument, title: string, options?: {

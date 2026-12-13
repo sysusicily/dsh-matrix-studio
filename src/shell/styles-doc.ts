@@ -16,6 +16,18 @@ export const docStyles = `
 }
 .ms-doc-head-main { display:flex; align-items:center; gap:7px; flex:1 1 260px; min-width:0 }
 .ms-doc-head-tools { display:flex; align-items:center; gap:5px; flex:0 1 auto; flex-wrap:wrap; justify-content:flex-end }
+.ms-doc-tip-wrap { position:relative; display:inline-flex; align-items:center }
+.ms-doc-tip-wrap::after {
+  content:attr(data-tip); position:absolute; top:calc(100% + 6px); left:50%; transform:translateX(-50%) translateY(-2px);
+  padding:4px 8px; border-radius:6px; white-space:nowrap; pointer-events:none; z-index:30;
+  font-size:11.5px; font-weight:500; line-height:1.35;
+  background:#1e293b; color:#f8fafc; box-shadow:0 4px 12px rgba(15,23,42,.22);
+  opacity:0; transition:opacity 120ms ease, transform 120ms ease;
+}
+.ms-doc-tip-wrap:hover::after,
+.ms-doc-tip-wrap:focus-within::after {
+  opacity:1; transform:translateX(-50%) translateY(0);
+}
 .ms-doc-back { display:inline-flex; align-items:center; gap:5px }
 .ms-doc :is(.ms-doc-head,.ms-doc-actions,.ms-doc-note,.ms-doc-dialog) :is(button,select) {
   font:inherit; color:inherit; min-height:30px; min-width:0; cursor:pointer;
@@ -98,7 +110,20 @@ export const docStyles = `
   border-bottom:1px solid color-mix(in srgb, var(--ms-line) 82%, transparent);
   background:color-mix(in srgb, var(--ms-panel) 55%, var(--dsw-alias-bg-base));
 }
-.ms-doc-chat-brand { display:inline-flex; align-items:center; gap:7px; min-width:0 }
+.ms-doc-chat-brand { display:inline-flex; align-items:center; gap:7px; min-width:0; flex:none }
+.ms-doc-chat-head-right { display:inline-flex; align-items:center; gap:6px; min-width:0; justify-content:flex-end }
+.ms-doc-chat-reset {
+  flex:none; padding:2px 8px; min-height:24px; border-radius:999px; cursor:pointer;
+  font-size:11px; font-weight:560; white-space:nowrap;
+  color:var(--dsw-alias-label-secondary); background:transparent;
+  border:1px solid color-mix(in srgb, var(--ms-line) 85%, transparent);
+  transition:border-color 120ms ease, color 120ms ease, background-color 120ms ease;
+}
+.ms-doc-chat-reset:hover:not(:disabled) {
+  color:var(--ms-brand); border-color:color-mix(in srgb, var(--ms-brand) 40%, var(--ms-line));
+  background:color-mix(in srgb, var(--ms-brand) 8%, transparent);
+}
+.ms-doc-chat-reset:disabled { opacity:.45; cursor:default }
 .ms-doc-chat-dot {
   width:7px; height:7px; border-radius:999px; flex:none;
   background:var(--ms-brand); box-shadow:0 0 0 3px color-mix(in srgb, var(--ms-brand) 16%, transparent);
@@ -227,6 +252,12 @@ export const docStyles = `
 .ms-doc-reader-bar button:hover {
   background:color-mix(in srgb, var(--ms-brand) 88%, #000);
 }
+.ms-doc-reader-bar button.ms-doc-reader-bar-sub {
+  background:var(--ms-panel-2); color:var(--dsw-alias-label-secondary); font-weight:560;
+}
+.ms-doc-reader-bar button.ms-doc-reader-bar-sub:hover {
+  background:color-mix(in srgb, var(--ms-brand) 12%, var(--ms-panel-2)); color:var(--ms-brand);
+}
 .ms-doc-reader[data-reader="error"] {
   align-items:center; justify-content:center; padding:24px; color:var(--dsw-alias-label-secondary); font-size:13px;
 }
@@ -312,7 +343,12 @@ export const docStyles = `
   color:var(--dsw-alias-link, #3b82f6);
 }
 .ms-doc-q-tag {
-  flex:none; font-size:11px; font-weight:500; opacity:.72;
+  flex:none; padding:0 4px; border-radius:4px; font-size:10.5px; font-weight:600;
+  color:var(--dsw-alias-label-secondary);
+  background:color-mix(in srgb, var(--dsw-alias-label-primary) 7%, transparent);
+}
+.ms-doc-q-chip[data-kind="text"] .ms-doc-q-tag {
+  padding:0; background:transparent; font-weight:500; opacity:.72;
   color:var(--dsw-alias-label-tertiary);
 }
 
@@ -325,12 +361,15 @@ export const docStyles = `
 .ms-doc-lightbox-tools {
   position:fixed; top:14px; right:18px; display:flex; align-items:center; gap:8px; z-index:2;
 }
-.ms-doc-lightbox-tools button {
-  min-width:34px; height:34px; padding:0 12px; border-radius:999px; cursor:pointer;
-  border:1px solid rgba(255,255,255,.22); background:rgba(15,23,42,.72); color:#f8fafc;
-  font:600 13px/1 inherit; backdrop-filter:blur(6px);
+.ms-doc .ms-doc-lightbox .ms-doc-lightbox-tools button {
+  min-width:34px; height:34px; padding:0 13px; border-radius:999px; cursor:pointer;
+  border:1px solid rgba(255,255,255,.32); background:rgba(15,23,42,.82); color:#f8fafc;
+  font:600 13px/1 inherit; backdrop-filter:blur(8px);
+  box-shadow:0 4px 14px rgba(0,0,0,.35);
 }
-.ms-doc-lightbox-tools button:hover { background:rgba(30,41,59,.92); border-color:rgba(255,255,255,.4) }
+.ms-doc .ms-doc-lightbox .ms-doc-lightbox-tools button:hover {
+  background:rgba(30,41,59,.96); border-color:rgba(255,255,255,.55); color:#ffffff;
+}
 .ms-doc-lightbox-stage {
   max-width:94vw; max-height:80vh; overflow:auto; display:grid; place-items:center;
   border-radius:12px;
@@ -359,6 +398,17 @@ export const docStyles = `
 .ms-doc-versions { display:flex; gap:6px; overflow:auto; padding:10px 0 }
 .ms-doc-versions button { flex:none; text-align:left }
 .ms-doc-versions button[aria-pressed=true] { border-color:var(--ms-brand) }
+
+.ms-doc-pick-toggle[data-active="true"] {
+  border-color:var(--ms-brand); color:var(--ms-brand);
+  background:color-mix(in srgb,var(--ms-brand) 12%,transparent); font-weight:600;
+}
+.ms-doc-reader-bar-sub[data-active="true"] {
+  background:var(--ms-brand); color:#fff; border-color:var(--ms-brand);
+}
+.ms-doc-layout-warn {
+  border-color:#d97706; background:color-mix(in srgb,#d97706 10%,var(--dsw-alias-bg-base));
+}
 
 @container writing (max-width:1099px) {
   .ms-doc-chat { flex-basis:320px }

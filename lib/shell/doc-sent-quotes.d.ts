@@ -11,16 +11,23 @@
 import { type RefObject } from 'react';
 import type { Anchor, ImageRef } from '../shared/doc.js';
 import { type MirrorEntry } from './session-mirror.js';
+export type QuoteKind = 'text' | 'image' | 'table' | 'table-row' | 'table-col' | 'table-cell' | 'svg' | 'card' | 'grid' | 'callout' | 'hero' | 'code' | 'block';
 export type SentQuoteItem = {
     kind: 'text';
     rangeId: string;
     quote: string;
+    objectKind?: Exclude<QuoteKind, 'image'>;
 } | {
     kind: 'image';
     refId: string;
     ordinal: number;
     alt: string;
 };
+export declare function quoteKindMeta(kind: QuoteKind, zh: boolean): {
+    icon: string;
+    label: string;
+};
+export declare function inferAnchorKind(anchor: Anchor, explicit?: QuoteKind): Exclude<QuoteKind, 'image'>;
 export interface SentQuoteRecord {
     id: string;
     messageId?: string;
@@ -29,7 +36,7 @@ export interface SentQuoteRecord {
 }
 export declare function loadSentQuotes(sessionId: string | undefined): SentQuoteRecord[];
 export declare function saveSentQuotes(sessionId: string | undefined, records: readonly SentQuoteRecord[]): void;
-export declare function quoteItemsOf(ranges: readonly Anchor[], images: readonly ImageRef[]): SentQuoteItem[];
+export declare function quoteItemsOf(ranges: readonly Anchor[], images: readonly ImageRef[], anchorKinds?: ReadonlyMap<string, QuoteKind>): SentQuoteItem[];
 /** Extract message id and plain text from a `user/message` mirror entry, if present. */
 export declare function extractUserMessageMeta(entries: readonly MirrorEntry[], fromIndex: number): {
     messageId?: string;

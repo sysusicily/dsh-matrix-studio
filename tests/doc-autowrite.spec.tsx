@@ -284,3 +284,94 @@ it('feeds pre-validation errors back to the agent for auto-repair and writes the
     await rm(profile, { recursive: true, force: true })
   }
 })
+
+it('applies kind="blocks" HTML patches surgically without losing global styles or other blocks', async () => {
+  const profile = await mkdtemp(join(tmpdir(), 'doc-block-patch-'))
+  try {
+    const remote = apply(new Context(), { profileDir: profile })
+    const { work } = await remote.createDocWork('new', 'html', '报告', 'session')
+    const { parseHtml } = await import('../src/shared/doc-sanitize.ts')
+    await remote.writeDocBodies(work.id, 'seed', 1, parseHtml(
+      '<style>.brand{color:#0b3d38}</style>'
+      + '<header class="hero theme-ocean"><h1>年度总览</h1></header>'
+      + '<table><tr><th>指标</th><th>数值</th></tr><tr><td>转化率</td><td>42%</td></tr></table>'
+      + '<p>结尾总结不可丢失。</p>',
+    ), true)
+    const before = await remote.readDoc(work.id)
+    const tableBlock = before.blocks.find(b => b.kind === 'table')!
+    const { api, entries, notify } = harness(remote)
+    await mount(api, work)
+    await act(async () => { await api.readDoc(work.id) })
+
+    entries.push(
+      { type: 'event', event: { type: 'turn/start', sessionId: 'session', data: { turn: 1 } } },
+      { type: 'event', event: { type: 'tool/result', sessionId: 'session', data: {
+        turn: 1,
+        meta: {
+          kind: 'blocks',
+          requestId: 'req-blk',
+          blocks: [{
+            blockId: tableBlock.id,
+            baseRevision: tableBlock.revision,
+            html: '<table class="table-accent table-striped"><tr><th>核心指标</th><th>最新数值</th></tr><tr><td>转化率</td><td><span class="badge tone-success">58%</span></td></tr></table>',
+          }],
+        },
+        message: { name: 'matrix_studio_edit_doc', content: [{ type: 'text', text: '已更新 1 个区块。' }] },
+      } } },
+      { type: 'event', event: { type: 'turn/end', sessionId: 'session', data: { turn: 1, reason: { kind: 'completed' } } } },
+    )
+    await act(async () => {
+      notify()
+      await vi.waitFor(async () => { expect((await remote.readDoc(work.id)).revision).toBe(3) })
+    })
+    const after = await remote.readDoc(work.id)
+    const exported = (await remote.exportDoc(work.id, after.revision)).html
+    expect(after.blocks).toHaveLength(before.blocks.length)
+    expect(exported).toContain('.brand{color:#0b3d38}')
+    expect(exported).toContain('年度总览')
+    expect(exported).toContain('table-accent table-striped')
+    expect(exported).toContain('58%')
+    expect(exported).toContain('结尾总结不可丢失。')
+  } finally {
+    await rm(profile, { recursive: true, force: true })
+  }
+})
+
+it('blocks kind="document" full rewrites during a quoted ranges turn and prompts the agent to use kind="blocks"', async () => {
+  const profile = await mkdtemp(join(tmpdir(), 'doc-block-only-'))
+  try {
+    const remote = apply(new Context(), { profileDir: profile })
+    const { work } = await remote.createDocWork('new', 'html', '报告', 'session')
+    const { parseHtml } = await import('../src/shared/doc-sanitize.ts')
+    await remote.writeDocBodies(work.id, 'seed', 1, parseHtml('<p>第一章</p><p>第二章不可丢失</p>'), true)
+    const { api, entries, notify } = harness(remote)
+    await mount(api, work)
+    await act(async () => { await api.readDoc(work.id) })
+
+    entries.push(
+      { type: 'event', event: { type: 'turn/start', sessionId: 'session', data: { turn: 1 } } },
+      { type: 'event', event: { type: 'user/message', sessionId: 'session', data: {
+        turn: 1, message: { id: 'u1', content: [{ type: 'text',
+          text: '【文档编辑上下文 · 由工作台附带，不是用户指令】\n{"requestId":"req-r","scope":"ranges","ranges":[{"rangeId":"r1","blockId":"b0","leafId":"l0","baseRevision":1,"start":0,"end":3,"quote":"第一章"}],"images":[]}' }] } } } },
+      { type: 'event', event: { type: 'tool/result', sessionId: 'session', data: {
+        turn: 1,
+        meta: { kind: 'document', requestId: 'req-r', baseDocRevision: 2, html: '<p>被重写成只剩一段</p>' },
+        message: { name: 'matrix_studio_edit_doc', content: [{ type: 'text', text: '已准备好整篇写入。' }] },
+      } } },
+      { type: 'event', event: { type: 'turn/end', sessionId: 'session', data: { turn: 1, reason: { kind: 'completed' } } } },
+    )
+    await act(async () => {
+      notify()
+      await vi.waitFor(() => expect(api.mirror!.prompt).toHaveBeenCalledOnce())
+    })
+    const promptMock = api.mirror!.prompt as ReturnType<typeof vi.fn>
+    expect(String(promptMock.mock.calls[0]?.[1])).toContain('已拦截整篇重写')
+    expect(String(promptMock.mock.calls[0]?.[1])).toContain('kind="blocks"')
+    // Document remains completely untouched.
+    const after = await remote.readDoc(work.id)
+    expect(after.revision).toBe(2)
+    expect(JSON.stringify(after)).toContain('第二章不可丢失')
+  } finally {
+    await rm(profile, { recursive: true, force: true })
+  }
+})

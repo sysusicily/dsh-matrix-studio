@@ -1,7 +1,11 @@
-import { leaves, leafText, type Body, type DocDocument, type DocEdit, type DocSelection, type Proposal } from './doc.js';
+import { type DefaultTreeAdapterTypes as Tree } from 'parse5';
+import { leaves, leafText, type Anchor, type Body, type DocDocument, type DocEdit, type DocSelection, type ElementLocator, type Proposal, type TableLocator } from './doc.js';
 export { leaves, leafText };
 /** Rebuild a detached body, never persist client-supplied block metadata. */
 export declare function validateBody(value: unknown): Body;
+export declare const ASSET_SRC_PATTERN: RegExp;
+/** Collect every managed image `assetId` referenced by `image` blocks or `asset:<sha256>` inside `html` blocks. */
+export declare function extractManagedAssets(blocks: readonly Body[]): string[];
 type AssetUrl = (id: string) => string;
 export declare function renderBody(body: Body, assetUrl?: AssetUrl): string;
 export declare function renderDocument(doc: DocDocument, title: string, assetUrl?: AssetUrl, options?: {
@@ -45,6 +49,10 @@ export declare function formatHtmlValidationFeedback(errors: readonly string[], 
  * the agent receives concrete diagnostics and can auto-repair in a single retry.
  */
 export declare function validateDocHtml(html: string): DocHtmlValidation;
+/** Plain-text representation of a structured table block for whole-table quoting. */
+export declare function tableBlockText(block: Extract<Body, {
+    kind: 'table';
+}>): string;
 /** Visible text of a stored HTML fragment, skipping `<style>` declarations. */
 export declare function htmlBlockText(html: string): string;
 /** The document snapshot is informational: only touched blocks and epoch must still match. */
@@ -52,4 +60,83 @@ export declare function validateSelection(doc: DocDocument, s: DocSelection): vo
 export declare function applyRanges(doc: DocDocument, s: DocSelection, p: Extract<Proposal, {
     kind: 'ranges';
 }>): DocEdit['changes'];
+/** Scope all `<style>` tags inside a local HTML fragment to `[data-block="<blockId>"]`. */
+export declare function scopeBlockHtmlStyles(html: string, blockId: string): {
+    ok: true;
+    html: string;
+} | {
+    ok: false;
+    reason: string;
+};
+/** Find a descendant element inside `root` by deterministic child-element index path. */
+export declare function findElementByPath(root: Tree.Element, path: readonly number[]): Tree.Element | undefined;
+/** Replace only the subtree at `locator` inside `blockHtml`, leaving all sibling nodes byte-untouched. */
+export declare function replaceSubtreeByPath(blockHtml: string, locator: ElementLocator, replacementHtml: string, blockId: string): {
+    ok: true;
+    html: string;
+} | {
+    ok: false;
+    reason: string;
+};
+/** Replace the `src` (and optional `alt`) of a targeted `<img>` inside a rich HTML block with a managed `asset:<id>` reference. */
+export declare function replaceImageByPath(blockHtml: string, locator: ElementLocator | undefined, assetId: string, alt?: string): {
+    ok: true;
+    html: string;
+} | {
+    ok: false;
+    reason: string;
+};
+export interface HtmlTableGridCell {
+    cell: Tree.Element;
+    originRow: number;
+    originCol: number;
+    colspan: number;
+    rowspan: number;
+}
+export interface HtmlTableGrid {
+    rows: Tree.Element[];
+    grid: (HtmlTableGridCell | undefined)[][];
+    colCount: number;
+}
+/** Expand a `<table>` (including `colspan` / `rowspan`) into a 2D logical grid matrix. */
+export declare function buildHtmlTableGrid(tableEl: Tree.Element): HtmlTableGrid;
+/** Replace one row in a structured `table` block or a rich HTML `<table>`, checking column alignment. */
+export declare function replaceTableRow(body: Body, locator: TableLocator, replacementRowHtml: string, blockId: string): {
+    ok: true;
+    body: Body;
+} | {
+    ok: false;
+    reason: string;
+};
+/** Replace one logical column in a structured `table` block or a rich HTML `<table>`, preserving all other columns. */
+export declare function replaceTableCol(body: Body, locator: TableLocator, cells: readonly string[], blockId: string): {
+    ok: true;
+    body: Body;
+} | {
+    ok: false;
+    reason: string;
+};
+/**
+ * Upgrade a selected text range inside a structured paragraph/heading/quote/list/table
+ * or HTML block by splicing sanitized inline HTML at `[start, end)`.
+ */
+export declare function spliceTextAsInlineHtml(body: Body, anchor: Anchor, inlineHtml: string, blockId: string): {
+    ok: true;
+    body: Body;
+} | {
+    ok: false;
+    reason: string;
+};
+/**
+ * Verify that a fallback whole-document regeneration (`mode: "regenerate"`)
+ * did not drop or alter non-adjusted regions' rendered text or managed images.
+ */
+export declare function verifyNonAdjustedPreserved(oldDoc: DocDocument, newBodies: readonly Body[], editedBlockIds: ReadonlySet<string>): {
+    ok: true;
+} | {
+    ok: false;
+    missingTexts: string[];
+    missingAssets: string[];
+    reason: string;
+};
 //# sourceMappingURL=doc-sanitize.d.ts.map

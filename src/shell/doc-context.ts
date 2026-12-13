@@ -31,13 +31,10 @@ export function selectionTurn(
     createdAt: new Date().toISOString(),
   }
   const requestId = docId()
-  // Without a text range there is nothing a rewrite could target, so a picture
-  // alone is a question, never an edit.
-  const scope = ranges.length
+  // Text ranges, picked blocks/table rows/cols, and images are all editable targets.
+  const scope = ranges.length || images.length
     ? { mode: 'ranges' as const, selection }
-    : images.length
-      ? { mode: 'ask' as const, selection }
-      : { mode: 'document' as const, baseDocRevision: doc.revision, epoch: doc.epoch }
+    : { mode: 'document' as const, baseDocRevision: doc.revision, epoch: doc.epoch }
   return { workId, sessionId, requestId, scope }
 }
 

@@ -1,17 +1,17 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type CSSProperties, type MutableRefObject, type ReactNode } from 'react'
 import { docId, leaves, leafText, type Anchor, type Body, type DocBlock, type DocDocument, type DocPatch, type DocVersion, type ImageRef, type Proposal, type TurnContext } from '../shared/doc.js'
 import { markdownToBodies } from '../shared/doc-markdown.js'
-import { parseHtml, renderBody, renderDocument, validateBody, validateDocHtml, validateSelection } from '../shared/doc-sanitize.js'
+import { parseHtml, renderBody, renderDocument, sanitizeFragment, validateBody, validateDocHtml, validateSelection } from '../shared/doc-sanitize.js'
 import type { Work } from '../shared/work.js'
 import type { StudioApi } from './api.js'
 import { lastTurnScope, latestWrite, type LatestWrite } from './chat-proposals.js'
 import { chatFor } from './doc-chat-bridge.js'
 import { selectionContext, selectionTurn } from './doc-context.js'
 import { committed, DocDraft } from './doc-draft.js'
-import { DocReader, documentHtml, openDocument, type DocReaderHandle } from './doc-reader.js'
+import { DocReader, documentHtml, openDocument, type DocReaderHandle, type LayoutIssue } from './doc-reader.js'
 import {
-  extractUserMessageMeta, loadSentQuotes, quoteItemsOf, saveSentQuotes, SentQuotesOverlay,
-  type SentQuoteItem, type SentQuoteRecord,
+  extractUserMessageMeta, inferAnchorKind, loadSentQuotes, quoteItemsOf, quoteKindMeta, saveSentQuotes, SentQuotesOverlay,
+  type QuoteKind, type SentQuoteItem, type SentQuoteRecord,
 } from './doc-sent-quotes.js'
 import type { MirrorEntry } from './session-mirror.js'
 import { docStyles } from './styles-doc.js'
@@ -146,6 +146,8 @@ function Workspace({ api, work, onBack, onWork, zh, beforeLeave, renderChat }: P
   const [notice, setNotice] = useState('')
   const [view, setView] = useState(readDocView)
   const [pane, setPane] = useState<'read' | 'source'>('read')
+  const [pickMode, setPickMode] = useState(false)
+  const [layoutIssues, setLayoutIssues] = useState<LayoutIssue[]>([])
   const [title, setTitle] = useState<string>()
   const [versions, setVersions] = useState<DocVersion[]>([])
   const [snapshot, setSnapshot] = useState<DocDocument>()
@@ -153,6 +155,9 @@ function Workspace({ api, work, onBack, onWork, zh, beforeLeave, renderChat }: P
   const [ranges, setRanges] = useState<Anchor[]>([])
   const [images, setImages] = useState<ImageRef[]>([])
   const [sentQuotes, setSentQuotes] = useState<SentQuoteRecord[]>(() => loadSentQuotes(work.sessionId))
+  useEffect(() => {
+    setSentQuotes(loadSentQuotes(work.sessionId))
+  }, [work.sessionId])
   const [patch, setPatch] = useState<DocPatch>()
   const [context, setContext] = useState<{ turn: TurnContext; text: string }>()
   const [expired, setExpired] = useState(false)
@@ -170,6 +175,8 @@ function Workspace({ api, work, onBack, onWork, zh, beforeLeave, renderChat }: P
   const turns = useRef(new Map<string, TurnContext>())
   /** Data URLs for quoted inline images inside `kind: 'html'` blocks, keyed by `refId`. */
   const inlineImageUrls = useRef(new Map<string, string>())
+  /** Visual object kinds (`table`, `card`, `grid`, `svg`, ...) for quoted ranges, keyed by `rangeId`. */
+  const anchorKinds = useRef(new Map<string, QuoteKind>())
   /** Pending selection scope waiting for the next user turn in the native chat. */
   const pendingScope = useRef<{
     cursor: { lastEntry?: MirrorEntry; lastSeq?: number; fallbackCount: number }
@@ -183,8 +190,14 @@ function Workspace({ api, work, onBack, onWork, zh, beforeLeave, renderChat }: P
   /** The live draft, so a subscription callback never reads a stale render. */
   const live = useRef<DocDraft>()
   const proposed = useMemo(() => {
-    if (patch?.proposal.kind !== 'document') return
-    try { return parseHtml(patch.proposal.html) } catch { return [] }
+    if (!patch) return
+    if ('kind' in patch.proposal && patch.proposal.kind === 'document') {
+      try { return parseHtml(patch.proposal.html) } catch { return [] }
+    }
+    if ('mode' in patch.proposal && patch.proposal.mode === 'regenerate') {
+      try { return parseHtml(patch.proposal.html) } catch { return [] }
+    }
+    return undefined
   }, [patch])
   useEffect(() => {
     if (!undoAt) return
@@ -321,13 +334,13 @@ function Workspace({ api, work, onBack, onWork, zh, beforeLeave, renderChat }: P
      * is not lost, and nobody's newer words are replaced.
      */
     const review = async (proposal: Proposal, current: DocDocument) => {
-      const known = turns.current.get(proposal.requestId)
+      const known = proposal.requestId ? turns.current.get(proposal.requestId) : undefined
       if (known !== undefined) {
         setPatch({ turn: known, proposal, opId: docId() })
         setExpired(false)
         return
       }
-      if (proposal.kind !== 'document' || !work.sessionId) {
+      if (!('kind' in proposal) || proposal.kind !== 'document' || !work.sessionId) {
         setNotice(t('这条局部改动没有对应的选区，请选中文字后再说一次。', 'That rewrite has no selection to land on. Select the text and ask again.'))
         return
       }
@@ -412,15 +425,121 @@ function Workspace({ api, work, onBack, onWork, zh, beforeLeave, renderChat }: P
         commit(result)
         return
       }
+      if (result.status === 'invalid' && repairCount.current < 2) {
+        // Multi-element HTML block (e.g. a 3-card grid or table) refused plain-text
+        // splicing to avoid hollowing out empty cards; ask the agent to use kind="blocks".
+        repairCount.current += 1
+        setNotice(t('该引用跨越多个 HTML 元素，已自动反馈给写作助手改用区块 HTML 替换…',
+          'This quote spans multiple HTML elements; asking assistant to use block HTML update…'))
+        const turn = turns.current.get(proposal.requestId)
+        const targetIds = turn?.scope.mode === 'ranges'
+          ? [...new Set(turn.scope.selection.ranges.map(r => `${r.blockId} (v${r.baseRevision})`))].join('、')
+          : ''
+        const reason = `【HTML 预校验未通过，未写入文档】被引用的区块（${targetIds}）包含多个子元素（如多张卡片或表格），不能用 kind="ranges" 做纯文本替换，否则会清空内部卡片留下空框导致跑版。请改用 kind="blocks" 提交该区块更新后的完整 HTML！`
+        await port.prompt(sessionId, reason, docId()).catch(fail)
+        return
+      }
       // The words it targeted changed under it. Keep it reviewable.
       await review(proposal, current)
     }
 
     const write = async (found: LatestWrite, opId: string, current: DocDocument) => {
       if (found.kind === 'proposal') {
+        if (found.applied === true) {
+          // The host tool already validated and committed this edit atomically in DocStore.
+          const latest = await api.readDoc(id)
+          const liveDraft = live.current
+          if (liveDraft && latest.revision !== liveDraft.current.revision) {
+            liveDraft.remember(latest)
+            liveDraft.reset(latest)
+            setRanges([])
+            setImages([])
+            setContext(undefined)
+            setPatch(undefined)
+            setPending(undefined)
+            if (liveDraft.undo.length) setUndoAt(latest.revision)
+          }
+          return
+        }
+        if ('mode' in found.proposal) {
+          // Fallback when a host without DocStore-backed tool execution returns a mode proposal.
+          if (found.proposal.mode === 'regenerate') {
+            const checked = validateDocHtml(found.proposal.html)
+            if (!checked.ok) {
+              if (repairCount.current < 2) {
+                repairCount.current += 1
+                await port.prompt(sessionId, checked.reason, docId()).catch(fail)
+              }
+              return
+            }
+            const bodies = parseHtml(found.proposal.html)
+            if (bodies.length > 0 && !alreadyLanded(current, bodies, true)) {
+              commit(await api.writeDocBodies(id, opId, current.revision, bodies, true))
+            }
+          }
+          return
+        }
         // A tool call is not ambiguous: the model was asked to write and said
         // what to write, so it lands with the version history as the safety net.
+        if (found.proposal.kind === 'blocks') {
+          const turn = turns.current.get(found.proposal.requestId)
+          if (turn?.scope.mode === 'ranges') {
+            const allowed = new Set([
+              ...turn.scope.selection.ranges.map(r => r.blockId),
+              ...turn.scope.selection.images.map(i => i.blockId),
+            ])
+            const outside = found.proposal.blocks.filter(item => !allowed.has(item.blockId))
+            if (outside.length > 0) {
+              if (repairCount.current < 2) {
+                repairCount.current += 1
+                setNotice(t('仅允许修改引用的区块，已自动反馈给写作助手修正…', 'Only quoted blocks may be edited; asking assistant to narrow the patch…'))
+                const allowedList = [...allowed].join('、')
+                await port.prompt(
+                  sessionId,
+                  `【仅限局部修改，未写入文档】本次只允许修改用户引用的区块（${allowedList}），请勿改动未引用的区块（${outside.map(o => o.blockId).join('、')}）。请仅提交被引用区块的 kind="blocks" 更新。`,
+                  docId(),
+                ).catch(fail)
+              }
+              return
+            }
+          }
+          const changes: Array<{ blockId: string; baseRevision: number; body: Body }> = []
+          for (const item of found.proposal.blocks) {
+            const checked = validateDocHtml(item.html)
+            if (!checked.ok) {
+              if (repairCount.current < 2) {
+                repairCount.current += 1
+                setNotice(t('区块 HTML 预校验未通过，已自动反馈给写作助手修复…', 'Block HTML pre-check failed; sent back to assistant to fix…'))
+                await port.prompt(sessionId, `块 ${item.blockId} 校验失败：\n${checked.reason}`, docId()).catch(fail)
+              }
+              return
+            }
+            const parsed = parseHtml(item.html)
+            const body: Body = parsed.length === 1
+              ? parsed[0]!
+              : validateBody({ kind: 'html', html: sanitizeFragment(item.html) })
+            changes.push({ blockId: item.blockId, baseRevision: item.baseRevision, body })
+          }
+          repairCount.current = 0
+          commit(await api.saveDocBlocks(id, {
+            opId,
+            epoch: current.epoch,
+            baseDocRevision: current.revision,
+            changes,
+          }))
+          return
+        }
         if (found.proposal.kind === 'ranges') {
+          const htmlEdit = found.proposal.edits.find(edit => /<\/?(?:span|div|p|section|table|strong|em|mark|style|svg|h[1-6]|ul|ol|li|blockquote|pre|code)\b[^>]*>/i.test(edit.replacementText))
+          if (htmlEdit !== undefined) {
+            if (repairCount.current < 2) {
+              repairCount.current += 1
+              setNotice(t('检测到局部改写包含 HTML 标签，已自动反馈给写作助手改用区块更新…', 'HTML tags detected in plain-text range edit; asking assistant to use block update…'))
+              const reason = `【HTML 预校验未通过，未写入文档】kind="ranges" 的 replacementText 仅支持纯文本，不能包含 HTML 标签（检测到：${htmlEdit.replacementText.slice(0, 80)}）。请改用 kind="blocks" 仅替换目标区块的 HTML，以免丢失文档其余内容。`
+              await port.prompt(sessionId, reason, docId()).catch(fail)
+            }
+            return
+          }
           repairCount.current = 0
           if (turns.current.has(found.proposal.requestId)) await applyRanges(found.proposal, current)
           else await review(found.proposal, current)
@@ -518,7 +637,10 @@ function Workspace({ api, work, onBack, onWork, zh, beforeLeave, renderChat }: P
       const turnScope = parsedScope !== 'document'
         ? parsedScope
         : found.kind === 'proposal'
-          ? (turns.current.get(found.proposal.requestId)?.scope.mode ?? (found.proposal.kind === 'ranges' ? 'ranges' : 'document'))
+          ? ((found.proposal.requestId ? turns.current.get(found.proposal.requestId)?.scope.mode : undefined)
+            ?? ('mode' in found.proposal
+              ? (found.proposal.mode === 'replace' ? 'ranges' : 'document')
+              : (found.proposal.kind === 'ranges' ? 'ranges' : 'document')))
           : (pendingScope.current?.consumed ? pendingScope.current.mode : 'document')
       pendingScope.current = undefined
       // A turn that only asked about a picture was told to answer, not to write.
@@ -533,10 +655,23 @@ function Workspace({ api, work, onBack, onWork, zh, beforeLeave, renderChat }: P
             'That answer did not name a passage. Keep it in the document, or select the text and ask again.'))
         return
       }
-      if (turnScope === 'ranges' && found.kind === 'proposal' && found.proposal.kind === 'document') {
-        // A full rewrite in answer to a one-passage request is a change the user
-        // did not ask for by pointing at a sentence. Let them look first.
-        void review(found.proposal, current.current).catch(fail)
+      if (turnScope === 'ranges' && found.kind === 'proposal' && !found.applied && 'kind' in found.proposal && found.proposal.kind === 'document') {
+        // Never allow a quoted-block turn to overwrite the entire document.
+        if (repairCount.current < 2) {
+          repairCount.current += 1
+          setNotice(t('引用局部内容时不允许重写全文，已自动反馈给写作助手改用局部区块更新…',
+            'Full-document rewrite blocked for a quoted selection; asking assistant to use block update…'))
+          const known = turns.current.get(found.proposal.requestId)
+          const targets = known?.scope.mode === 'ranges'
+            ? [...new Set(known.scope.selection.ranges.map(r => `${r.blockId} (baseRevision: ${r.baseRevision})`))].join('、')
+            : ''
+          const hint = targets ? `（目标区块：${targets}）` : ''
+          void port.prompt(
+            sessionId,
+            `【仅限局部修改，已拦截整篇重写】用户只引用了指定区块${hint}，不应使用 kind="document" 重写全文。请改用 kind="blocks" 仅替换被引用的区块 HTML（其余文档内容保持不变），然后重新调用 matrix_studio_edit_doc！`,
+            docId(),
+          ).catch(fail)
+        }
         return
       }
       void write(found, opId, current.current).catch(fail)
@@ -644,7 +779,7 @@ function Workspace({ api, work, onBack, onWork, zh, beforeLeave, renderChat }: P
           },
           mode: turn.scope.mode,
           consumed: false,
-          items: quoteItemsOf(next.ranges, next.images),
+          items: quoteItemsOf(next.ranges, next.images, anchorKinds.current),
         }
         : undefined
       if (prepared.hostInjected === true) {
@@ -708,7 +843,12 @@ function Workspace({ api, work, onBack, onWork, zh, beforeLeave, renderChat }: P
     }
     await publish(next)
   }
-  const append = async (added: Anchor[], pictures: ImageRef[], inlineUrls?: ReadonlyMap<string, string>) => {
+  const append = async (
+    added: Anchor[],
+    pictures: ImageRef[],
+    inlineUrls?: ReadonlyMap<string, string>,
+    kinds?: ReadonlyMap<string, QuoteKind>,
+  ) => {
     if (added.some(a => ranges.some(b => a.leafId === b.leafId && a.start < b.end && b.start < a.end))
       || pictures.some(a => images.some(b => a.blockId === b.blockId))) {
       setNotice(t('已引用或选区重叠，请重新选择', 'Duplicate or overlapping reference'))
@@ -720,6 +860,9 @@ function Workspace({ api, work, onBack, onWork, zh, beforeLeave, renderChat }: P
     }
     if (inlineUrls) {
       for (const [key, url] of inlineUrls) inlineImageUrls.current.set(key, url)
+    }
+    if (kinds) {
+      for (const [key, kind] of kinds) anchorKinds.current.set(key, kind)
     }
     try {
       const captured = draft.current
@@ -751,14 +894,27 @@ function Workspace({ api, work, onBack, onWork, zh, beforeLeave, renderChat }: P
       try { validateSelection(current, turn.scope.selection) }
       catch (error) { setExpired(true); throw error }
     }
-    const full = proposal.kind === 'document'
+    const full = ('kind' in proposal && proposal.kind === 'document') || ('mode' in proposal && proposal.mode === 'regenerate')
     const removed = doc.blocks.flatMap((b, i) => b.kind === 'image' ? [`#${i + 1} ${b.alt}`] : [])
     const warning = removed.length ? t('将移除以下图片：', 'Images to be removed: ') + removed.join('、') : ''
     if (full && !window.confirm(t('替换全文并保留旧版？', 'Replace the entire document and keep the previous version?') + '\n' + warning)) return
-    if (!full && proposal.edits.some(edit => !edit.replacementText)
+    if ('kind' in proposal && proposal.kind === 'ranges' && proposal.edits.some(edit => !edit.replacementText)
       && !window.confirm(t('建议中包含删除，确认采用？', 'This proposal deletes text. Apply?'))) return
-    const result = full ? await api.adoptDoc(id, opId, proposal.requestId, proposal)
-      : await api.applyDocPatch(id, opId, proposal.requestId, proposal)
+    const result = 'mode' in proposal
+      ? (proposal.mode === 'regenerate'
+        ? await api.writeDocBodies(id, opId, current.revision, parseHtml(proposal.html), true)
+        : { status: 'invalid' as const, ids: [] })
+      : full ? await api.adoptDoc(id, opId, proposal.requestId, proposal)
+        : proposal.kind === 'ranges'
+          ? await api.applyDocPatch(id, opId, proposal.requestId, proposal)
+          : await api.saveDocBlocks(id, {
+            opId, epoch: current.epoch, baseDocRevision: current.revision,
+            changes: proposal.blocks.map(item => {
+              const parsed = parseHtml(item.html)
+              const body: Body = parsed.length === 1 ? parsed[0]! : validateBody({ kind: 'html', html: sanitizeFragment(item.html) })
+              return { blockId: item.blockId, baseRevision: item.baseRevision, body }
+            }),
+          })
     if (result.status === 'stale' || result.status === 'missing') setExpired(true)
     const next = committed(result)
     draft.remember(next)
@@ -786,6 +942,29 @@ function Workspace({ api, work, onBack, onWork, zh, beforeLeave, renderChat }: P
       setNotice(t('当前内容超限或无效，无法在浏览器打开', 'This document is too large or invalid to open'))
     }
   }
+  const resetSession = () => run(async () => {
+    if (!api.createSession) return
+    if (!window.confirm(t('清空当前对话上下文并开启新对话？文档正文和版本历史会完整保留。',
+      'Clear conversation context and start a new chat? The document and its version history will be kept.'))) return
+    const nextSessionId = await api.createSession().catch(() => undefined)
+    if (!nextSessionId) {
+      setNotice(t('当前无法创建新对话，请稍后重试', 'Unable to start a new conversation. Please retry.'))
+      return
+    }
+    const updated = await api.rebindDocSession(id, work.sessionId ?? '', nextSessionId)
+    discard()
+    clear()
+    setContext(undefined)
+    setPending(undefined)
+    setSentQuotes([])
+    seenWrites.current.clear()
+    pendingScope.current = undefined
+    repairCount.current = 0
+    inlineImageUrls.current.clear()
+    anchorKinds.current.clear()
+    onWork(updated)
+    setNotice(t('已清空上下文并开启新对话', 'Context cleared. Started a new conversation.'))
+  })
   const loadVersions = async (cursor?: number) => {
     const page = await api.listDocVersions(id, cursor)
     setVersions(cursor ? versions.concat(page) : page)
@@ -821,9 +1000,25 @@ function Workspace({ api, work, onBack, onWork, zh, beforeLeave, renderChat }: P
           <button role="tab" aria-selected={pane === 'read'} onClick={() => setPane('read')}>{t('阅读', 'Read')}</button>
           <button role="tab" aria-selected={pane === 'source'} onClick={() => setPane('source')}>{t('源码', 'Source')}</button>
         </div>
+        {pane === 'read' && (
+          <button
+            type="button"
+            className="ms-doc-pick-toggle"
+            aria-pressed={pickMode}
+            data-active={pickMode ? 'true' : undefined}
+            title={t('开启后悬停显示虚边框，单击即可将任意区块/表格行列/图片添加到对话（Esc 退出）', 'Hover to inspect dashed bounds and click to quote blocks, table rows/cols, or images (Esc to exit)')}
+            onClick={() => setPickMode(prev => !prev)}
+          >
+            {t('⬚ 拾取区块', '⬚ Pick block')}
+          </button>
+        )}
         {(draft.undo.length > 0 || draft.redo.length > 0) && <>
-          <button type="button" disabled={busy || !draft.undo.length} title={t('撤销', 'Undo')} onClick={() => void restore('undo')}>↶</button>
-          <button type="button" disabled={busy || !draft.redo.length} title={t('重做', 'Redo')} onClick={() => void restore('redo')}>↷</button>
+          <span className="ms-doc-tip-wrap" data-tip={draft.undo.length ? t('撤销上一次修改', 'Undo last change') : t('暂无可撤销的修改', 'Nothing to undo')}>
+            <button type="button" disabled={busy || !draft.undo.length} title={t('撤销', 'Undo')} aria-label={t('撤销', 'Undo')} onClick={() => void restore('undo')}>↶</button>
+          </span>
+          <span className="ms-doc-tip-wrap" data-tip={draft.redo.length ? t('重做已撤销的修改', 'Redo change') : t('暂无可重做的修改', 'Nothing to redo')}>
+            <button type="button" disabled={busy || !draft.redo.length} title={t('重做', 'Redo')} aria-label={t('重做', 'Redo')} onClick={() => void restore('redo')}>↷</button>
+          </span>
         </>}
         <button className="ms-doc-open" disabled={busy} onClick={() => void openBrowser()}
           title={t('在浏览器中打开这一页', 'Open this page in a browser')}>
@@ -872,6 +1067,22 @@ function Workspace({ api, work, onBack, onWork, zh, beforeLeave, renderChat }: P
     {undoAt === doc.revision && !draft.dirty && <div className="ms-doc-note" role="status">
       {t('已写入正文', 'Written into the document')} <button onClick={() => void restore('undo')}>{t('撤销', 'Undo')}</button>
     </div>}
+    {layoutIssues.length > 0 && <div className="ms-doc-note ms-doc-layout-warn" role="alert">
+      <span>{t(`检测到 ${layoutIssues.length} 处排版异常：`, `${layoutIssues.length} layout issue(s) detected: `)}{layoutIssues[0]!.message}</span>
+      {api.mirror && work.sessionId && (
+        <button type="button" className="ms-doc-accept" onClick={() => {
+          const detail = layoutIssues.map((it, i) => `${i + 1}. ${it.message}`).join('\n')
+          setLayoutIssues([])
+          void api.mirror?.prompt(
+            work.sessionId!,
+            `【渲染后布局探针检测到排版异常】请修复以下问题并确保不跑版、不改动非调整区：\n${detail}`,
+            docId(),
+          ).catch(fail)
+        }}>{t('让助手修复', 'Ask assistant to fix')}</button>
+      )}
+      {draft.undo.length > 0 && <button type="button" onClick={() => { setLayoutIssues([]); void restore('undo') }}>{t('撤销本次修改', 'Undo')}</button>}
+      <button type="button" aria-label={t('忽略', 'Dismiss')} onClick={() => setLayoutIssues([])}>×</button>
+    </div>}
     <div className="ms-doc-body">
       <div className="ms-doc-chat">
         <div className="ms-doc-chat-head">
@@ -879,14 +1090,27 @@ function Workspace({ api, work, onBack, onWork, zh, beforeLeave, renderChat }: P
             <span className="ms-doc-chat-dot" aria-hidden="true" />
             <span className="ms-doc-chat-title">{t('写作助手', 'Writing Assistant')}</span>
           </div>
-          <span className="ms-doc-chat-scope" data-active={(ranges.length + images.length) > 0 ? 'true' : 'false'}
-            title={t('对话会自动附带当前文档上下文，无需手动复制粘贴', 'Document context is attached automatically on each turn')}>
-            {ranges.length > 0
-              ? t(`已引用 ${ranges.length} 段${images.length ? ` · ${images.length} 图` : ''}`, `${ranges.length} quoted${images.length ? ` · ${images.length} img` : ''}`)
-              : images.length > 0
-                ? t(`已引用 ${images.length} 图 · 只读`, `${images.length} image · read only`)
-                : t('全文上下文 · 选中可引用', 'Full doc context · select to quote')}
-          </span>
+          <div className="ms-doc-chat-head-right">
+            <span className="ms-doc-chat-scope" data-active={(ranges.length + images.length) > 0 ? 'true' : 'false'}
+              title={t('对话会自动附带当前文档上下文，无需手动复制粘贴', 'Document context is attached automatically on each turn')}>
+              {ranges.length > 0
+                ? t(`已引用 ${ranges.length} 段${images.length ? ` · ${images.length} 图` : ''}`, `${ranges.length} quoted${images.length ? ` · ${images.length} img` : ''}`)
+                : images.length > 0
+                  ? t(`已引用 ${images.length} 图 · 可替换`, `${images.length} image · editable`)
+                  : t('全文上下文 · 选中可引用', 'Full doc context · select to quote')}
+            </span>
+            {api.createSession && (
+              <button
+                type="button"
+                className="ms-doc-chat-reset"
+                disabled={busy}
+                title={t('清空对话历史并开启新对话（当前文档内容会完整保留）', 'Clear chat history and start a new conversation (keeps the document)')}
+                onClick={() => void resetSession()}
+              >
+                {t('清空上下文', 'Clear context')}
+              </button>
+            )}
+          </div>
         </div>
         <div ref={chatStage} className="ms-doc-chat-stage">
           {renderChat
@@ -913,17 +1137,22 @@ function Workspace({ api, work, onBack, onWork, zh, beforeLeave, renderChat }: P
               <button type="button" className="ms-doc-refs-clear" onClick={clearAllRefs}>{t('清空', 'Clear')}</button>
             </div>
             <div className="ms-doc-refs-list">
-              {ranges.map((item, index) => <div key={item.rangeId} className="ms-doc-chip" title={item.quote}>
-                <button type="button" onClick={() => { setPane('read'); requestAnimationFrame(() => reader.current?.reveal(item.rangeId)) }}>
-                  <span className="ms-doc-chip-idx">#{index + 1}</span>
-                  <span className="ms-doc-chip-text">{Array.from(item.quote.replace(/\s+/g, ' ').trim()).slice(0, 36).join('')}</span>
-                </button>
-                <button type="button" className="ms-doc-chip-del" aria-label={t('移除引用', 'Remove reference')} onClick={() => void removeRef(item.rangeId)}>×</button>
-              </div>)}
+              {ranges.map((item, index) => {
+                const kind = inferAnchorKind(item, anchorKinds.current.get(item.rangeId))
+                const meta = quoteKindMeta(kind, zh)
+                const badge = kind === 'text' ? `#${index + 1}` : `${meta.icon} ${meta.label}`
+                return <div key={item.rangeId} className="ms-doc-chip" title={item.quote}>
+                  <button type="button" onClick={() => { setPane('read'); requestAnimationFrame(() => reader.current?.reveal(item.rangeId)) }}>
+                    <span className="ms-doc-chip-idx">{badge}</span>
+                    <span className="ms-doc-chip-text">{Array.from(item.quote.replace(/\s+/g, ' ').trim()).slice(0, 36).join('')}</span>
+                  </button>
+                  <button type="button" className="ms-doc-chip-del" aria-label={t('移除引用', 'Remove reference')} onClick={() => void removeRef(item.rangeId)}>×</button>
+                </div>
+              })}
               {images.map(image => <div key={image.refId} className="ms-doc-chip">
                 <button type="button" onClick={() => { setPane('read'); requestAnimationFrame(() => reader.current?.reveal(image.refId)) }}>
-                  <span className="ms-doc-chip-idx">{t(`图 ${image.ordinal}`, `Img ${image.ordinal}`)}</span>
-                  <span className="ms-doc-chip-text">{t('只读参考', 'Read only')}</span>
+                  <span className="ms-doc-chip-idx">{t(`🖼 图片 ${image.ordinal}`, `🖼 Img ${image.ordinal}`)}</span>
+                  <span className="ms-doc-chip-text">{image.alt || t('图片目标', 'Image target')}</span>
                 </button>
                 <button type="button" className="ms-doc-chip-del" aria-label={t('移除引用', 'Remove reference')} onClick={() => void removeRef(image.refId)}>×</button>
               </div>)}
@@ -933,7 +1162,14 @@ function Workspace({ api, work, onBack, onWork, zh, beforeLeave, renderChat }: P
         {patch && <div className="ms-doc-actions ms-doc-patch-bar">
           <span>{stale ? t('原文已变化', 'Original changed') : t('建议待确认', 'Review suggestion')}</span>
           {stale && <button onClick={() => {
-            const value = patch.proposal.kind === 'document' ? patch.proposal.html : patch.proposal.edits.map(e => e.replacementText).join('\n')
+            const p = patch.proposal
+            const value = 'mode' in p
+              ? (p.mode === 'regenerate' ? p.html : p.edits.map(e => e.html ?? e.text ?? e.cells?.join(' | ') ?? e.imageSrc ?? '').join('\n'))
+              : p.kind === 'document'
+                ? p.html
+                : p.kind === 'blocks'
+                  ? p.blocks.map(b => b.html).join('\n')
+                  : p.edits.map(e => e.replacementText).join('\n')
             void navigator.clipboard?.writeText(value).catch(fail)
           }}>{t('复制建议', 'Copy')}</button>}
           <button disabled={busy} onClick={discard}>{t('放弃', 'Discard')}</button>
@@ -955,18 +1191,25 @@ function Workspace({ api, work, onBack, onWork, zh, beforeLeave, renderChat }: P
       <div className="ms-doc-side">
         {patch && <aside className="ms-doc-preview">
           <strong>{t('建议 · 尚未写入', 'Suggestion · Not applied')}</strong>
-          {patch.proposal.kind === 'document'
-            ? <p>{proposed?.length ? proposed.map(plainTextOf).join('\n') : t('建议内容无效', 'Invalid proposal')}</p>
-            : patch.proposal.edits.map(edit => {
-              const a = refs?.ranges.find(r => r.rangeId === edit.rangeId)
-              return <p key={edit.rangeId}><button onClick={() => { setPane('read'); requestAnimationFrame(() => reader.current?.reveal(edit.rangeId)) }}>
-                #{doc.blocks.findIndex(b => b.id === a?.blockId) + 1} · v{edit.baseRevision}</button> {t('原文', 'Original')} <del>{a?.quote}</del>
-                {' → '}{t('建议', 'Proposed')} <ins>{edit.replacementText || t('删除', 'Delete')}</ins></p>
-            })}
+          {'mode' in patch.proposal
+            ? (patch.proposal.mode === 'regenerate'
+              ? <p>{proposed?.length ? proposed.map(plainTextOf).join('\n') : t('建议内容无效', 'Invalid proposal')}</p>
+              : patch.proposal.edits.map((edit, idx) => <p key={idx}>{edit.html ?? edit.text ?? edit.cells?.join(' | ') ?? edit.imageSrc ?? ''}</p>))
+            : patch.proposal.kind === 'document'
+              ? <p>{proposed?.length ? proposed.map(plainTextOf).join('\n') : t('建议内容无效', 'Invalid proposal')}</p>
+              : patch.proposal.kind === 'blocks'
+                ? patch.proposal.blocks.map(item => <p key={item.blockId}>{item.html}</p>)
+                : patch.proposal.edits.map(edit => {
+                  const a = refs?.ranges.find(r => r.rangeId === edit.rangeId)
+                  return <p key={edit.rangeId}><button onClick={() => { setPane('read'); requestAnimationFrame(() => reader.current?.reveal(edit.rangeId)) }}>
+                    #{doc.blocks.findIndex(b => b.id === a?.blockId) + 1} · v{edit.baseRevision}</button> {t('原文', 'Original')} <del>{a?.quote}</del>
+                    {' → '}{t('建议', 'Proposed')} <ins>{edit.replacementText || t('删除', 'Delete')}</ins></p>
+                })}
         </aside>}
         {pane === 'source' && <Source doc={doc} title={work.title} zh={zh} />}
         <div className="ms-doc-paper-pane" style={{ display: pane === 'source' ? 'none' : 'flex' }}>
           <DocReader ref={reader} api={api} doc={doc} title={work.title} zh={zh} zoom={view.zoom}
+            pickMode={pickMode} onPickModeChange={setPickMode} onLayoutIssue={setLayoutIssues}
             ranges={refs?.ranges ?? ranges} images={refs?.images ?? images} onAppend={append} />
         </div>
       </div>

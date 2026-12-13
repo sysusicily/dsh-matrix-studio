@@ -1,5 +1,5 @@
-import { docId, type Anchor, type DocBlock } from '../shared/doc.js'
-import { htmlBlockText, leaves, leafText } from '../shared/doc-sanitize.js'
+import { docId, type Anchor, type DocBlock, type ElementLocator, type TableScope } from '../shared/doc.js'
+import { htmlBlockText, leaves, leafText, tableBlockText } from '../shared/doc-sanitize.js'
 
 /** Cross-realm element check (works for nodes inside an iframe document). */
 function isElement(node: unknown): node is HTMLElement {
@@ -155,15 +155,324 @@ export function captureRanges(root: HTMLElement, blocks: DocBlock[], range: Rang
   return result
 }
 
+/** Compute deterministic child-element index path from `blockRoot` to `target`. */
+export function computeElementLocator(blockRoot: HTMLElement, target: HTMLElement): ElementLocator {
+  const path: number[] = []
+  let cur: HTMLElement | null = target
+  while (cur && cur !== blockRoot) {
+    const parent: HTMLElement | null = cur.parentElement
+    if (!parent) break
+    const idx = Array.prototype.indexOf.call(parent.children, cur)
+    if (idx < 0) break
+    path.unshift(idx)
+    cur = parent
+  }
+  return { path, tag: target.nodeName.toLowerCase() }
+}
+
+/** Find a descendant element inside `blockRoot` by deterministic child-element path. */
+export function resolveElementByPath(blockRoot: HTMLElement, path: readonly number[]): HTMLElement | undefined {
+  let cur: HTMLElement = blockRoot
+  for (const idx of path) {
+    const next = cur.children[idx]
+    if (!isElement(next)) return undefined
+    cur = next
+  }
+  return cur
+}
+
+export interface DomTableCellEntry {
+  cell: HTMLTableCellElement
+  originRow: number
+  originCol: number
+  colspan: number
+  rowspan: number
+}
+
+export interface DomTableGrid {
+  rows: HTMLTableRowElement[]
+  grid: (DomTableCellEntry | undefined)[][]
+  colCount: number
+  findCell(cell: Element): DomTableCellEntry | undefined
+  cellsInCol(colIndex: number): HTMLTableCellElement[]
+}
+
+/** Expand a DOM `<table>` (including `colspan`/`rowspan`) into a 2D logical grid. */
+export function buildDomTableGrid(table: HTMLTableElement): DomTableGrid {
+  const rows: HTMLTableRowElement[] = []
+  for (const child of Array.from(table.children)) {
+    const tag = child.nodeName.toLowerCase()
+    if (tag === 'tr') rows.push(child as HTMLTableRowElement)
+    else if (tag === 'thead' || tag === 'tbody' || tag === 'tfoot') {
+      for (const tr of Array.from(child.children)) {
+        if (tr.nodeName.toLowerCase() === 'tr') rows.push(tr as HTMLTableRowElement)
+      }
+    }
+  }
+  const grid: (DomTableCellEntry | undefined)[][] = Array.from({ length: rows.length }, () => [])
+  let colCount = 0
+  const byEl = new Map<Element, DomTableCellEntry>()
+  for (let r = 0; r < rows.length; r++) {
+    let c = 0
+    for (const child of Array.from(rows[r]!.children)) {
+      const tag = child.nodeName.toLowerCase()
+      if (tag !== 'th' && tag !== 'td') continue
+      const cell = child as HTMLTableCellElement
+      while (grid[r]![c] !== undefined) c++
+      const colspan = Math.max(1, cell.colSpan || Number.parseInt(cell.getAttribute('colspan') ?? '1', 10) || 1)
+      const rowspan = Math.max(1, cell.rowSpan || Number.parseInt(cell.getAttribute('rowspan') ?? '1', 10) || 1)
+      const entry: DomTableCellEntry = { cell, originRow: r, originCol: c, colspan, rowspan }
+      byEl.set(cell, entry)
+      for (let dr = 0; dr < rowspan; dr++) {
+        if (!grid[r + dr]) grid[r + dr] = []
+        for (let dc = 0; dc < colspan; dc++) grid[r + dr]![c + dc] = entry
+      }
+      c += colspan
+      if (c > colCount) colCount = c
+    }
+  }
+  return {
+    rows,
+    grid,
+    colCount,
+    findCell: (cell: Element) => byEl.get(cell),
+    cellsInCol: (colIndex: number) => {
+      const out: HTMLTableCellElement[] = []
+      const seen = new Set<HTMLTableCellElement>()
+      for (let r = 0; r < grid.length; r++) {
+        const entry = grid[r]?.[colIndex]
+        if (entry && !seen.has(entry.cell)) {
+          seen.add(entry.cell)
+          out.push(entry.cell)
+        }
+      }
+      return out
+    },
+  }
+}
+
+/** Capture an anchor for a table cell, logical row, logical column, or whole table. */
+export function captureTableScopeAnchor(
+  root: HTMLElement,
+  block: DocBlock,
+  table: HTMLTableElement,
+  scope: TableScope,
+  rowIndex: number,
+  colIndex: number,
+  existing: Anchor[],
+  zh: boolean,
+): Anchor | undefined {
+  if (scope === 'table') {
+    return captureElementAnchor(root, block, table, existing, zh)
+  }
+  const top = Array.from(root.children).find(node => node.getAttribute('data-block') === block.id)
+  if (!top || !isElement(top) || !top.contains(table)) return undefined
+  const grid = buildDomTableGrid(table)
+  const tableLoc = computeElementLocator(top, table)
+  const tablePath = tableLoc.path.length > 0 ? tableLoc.path : undefined
+
+  if (scope === 'row') {
+    const tr = grid.rows[rowIndex]
+    if (!tr) return undefined
+    const cells = Array.from(tr.children).filter(el => el.nodeName.toLowerCase() === 'th' || el.nodeName.toLowerCase() === 'td')
+    const quote = cells.map(c => (c.textContent ?? '').trim()).join(' | ') || (zh ? `表格第 ${rowIndex + 1} 行` : `Table row ${rowIndex + 1}`)
+    for (const a of existing) {
+      if (a.blockId === block.id && a.table?.scope === 'row' && a.table.rowIndex === rowIndex) {
+        throw new Error(zh ? `第 ${rowIndex + 1} 行已引用` : `Row ${rowIndex + 1} already attached`)
+      }
+      if (a.blockId === block.id && (!a.table || a.table.scope === 'table')) {
+        throw new Error(zh ? '选区与已有表格引用重叠' : 'Selection overlaps an existing table reference')
+      }
+    }
+    const rawHtml = tr.outerHTML.length <= 16000 ? tr.outerHTML : undefined
+    return {
+      rangeId: docId(), blockId: block.id, leafId: block.id, baseRevision: block.revision,
+      start: 0, end: quote.length, quote,
+      ...(rawHtml ? { html: rawHtml } : {}),
+      table: { scope: 'row', rowIndex, rowCount: grid.rows.length, colCount: grid.colCount, ...(tablePath ? { tablePath } : {}) },
+    }
+  }
+
+  if (scope === 'col') {
+    const colCells = grid.cellsInCol(colIndex)
+    if (colCells.length === 0) return undefined
+    const quote = colCells.map(c => (c.textContent ?? '').trim()).join(' / ') || (zh ? `表格第 ${colIndex + 1} 列` : `Table column ${colIndex + 1}`)
+    for (const a of existing) {
+      if (a.blockId === block.id && a.table?.scope === 'col' && a.table.colIndex === colIndex) {
+        throw new Error(zh ? `第 ${colIndex + 1} 列已引用` : `Column ${colIndex + 1} already attached`)
+      }
+      if (a.blockId === block.id && (!a.table || a.table.scope === 'table')) {
+        throw new Error(zh ? '选区与已有表格引用重叠' : 'Selection overlaps an existing table reference')
+      }
+    }
+    const colHtml = colCells.map((c, idx) => `<!-- row ${idx + 1} -->${c.outerHTML}`).join('\n')
+    const rawHtml = colHtml.length <= 16000 ? colHtml : undefined
+    return {
+      rangeId: docId(), blockId: block.id, leafId: block.id, baseRevision: block.revision,
+      start: 0, end: quote.length, quote,
+      ...(rawHtml ? { html: rawHtml } : {}),
+      table: { scope: 'col', colIndex, rowCount: grid.rows.length, colCount: grid.colCount, ...(tablePath ? { tablePath } : {}) },
+    }
+  }
+
+  // scope === 'cell'
+  const entry = grid.grid[rowIndex]?.[colIndex]
+  if (!entry) return undefined
+  const cell = entry.cell
+  if (block.kind === 'table' && cell.dataset.leaf) {
+    const leaf = leaves(block).find(l => l.id === cell.dataset.leaf)
+    if (leaf) {
+      const quote = leafText(leaf)
+      if (!quote.trim()) return undefined
+      for (const a of existing) {
+        if (a.blockId === block.id && a.leafId === leaf.id && a.start < quote.length && a.end > 0) {
+          throw new Error(zh ? '该单元格已引用' : 'Cell already attached')
+        }
+      }
+      return {
+        rangeId: docId(), blockId: block.id, leafId: leaf.id, baseRevision: block.revision,
+        start: 0, end: quote.length, quote,
+        table: { scope: 'cell', rowIndex, colIndex, rowCount: grid.rows.length, colCount: grid.colCount },
+      }
+    }
+  }
+  const quote = (cell.textContent ?? '').trim() || (zh ? `第 ${rowIndex + 1} 行第 ${colIndex + 1} 列` : `R${rowIndex + 1}C${colIndex + 1}`)
+  const domPath = computeElementLocator(top, cell)
+  const rawHtml = cell.outerHTML.length <= 16000 ? cell.outerHTML : undefined
+  return {
+    rangeId: docId(), blockId: block.id, leafId: block.id, baseRevision: block.revision,
+    start: 0, end: quote.length, quote,
+    ...(rawHtml ? { html: rawHtml } : {}),
+    domPath,
+    table: { scope: 'cell', rowIndex, colIndex, rowCount: grid.rows.length, colCount: grid.colCount, ...(tablePath ? { tablePath } : {}) },
+  }
+}
+
+/** Build a single anchor for a picked HTML object block (table, card, grid, callout, hero, SVG, code, quote). */
+export function captureElementAnchor(
+  root: HTMLElement,
+  block: DocBlock,
+  el: HTMLElement,
+  existing: Anchor[],
+  zh: boolean,
+): Anchor | undefined {
+  if (block.kind === 'table') {
+    const quote = tableBlockText(block)
+    if (!quote.trim()) return undefined
+    for (const a of existing) {
+      if (a.blockId === block.id && a.leafId === block.id) {
+        throw new Error(zh ? '该表格已引用' : 'Table already attached')
+      }
+    }
+    return { rangeId: docId(), blockId: block.id, leafId: block.id, baseRevision: block.revision, start: 0, end: quote.length, quote, table: { scope: 'table' } }
+  }
+  if (block.kind === 'quote' || block.kind === 'code') {
+    const quote = leafText(block.leaf)
+    if (!quote.trim()) return undefined
+    for (const a of existing) {
+      if (a.blockId === block.id && a.leafId === block.leaf.id && a.start < quote.length && a.end > 0) {
+        throw new Error(zh ? '该区块已引用或与已有引用重叠' : 'Block already attached or overlaps a reference')
+      }
+    }
+    return { rangeId: docId(), blockId: block.id, leafId: block.leaf.id, baseRevision: block.revision, start: 0, end: quote.length, quote }
+  }
+  if (block.kind === 'html') {
+    const top = Array.from(root.children).find(node => node.getAttribute('data-block') === block.id)
+    if (!top || !isElement(top) || !top.contains(el)) return undefined
+    const text = htmlBlockText(block.html)
+    const rawHtml = el.outerHTML.length <= 16000 ? el.outerHTML : undefined
+    const domPath = computeElementLocator(top, el)
+    const isTable = el.nodeName.toLowerCase() === 'table'
+    if (!text.trim() && (el.nodeName.toLowerCase() === 'svg' || el.querySelector('svg') !== null)) {
+      const quote = zh ? '[SVG 图表]' : '[SVG graphic]'
+      for (const a of existing) {
+        if (a.blockId === block.id && a.leafId === block.id) {
+          throw new Error(zh ? '该图表已引用' : 'Graphic already attached')
+        }
+      }
+      return {
+        rangeId: docId(), blockId: block.id, leafId: block.id, baseRevision: block.revision,
+        start: 0, end: quote.length, quote, ...(rawHtml ? { html: rawHtml } : {}), domPath,
+      }
+    }
+    const start = offset(top, el, 0, 0)
+    const end = offset(top, el, el.childNodes.length, text.length)
+    const quote = text.slice(start, end)
+    if (!quote.trim()) return undefined
+    for (const a of existing) {
+      if (a.blockId !== block.id || a.leafId !== block.id || end <= a.start || start >= a.end) continue
+      if (a.start === start && a.end === end) throw new Error(zh ? '该区块已引用' : 'Block already attached')
+      throw new Error(zh ? '选区与已有引用重叠' : 'Selection overlaps a reference')
+    }
+    return {
+      rangeId: docId(), blockId: block.id, leafId: block.id, baseRevision: block.revision,
+      start, end, quote, ...(rawHtml ? { html: rawHtml } : {}), domPath,
+      ...(isTable ? { table: { scope: 'table' as const, ...(domPath.path.length > 0 ? { tablePath: domPath.path } : {}) } } : {}),
+    }
+  }
+  return undefined
+}
+
+export const captureTableAnchor = captureElementAnchor
+
 export function findHighlight(root: HTMLElement, blocks: DocBlock[], anchor: Anchor) {
   const block = blocks.find(b => b.id === anchor.blockId)
   if (!block || block.revision !== anchor.baseRevision) return
+  const blockEl = Array.from(root.querySelectorAll<HTMLElement>('[data-block]'))
+    .find(node => node.dataset.block === block.id)
+  if (anchor.table && blockEl) {
+    const tableEl = (anchor.table.tablePath ? resolveElementByPath(blockEl, anchor.table.tablePath) : undefined)
+      ?? (blockEl.nodeName.toLowerCase() === 'table' ? blockEl : blockEl.querySelector<HTMLElement>('table'))
+    if (tableEl && tableEl.nodeName.toLowerCase() === 'table') {
+      const grid = buildDomTableGrid(tableEl as HTMLTableElement)
+      if (anchor.table.scope === 'row' && anchor.table.rowIndex !== undefined) {
+        const tr = grid.rows[anchor.table.rowIndex]
+        if (tr) {
+          const range = tr.ownerDocument.createRange()
+          range.selectNodeContents(tr)
+          return range
+        }
+      } else if (anchor.table.scope === 'col' && anchor.table.colIndex !== undefined) {
+        const cells = grid.cellsInCol(anchor.table.colIndex)
+        if (cells.length > 0) {
+          const range = cells[0]!.ownerDocument.createRange()
+          range.selectNodeContents(cells[0]!)
+          return range
+        }
+      } else if (anchor.table.scope === 'cell' && anchor.table.rowIndex !== undefined && anchor.table.colIndex !== undefined) {
+        const cell = grid.grid[anchor.table.rowIndex]?.[anchor.table.colIndex]?.cell
+        if (cell) {
+          const range = cell.ownerDocument.createRange()
+          range.selectNodeContents(cell)
+          return range
+        }
+      } else {
+        const range = tableEl.ownerDocument.createRange()
+        range.selectNodeContents(tableEl)
+        return range
+      }
+    }
+  }
+  if (anchor.domPath && blockEl) {
+    const target = resolveElementByPath(blockEl, anchor.domPath.path)
+    if (target) {
+      const range = target.ownerDocument.createRange()
+      range.selectNodeContents(target)
+      return range
+    }
+  }
+  if (block.kind === 'table' && anchor.leafId === block.id) {
+    if (blockEl) {
+      const range = blockEl.ownerDocument.createRange()
+      range.selectNodeContents(blockEl)
+      return range
+    }
+    return
+  }
   if (block.kind === 'html') {
     const text = htmlBlockText(block.html)
     if (anchor.leafId !== block.id || text.slice(anchor.start, anchor.end) !== anchor.quote) return
-    const el = Array.from(root.querySelectorAll<HTMLElement>('[data-block]'))
-      .find(node => node.dataset.block === block.id)
-    if (el) return leafRange(el, anchor.start, anchor.end)
+    if (blockEl) return leafRange(blockEl, anchor.start, anchor.end)
     return
   }
   const leaf = leaves(block).find(l => l.id === anchor.leafId)

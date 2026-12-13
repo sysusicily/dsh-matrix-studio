@@ -8,23 +8,92 @@
  * be quoted directly into the conversation.
  */
 import React, { useCallback, useEffect, useImperativeHandle, useRef, useState, type ReactNode } from 'react'
-import { docId, type Anchor, type DocDocument, type ImageRef } from '../shared/doc.js'
-import { renderDocument } from '../shared/doc-sanitize.js'
+import { docId, type Anchor, type DocDocument, type ElementLocator, type ImageRef, type TableScope } from '../shared/doc.js'
+import { extractManagedAssets, renderDocument } from '../shared/doc-sanitize.js'
 import type { StudioApi } from './api.js'
-import { captureRanges, findHighlight, paperRange, selectRange } from './doc-selection.js'
+import {
+  buildDomTableGrid, captureElementAnchor, captureRanges, captureTableScopeAnchor,
+  computeElementLocator, findHighlight, paperRange, selectRange,
+} from './doc-selection.js'
+import type { QuoteKind } from './doc-sent-quotes.js'
 
 export interface DocReaderHandle {
   reveal(id: string): void
+}
+
+export interface LayoutIssue {
+  kind: 'overflow' | 'collapsed' | 'broken-image'
+  blockId: string
+  message: string
+}
+
+/** Lightweight visual layout probe run inside the rendered reader iframe. */
+export function probeReaderLayout(root: HTMLElement, zh: boolean): LayoutIssue[] {
+  const issues: LayoutIssue[] = []
+  const rootWidth = root.clientWidth
+  for (const el of Array.from(root.querySelectorAll<HTMLElement>('[data-block]'))) {
+    const blockId = el.dataset.block ?? ''
+    if (!blockId) continue
+    const tag = el.nodeName.toLowerCase()
+    if (tag === 'style') continue
+    if (rootWidth > 0 && el.clientWidth > 0 && el.scrollWidth > Math.max(el.clientWidth, rootWidth) + 4 && tag !== 'pre') {
+      const overflowPx = Math.round(el.scrollWidth - Math.max(el.clientWidth, rootWidth))
+      issues.push({
+        kind: 'overflow',
+        blockId,
+        message: zh
+          ? `区块 ${blockId} 存在横向溢出（超出 ${overflowPx}px），可能导致内容被截断或跑版`
+          : `Block ${blockId} overflows horizontally by ${overflowPx}px`,
+      })
+    }
+    if (el.hasAttribute('data-html')) {
+      const text = (el.textContent ?? '').trim()
+      const rect = el.getBoundingClientRect()
+      if (text.length > 0 && rect.width > 0 && rect.height === 0) {
+        issues.push({
+          kind: 'collapsed',
+          blockId,
+          message: zh
+            ? `区块 ${blockId} 渲染高度塌陷为 0，存在可见内容被隐藏`
+            : `Block ${blockId} collapsed to zero height despite having visible text`,
+        })
+      }
+    }
+    for (const img of Array.from(el.querySelectorAll<HTMLImageElement>('img'))) {
+      const src = img.getAttribute('src') ?? ''
+      if (src && img.complete && img.naturalWidth === 0) {
+        issues.push({
+          kind: 'broken-image',
+          blockId,
+          message: zh
+            ? `区块 ${blockId} 中存在无法加载的破图（alt: ${img.alt || '无'}）`
+            : `Broken image detected in block ${blockId}`,
+        })
+      }
+    }
+  }
+  return issues
 }
 
 interface PickedImage {
   key: string
   blockId: string
   assetId?: string
+  domPath?: ElementLocator
   src: string
   alt: string
   width: number
   height: number
+}
+
+interface PickedTable {
+  blockId: string
+  table: HTMLTableElement
+  rowIndex: number
+  colIndex: number
+  rowCount: number
+  colCount: number
+  scope: TableScope
 }
 
 interface Props {
@@ -35,15 +104,106 @@ interface Props {
   zoom?: number
   ranges?: Anchor[]
   images?: ImageRef[]
-  onAppend?: (ranges: Anchor[], images: ImageRef[], inlineImageUrls?: ReadonlyMap<string, string>) => void
+  pickMode?: boolean
+  onPickModeChange?: (next: boolean) => void
+  onLayoutIssue?: (issues: LayoutIssue[]) => void
+  onAppend?: (
+    ranges: Anchor[],
+    images: ImageRef[],
+    inlineImageUrls?: ReadonlyMap<string, string>,
+    anchorKinds?: ReadonlyMap<string, QuoteKind>,
+  ) => void
+}
+
+interface PickedBlock {
+  blockId: string
+  element: HTMLElement
+  kind: 'table' | 'svg' | 'card' | 'grid' | 'callout' | 'hero' | 'code' | 'block'
+  parents: HTMLElement[]
+  history: HTMLElement[]
+}
+
+const OBJECT_SELECTOR = 'table,svg,figure,blockquote,pre,details,'
+  + '.hero,.stats,.stat,.card,.callout,.summary-box,.banner,.bar-chart,.pull-quote,'
+  + '.grid-2,.grid-3,.grid-4,.timeline,.steps,.checklist,.crosslist,.kv,.frame'
+
+function isVisualBox(el: HTMLElement): boolean {
+  if (!el.matches('div,section,article,header,aside,dl,ul,ol')) return false
+  // Inside a rich HTML block, a styled container (border/background/shadow/grid/flex) is a distinct visual object.
+  const styleAttr = el.getAttribute('style') ?? ''
+  if (/(?:border|background|box-shadow|display\s*:\s*(?:grid|flex))/i.test(styleAttr)) return true
+  if (el.classList.length > 0 && el.closest('[data-html]') !== null) return true
+  try {
+    const cs = el.ownerDocument.defaultView?.getComputedStyle(el)
+    if (!cs) return false
+    const hasBorder = Number.parseFloat(cs.borderTopWidth) > 0 || Number.parseFloat(cs.borderLeftWidth) > 0
+    const hasBg = (cs.backgroundColor !== '' && cs.backgroundColor !== 'rgba(0, 0, 0, 0)' && cs.backgroundColor !== 'transparent')
+      || (cs.backgroundImage !== '' && cs.backgroundImage !== 'none')
+    const hasShadow = cs.boxShadow !== '' && cs.boxShadow !== 'none'
+    const isLayout = (cs.display === 'grid' || cs.display === 'flex') && el.children.length >= 2
+    return hasBorder || hasBg || hasShadow || isLayout
+  } catch {
+    return false
+  }
+}
+
+function classifyObject(el: HTMLElement): PickedBlock['kind'] {
+  const tag = el.nodeName.toLowerCase()
+  if (tag === 'table') return 'table'
+  if (tag === 'svg') return 'svg'
+  if (tag === 'pre') return 'code'
+  if (el.matches('.hero')) return 'hero'
+  if (el.matches('.stats,.grid-2,.grid-3,.grid-4')) return 'grid'
+  if (el.matches('.stat,.card,.frame')) return 'card'
+  if (el.matches('.callout,.summary-box,.banner,.pull-quote,blockquote')) return 'callout'
+  const styleAttr = el.getAttribute('style') ?? ''
+  if (/display\s*:\s*(?:grid|flex)/i.test(styleAttr) && el.children.length >= 2) return 'grid'
+  return 'block'
+}
+
+/** Collect selectable HTML object blocks from innermost to outermost within the clicked `[data-block]`. */
+function findObjectChain(target: Element, root: HTMLElement): { blockId: string; chain: HTMLElement[] } | undefined {
+  const blockEl = target.closest<HTMLElement>('[data-block]')
+  const blockId = blockEl?.dataset.block
+  if (!blockEl || !blockId || !root.contains(blockEl)) return undefined
+  const isRichHtml = blockEl.hasAttribute('data-html')
+  const chain: HTMLElement[] = []
+  let cur: Element | null = target
+  while (cur && root.contains(cur)) {
+    const el = cur as HTMLElement
+    if (el.matches(OBJECT_SELECTOR) || (isRichHtml && isVisualBox(el))) {
+      chain.push(el)
+    }
+    if (cur === blockEl) break
+    cur = cur.parentElement
+  }
+  if (chain.length === 0) return undefined
+  return { blockId, chain }
+}
+
+function objectButtonLabel(kind: PickedBlock['kind'], zh: boolean): string {
+  switch (kind) {
+    case 'table': return zh ? '添加表格到对话' : 'Add table to chat'
+    case 'svg': return zh ? '添加图表到对话' : 'Add graphic to chat'
+    case 'card': return zh ? '添加卡片到对话' : 'Add card to chat'
+    case 'grid': return zh ? '添加区块组到对话' : 'Add group to chat'
+    case 'callout': return zh ? '添加提示块到对话' : 'Add callout to chat'
+    case 'hero': return zh ? '添加封面块到对话' : 'Add cover to chat'
+    case 'code': return zh ? '添加代码块到对话' : 'Add code to chat'
+    default: return zh ? '添加该区块到对话' : 'Add block to chat'
+  }
 }
 
 const READER_EXTRA_CSS = `
 ::highlight(doc-ref){background:color-mix(in srgb,var(--doc-accent,#2563eb) 26%,transparent)}
 img{cursor:zoom-in;transition:outline-color .15s ease}
 img[data-asset]{cursor:pointer}
-img[data-attached]{outline:2px solid #d09c2e;outline-offset:3px}
-img[data-picked]{outline:2px solid var(--doc-accent,#2563eb);outline-offset:3px}
+img[data-attached],table[data-attached],[data-attached]{outline:2px solid #d09c2e;outline-offset:3px}
+[data-picked]{outline:2px solid var(--doc-accent,#2563eb)!important;outline-offset:2px;border-radius:6px}
+td[data-picked],th[data-picked]{background:color-mix(in srgb,var(--doc-accent,#2563eb) 14%,transparent)!important}
+tr[data-picked]>td,tr[data-picked]>th{background:color-mix(in srgb,var(--doc-accent,#2563eb) 14%,transparent)!important}
+.ms-pick-overlay{position:fixed;pointer-events:none;z-index:9999;border:2px dashed var(--doc-accent,#2563eb);background:color-mix(in srgb,var(--doc-accent,#2563eb) 7%,transparent);border-radius:6px;transition:top .06s ease,left .06s ease,width .06s ease,height .06s ease;display:none}
+.ms-pick-tag{position:absolute;top:-22px;left:-2px;padding:1px 7px;border-radius:4px;background:var(--doc-accent,#2563eb);color:#fff;font:600 11px/18px -apple-system,BlinkMacSystemFont,sans-serif;white-space:nowrap;box-shadow:0 2px 6px rgba(0,0,0,.16)}
 .doc-empty-hint{margin:2.4em 0;padding:1.8em 1.6em;border-radius:16px;border:1.5px dashed var(--doc-line);background:var(--doc-wash);text-align:center;color:var(--doc-ink-faint);font-size:.95em;line-height:1.75}
 .doc-empty-hint strong{display:block;margin-bottom:.35em;color:var(--doc-ink-soft);font-size:1.05em}
 `
@@ -56,9 +216,8 @@ export async function documentHtml(
   options?: { annotate?: boolean },
 ): Promise<string> {
   const urls = new Map<string, string>()
-  for (const block of doc.blocks) {
-    if (block.kind !== 'image') continue
-    urls.set(block.assetId, await api.getDocThumbnail(doc.workId, block.assetId).catch(() => ''))
+  for (const assetId of extractManagedAssets(doc.blocks)) {
+    urls.set(assetId, await api.getDocThumbnail(doc.workId, assetId).catch(() => ''))
   }
   return renderDocument(doc, title, id => urls.get(id) ?? '', options)
 }
@@ -129,14 +288,53 @@ function prepareReaderHtml(html: string, doc: DocDocument, zh: boolean): string 
   return out
 }
 
+function hoverLabel(el: HTMLElement, zh: boolean): string {
+  const tag = el.nodeName.toLowerCase()
+  if (tag === 'img') return zh ? '图片' : 'Image'
+  if (tag === 'td' || tag === 'th') {
+    const table = el.closest('table')
+    if (table) {
+      const grid = buildDomTableGrid(table as HTMLTableElement)
+      const entry = grid.findCell(el)
+      if (entry) return zh ? `表格 · 第 ${entry.originRow + 1} 行 第 ${entry.originCol + 1} 列` : `Table · R${entry.originRow + 1}C${entry.originCol + 1}`
+    }
+    return zh ? '表格单元格' : 'Table cell'
+  }
+  if (tag === 'table') return zh ? '表格' : 'Table'
+  if (tag === 'svg') return zh ? 'SVG 图表' : 'SVG graphic'
+  if (tag === 'pre') return zh ? '代码块' : 'Code'
+  if (tag === 'p') return zh ? '段落' : 'Paragraph'
+  if (/^h[1-6]$/.test(tag)) return zh ? `标题 (${tag.toUpperCase()})` : `Heading (${tag.toUpperCase()})`
+  if (tag === 'ul' || tag === 'ol') return zh ? '列表' : 'List'
+  const kind = classifyObject(el)
+  switch (kind) {
+    case 'card': return zh ? '卡片' : 'Card'
+    case 'grid': return zh ? '区块组' : 'Grid'
+    case 'callout': return zh ? '提示块' : 'Callout'
+    case 'hero': return zh ? '封面块' : 'Cover'
+    default: return zh ? '区块' : 'Block'
+  }
+}
+
+function tableScopeLabel(picked: PickedTable, zh: boolean): string {
+  switch (picked.scope) {
+    case 'row': return zh ? `添加第 ${picked.rowIndex + 1} 行到对话` : `Add row ${picked.rowIndex + 1}`
+    case 'col': return zh ? `添加第 ${picked.colIndex + 1} 列到对话` : `Add col ${picked.colIndex + 1}`
+    case 'cell': return zh ? '添加单元格到对话' : 'Add cell'
+    default: return zh ? '添加表格到对话' : 'Add table to chat'
+  }
+}
+
 export const DocReader = React.forwardRef<DocReaderHandle, Props>(function DocReader(
-  { api, doc, title, zh, zoom = 100, ranges = [], images = [], onAppend },
+  { api, doc, title, zh, zoom = 100, ranges = [], images = [], pickMode = false, onPickModeChange, onLayoutIssue, onAppend },
   ref,
 ): ReactNode {
   const t = (cn: string, en: string) => zh ? cn : en
   const [state, setState] = useState<string | 'loading' | 'error'>('loading')
   const [bar, setBar] = useState<{ top: number; left: number }>()
   const [pickedImage, setPickedImage] = useState<PickedImage>()
+  const [pickedBlock, setPickedBlock] = useState<PickedBlock>()
+  const [pickedTable, setPickedTable] = useState<PickedTable>()
   const [lightbox, setLightbox] = useState<{ src: string; alt: string; actual: boolean }>()
   const [notice, setNotice] = useState('')
   const containerRef = useRef<HTMLDivElement>(null)
@@ -146,13 +344,23 @@ export const DocReader = React.forwardRef<DocReaderHandle, Props>(function DocRe
   const rangesRef = useRef(ranges)
   const imagesRef = useRef(images)
   const onAppendRef = useRef(onAppend)
+  const onLayoutIssueRef = useRef(onLayoutIssue)
+  const onPickModeChangeRef = useRef(onPickModeChange)
+  const pickModeRef = useRef(pickMode)
   const pickedImageRef = useRef<PickedImage>()
+  const pickedBlockRef = useRef<PickedBlock>()
+  const pickedTableRef = useRef<PickedTable>()
   const quotingRef = useRef(false)
   docRef.current = doc
   rangesRef.current = ranges
   imagesRef.current = images
   onAppendRef.current = onAppend
+  onLayoutIssueRef.current = onLayoutIssue
+  onPickModeChangeRef.current = onPickModeChange
+  pickModeRef.current = pickMode
   pickedImageRef.current = pickedImage
+  pickedBlockRef.current = pickedBlock
+  pickedTableRef.current = pickedTable
 
   const frameDoc = () => {
     try { return frameRef.current?.contentDocument ?? undefined } catch { return undefined }
@@ -163,6 +371,9 @@ export const DocReader = React.forwardRef<DocReaderHandle, Props>(function DocRe
     const idoc = frameDoc()
     const root = contentRoot()
     if (!idoc || !root) return
+    for (const el of Array.from(root.querySelectorAll<HTMLElement>('[data-picked]'))) {
+      delete el.dataset.picked
+    }
     const attachedAssets = new Set(imagesRef.current.map(item => item.assetId))
     const attachedBlocks = new Set(imagesRef.current.map(item => item.blockId))
     for (const img of Array.from(root.querySelectorAll<HTMLImageElement>('img'))) {
@@ -173,7 +384,29 @@ export const DocReader = React.forwardRef<DocReaderHandle, Props>(function DocRe
       if (isAttached) img.dataset.attached = ''
       else delete img.dataset.attached
       if (pickedImage?.key === key) img.dataset.picked = ''
-      else delete img.dataset.picked
+    }
+    const attachedTableBlocks = new Set(rangesRef.current.filter(r => r.leafId === r.blockId).map(r => r.blockId))
+    for (const table of Array.from(root.querySelectorAll<HTMLElement>('table'))) {
+      const blockId = table.closest<HTMLElement>('[data-block]')?.dataset.block ?? ''
+      if (blockId && attachedTableBlocks.has(blockId)) table.dataset.attached = ''
+      else delete table.dataset.attached
+    }
+    if (pickedBlock?.element && root.contains(pickedBlock.element)) {
+      pickedBlock.element.dataset.picked = ''
+    }
+    if (pickedTable && root.contains(pickedTable.table)) {
+      const grid = buildDomTableGrid(pickedTable.table)
+      if (pickedTable.scope === 'table') {
+        pickedTable.table.dataset.picked = ''
+      } else if (pickedTable.scope === 'row') {
+        const tr = grid.rows[pickedTable.rowIndex]
+        if (tr) tr.dataset.picked = ''
+      } else if (pickedTable.scope === 'col') {
+        for (const cell of grid.cellsInCol(pickedTable.colIndex)) cell.dataset.picked = ''
+      } else {
+        const cell = grid.grid[pickedTable.rowIndex]?.[pickedTable.colIndex]?.cell
+        if (cell) cell.dataset.picked = ''
+      }
     }
     const win = idoc.defaultView as (Window & { CSS?: { highlights?: Map<string, unknown> }; Highlight?: new (...ranges: Range[]) => unknown }) | null
     const registry = win?.CSS?.highlights
@@ -184,7 +417,7 @@ export const DocReader = React.forwardRef<DocReaderHandle, Props>(function DocRe
       .filter((r): r is Range => r !== undefined)
     if (found.length > 0) registry.set('doc-ref', new HighlightCtor(...found))
     else registry.delete('doc-ref')
-  }, [pickedImage])
+  }, [pickedImage, pickedBlock, pickedTable])
 
   useImperativeHandle(ref, () => ({
     reveal(id: string) {
@@ -216,6 +449,8 @@ export const DocReader = React.forwardRef<DocReaderHandle, Props>(function DocRe
     setState('loading')
     setBar(undefined)
     setPickedImage(undefined)
+    setPickedBlock(undefined)
+    setPickedTable(undefined)
     void documentHtml(api, doc, title, { annotate: true }).then(
       html => { if (alive) setState(prepareReaderHtml(html, doc, zh)) },
       () => { if (alive) setState('error') },
@@ -244,13 +479,15 @@ export const DocReader = React.forwardRef<DocReaderHandle, Props>(function DocRe
     if (range && !range.collapsed && range.toString().trim().length > 0) {
       bookmarkRef.current = range.cloneRange()
       setPickedImage(undefined)
+      setPickedBlock(undefined)
+      setPickedTable(undefined)
       const rect = range.getBoundingClientRect()
       const box = (rect.width === 0 && rect.height === 0 ? range.getClientRects()[0] : undefined) ?? rect
       measureBar(box)
       return
     }
     bookmarkRef.current = undefined
-    if (!pickedImageRef.current) setBar(undefined)
+    if (!pickedImageRef.current && !pickedBlockRef.current && !pickedTableRef.current) setBar(undefined)
   }, [measureBar])
 
   const quoteCurrent = useCallback(async () => {
@@ -265,7 +502,8 @@ export const DocReader = React.forwardRef<DocReaderHandle, Props>(function DocRe
       if (picked) {
         const block = docRef.current.blocks.find(b => b.id === picked.blockId)
         if (!block) return
-        if (imagesRef.current.some(item => item.blockId === block.id)) {
+        const pickedKey = picked.domPath ? `${block.id}:${picked.domPath.path.join('.')}` : block.id
+        if (imagesRef.current.some(item => (item.domPath ? `${item.blockId}:${item.domPath.path.join('.')}` : item.blockId) === pickedKey)) {
           throw new Error(t('该图片已引用', 'Image already attached'))
         }
         if (imagesRef.current.length >= 4) {
@@ -288,12 +526,13 @@ export const DocReader = React.forwardRef<DocReaderHandle, Props>(function DocRe
             ordinal,
             blockId: block.id,
             baseRevision: block.revision,
-            assetId: block.id,
-            sha256: '0'.repeat(64),
+            assetId: picked.assetId || block.id,
+            sha256: picked.assetId && /^[a-f0-9]{64}$/i.test(picked.assetId) ? picked.assetId.toLowerCase() : '0'.repeat(64),
             mime,
             width: Math.max(1, Math.round(picked.width)),
             height: Math.max(1, Math.round(picked.height)),
             alt: picked.alt,
+            ...(picked.domPath ? { domPath: picked.domPath } : {}),
           }
           const inlineUrls = picked.src ? new Map([[refId, picked.src]]) : undefined
           setPickedImage(undefined)
@@ -301,6 +540,29 @@ export const DocReader = React.forwardRef<DocReaderHandle, Props>(function DocRe
           append([], [imageRef], inlineUrls)
           return
         }
+        return
+      }
+      const tbl = pickedTableRef.current
+      if (tbl) {
+        const block = docRef.current.blocks.find(b => b.id === tbl.blockId)
+        if (!block) return
+        const anchor = captureTableScopeAnchor(root, block, tbl.table, tbl.scope, tbl.rowIndex, tbl.colIndex, rangesRef.current, zh)
+        if (!anchor) throw new Error(t('该表格选区为空，无法引用', 'This table selection is empty'))
+        const kind: QuoteKind = tbl.scope === 'row' ? 'table-row' : tbl.scope === 'col' ? 'table-col' : tbl.scope === 'cell' ? 'table-cell' : 'table'
+        setPickedTable(undefined)
+        setBar(undefined)
+        append([anchor], [], undefined, new Map([[anchor.rangeId, kind]]))
+        return
+      }
+      const obj = pickedBlockRef.current
+      if (obj) {
+        const block = docRef.current.blocks.find(b => b.id === obj.blockId)
+        if (!block) return
+        const anchor = captureElementAnchor(root, block, obj.element, rangesRef.current, zh)
+        if (!anchor) throw new Error(t('该区块为空，无法引用', 'This block is empty'))
+        setPickedBlock(undefined)
+        setBar(undefined)
+        append([anchor], [], undefined, new Map([[anchor.rangeId, obj.kind]]))
         return
       }
       const range = paperRange(root) ?? bookmarkRef.current
@@ -323,7 +585,11 @@ export const DocReader = React.forwardRef<DocReaderHandle, Props>(function DocRe
     if (!idoc) return
     idoc.documentElement.style.zoom = zoom === 100 ? '' : `${zoom}%`
     syncHighlights()
-  }, [syncHighlights, zoom])
+    const root = contentRoot()
+    if (root && onLayoutIssueRef.current) {
+      onLayoutIssueRef.current(probeReaderLayout(root, zh))
+    }
+  }, [syncHighlights, zoom, zh])
 
   useEffect(() => {
     const idoc = frameDoc()
@@ -333,7 +599,7 @@ export const DocReader = React.forwardRef<DocReaderHandle, Props>(function DocRe
 
   useEffect(() => {
     syncHighlights()
-  }, [ranges, images, pickedImage, state, syncHighlights])
+  }, [ranges, images, pickedImage, pickedBlock, pickedTable, state, syncHighlights])
 
   useEffect(() => {
     if (!lightbox) return
@@ -361,9 +627,53 @@ export const DocReader = React.forwardRef<DocReaderHandle, Props>(function DocRe
         } else if (event.key === 'Escape') {
           setBar(undefined)
           setPickedImage(undefined)
+          setPickedBlock(undefined)
+          setPickedTable(undefined)
           setLightbox(undefined)
+          if (pickModeRef.current) onPickModeChangeRef.current?.(false)
         }
       }
+      // Create a non-intrusive hover dashed-border overlay inside the iframe for pickMode.
+      let overlay = idoc.querySelector<HTMLElement>('.ms-pick-overlay')
+      if (!overlay) {
+        overlay = idoc.createElement('div')
+        overlay.className = 'ms-pick-overlay'
+        const tag = idoc.createElement('span')
+        tag.className = 'ms-pick-tag'
+        overlay.append(tag)
+        idoc.body.append(overlay)
+      }
+      const hideOverlay = () => {
+        if (overlay) overlay.style.display = 'none'
+      }
+      const resolveHoverTarget = (raw: Element | null, rootEl: HTMLElement): HTMLElement | undefined => {
+        if (!raw || !rootEl.contains(raw)) return undefined
+        const el = raw as HTMLElement
+        if (el.matches('img')) return el
+        const cell = el.closest<HTMLElement>('td,th')
+        if (cell && rootEl.contains(cell)) return cell
+        const obj = findObjectChain(el, rootEl)
+        if (obj?.chain[0]) return obj.chain[0]
+        const blockEl = el.closest<HTMLElement>('[data-block]')
+        return blockEl && rootEl.contains(blockEl) ? blockEl : undefined
+      }
+      const onMouseMove = (event: MouseEvent) => {
+        if (!pickModeRef.current || !overlay) { hideOverlay(); return }
+        const rootEl = contentRoot()
+        if (!rootEl) { hideOverlay(); return }
+        const hit = resolveHoverTarget(event.target as Element | null, rootEl)
+        if (!hit) { hideOverlay(); return }
+        const rect = hit.getBoundingClientRect()
+        if (rect.width <= 0 || rect.height <= 0) { hideOverlay(); return }
+        overlay.style.display = 'block'
+        overlay.style.top = `${Math.round(rect.top)}px`
+        overlay.style.left = `${Math.round(rect.left)}px`
+        overlay.style.width = `${Math.round(rect.width)}px`
+        overlay.style.height = `${Math.round(rect.height)}px`
+        const tagEl = overlay.querySelector<HTMLElement>('.ms-pick-tag')
+        if (tagEl) tagEl.textContent = hoverLabel(hit, zh)
+      }
+      const onMouseLeave = () => hideOverlay()
       const onDblClick = (event: MouseEvent) => {
         const target = event.target as Node | null
         if (target && target.nodeType === 1 && (target as Element).matches('img')) {
@@ -379,19 +689,26 @@ export const DocReader = React.forwardRef<DocReaderHandle, Props>(function DocRe
       }
       const onClick = (event: MouseEvent) => {
         const target = event.target as Node | null
+        if (pickModeRef.current) {
+          event.preventDefault()
+        }
         if (target && target.nodeType === 1 && (target as Element).matches('img')) {
           const img = target as HTMLImageElement
           const blockEl = img.closest<HTMLElement>('[data-block]')
           const blockId = blockEl?.dataset.block
-          if (blockId) {
+          if (blockId && blockEl) {
             const assetId = img.dataset.asset
             const src = img.currentSrc || img.getAttribute('src') || ''
+            const domPath = blockEl.hasAttribute('data-html') ? computeElementLocator(blockEl, img) : undefined
             idoc.getSelection()?.removeAllRanges()
             bookmarkRef.current = undefined
+            setPickedBlock(undefined)
+            setPickedTable(undefined)
             setPickedImage({
-              key: assetId || `${blockId}:${img.getAttribute('src') ?? ''}`,
+              key: domPath ? `${blockId}:${domPath.path.join('.')}` : (assetId || `${blockId}:${img.getAttribute('src') ?? ''}`),
               blockId,
               assetId,
+              domPath,
               src,
               alt: img.getAttribute('alt') ?? '',
               width: img.naturalWidth || img.width || 1,
@@ -401,9 +718,67 @@ export const DocReader = React.forwardRef<DocReaderHandle, Props>(function DocRe
             return
           }
         }
+        const rootEl = contentRoot()
+        const currentRange = rootEl ? paperRange(rootEl) : undefined
+        const hasTextSelection = Boolean(currentRange && !currentRange.collapsed && currentRange.toString().trim().length > 0)
+        // Clicking a table cell without dragging text selects that table with Cell / Row / Col / Table switcher.
+        if (!hasTextSelection && rootEl && target && target.nodeType === 1
+          && (pickModeRef.current || !(target as Element).closest('a, button, input, select, textarea'))) {
+          const cell = (target as Element).closest<HTMLTableCellElement>('td,th')
+          const table = cell?.closest<HTMLTableElement>('table')
+          const blockEl = table?.closest<HTMLElement>('[data-block]')
+          const blockId = blockEl?.dataset.block
+          if (cell && table && blockEl && blockId && rootEl.contains(table)) {
+            const grid = buildDomTableGrid(table)
+            const entry = grid.findCell(cell)
+            if (entry) {
+              bookmarkRef.current = undefined
+              setPickedImage(undefined)
+              setPickedBlock(undefined)
+              setPickedTable({
+                blockId,
+                table,
+                rowIndex: entry.originRow,
+                colIndex: entry.originCol,
+                rowCount: grid.rows.length,
+                colCount: grid.colCount,
+                scope: 'table',
+              })
+              const rect = table.getBoundingClientRect()
+              measureBar(rect.width === 0 && rect.height === 0 ? cell.getBoundingClientRect() : rect)
+              return
+            }
+          }
+          // Clicking an HTML object block (card, stat grid, callout, SVG, code, etc.) or any block in pickMode.
+          const found = findObjectChain(target as Element, rootEl)
+          if (found) {
+            const [element, ...parents] = found.chain
+            bookmarkRef.current = undefined
+            setPickedImage(undefined)
+            setPickedTable(undefined)
+            setPickedBlock({ blockId: found.blockId, element: element!, kind: classifyObject(element!), parents, history: [] })
+            measureBar(element!.getBoundingClientRect())
+            return
+          }
+          if (pickModeRef.current) {
+            const blockEl2 = (target as Element).closest<HTMLElement>('[data-block]')
+            const bid = blockEl2?.dataset.block
+            if (blockEl2 && bid && rootEl.contains(blockEl2)) {
+              bookmarkRef.current = undefined
+              setPickedImage(undefined)
+              setPickedTable(undefined)
+              setPickedBlock({ blockId: bid, element: blockEl2, kind: classifyObject(blockEl2), parents: [], history: [] })
+              measureBar(blockEl2.getBoundingClientRect())
+              return
+            }
+          }
+        }
         setPickedImage(undefined)
+        setPickedBlock(undefined)
+        setPickedTable(undefined)
       }
       const onScroll = () => {
+        hideOverlay()
         if (bookmarkRef.current) measureBar(bookmarkRef.current.getBoundingClientRect())
         else setBar(undefined)
       }
@@ -413,14 +788,19 @@ export const DocReader = React.forwardRef<DocReaderHandle, Props>(function DocRe
       idoc.addEventListener('keydown', onKeyDown)
       idoc.addEventListener('click', onClick)
       idoc.addEventListener('dblclick', onDblClick)
+      idoc.addEventListener('mousemove', onMouseMove, { passive: true })
+      idoc.addEventListener('mouseleave', onMouseLeave)
       idoc.defaultView?.addEventListener('scroll', onScroll, { passive: true })
       cleanup = () => {
+        hideOverlay()
         idoc.removeEventListener('mouseup', onPointerUp)
         idoc.removeEventListener('keyup', onPointerUp)
         idoc.removeEventListener('selectionchange', onSelectionChange)
         idoc.removeEventListener('keydown', onKeyDown)
         idoc.removeEventListener('click', onClick)
         idoc.removeEventListener('dblclick', onDblClick)
+        idoc.removeEventListener('mousemove', onMouseMove)
+        idoc.removeEventListener('mouseleave', onMouseLeave)
         idoc.defaultView?.removeEventListener('scroll', onScroll)
       }
     }
@@ -469,8 +849,80 @@ export const DocReader = React.forwardRef<DocReaderHandle, Props>(function DocRe
           onMouseDown={e => { e.preventDefault(); e.stopPropagation(); void quoteCurrent() }}
           onClick={e => { if (e.detail === 0) void quoteCurrent() }}
         >
-          {t('添加到对话', 'Add to chat')}
+          {pickedTable
+            ? tableScopeLabel(pickedTable, zh)
+            : pickedBlock
+              ? objectButtonLabel(pickedBlock.kind, zh)
+              : t('添加到对话', 'Add to chat')}
         </button>
+        {pickedTable && (
+          <>
+            {(['cell', 'row', 'col', 'table'] as const).map(scope => (
+              <button
+                key={scope}
+                type="button"
+                className="ms-doc-reader-bar-sub"
+                data-active={pickedTable.scope === scope ? 'true' : undefined}
+                onMouseDown={e => {
+                  e.preventDefault()
+                  e.stopPropagation()
+                  setPickedTable(prev => prev ? { ...prev, scope } : prev)
+                }}
+              >
+                {scope === 'cell' ? t('单元格', 'Cell')
+                  : scope === 'row' ? t('整行', 'Row')
+                    : scope === 'col' ? t('整列', 'Col')
+                      : t('整表', 'Table')}
+              </button>
+            ))}
+          </>
+        )}
+        {pickedBlock && pickedBlock.parents.length > 0 && (
+          <button
+            type="button"
+            className="ms-doc-reader-bar-sub"
+            title={t('扩大选中外层对象块', 'Select enclosing block')}
+            onMouseDown={e => {
+              e.preventDefault()
+              e.stopPropagation()
+              const [next, ...rest] = pickedBlock.parents
+              if (!next) return
+              setPickedBlock({
+                blockId: pickedBlock.blockId,
+                element: next,
+                kind: classifyObject(next),
+                parents: rest,
+                history: [pickedBlock.element, ...pickedBlock.history],
+              })
+              measureBar(next.getBoundingClientRect())
+            }}
+          >
+            {t('↑ 外层', '↑ Parent')}
+          </button>
+        )}
+        {pickedBlock && pickedBlock.history.length > 0 && (
+          <button
+            type="button"
+            className="ms-doc-reader-bar-sub"
+            title={t('细化选中内层对象块', 'Select inner block')}
+            onMouseDown={e => {
+              e.preventDefault()
+              e.stopPropagation()
+              const [prev, ...restHistory] = pickedBlock.history
+              if (!prev) return
+              setPickedBlock({
+                blockId: pickedBlock.blockId,
+                element: prev,
+                kind: classifyObject(prev),
+                parents: [pickedBlock.element, ...pickedBlock.parents],
+                history: restHistory,
+              })
+              measureBar(prev.getBoundingClientRect())
+            }}
+          >
+            {t('↓ 内层', '↓ Inner')}
+          </button>
+        )}
       </div>}
       {lightbox && <div
         className="ms-doc-lightbox"

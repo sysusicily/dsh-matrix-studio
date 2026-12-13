@@ -1,10 +1,11 @@
 import { defaultTreeAdapter, parseFragment, serializeOuter, type DefaultTreeAdapterTypes as Tree } from 'parse5'
 import {
   BLOCK_BYTES, DOC_BYTES, DOC_TOOL_NAME, docId, exact, fits, isDocId, isRevision, leaves, leafText, parseProposal,
-  type Anchor, type Body, type DocBlock, type DocDocument, type DocEdit, type DocSelection, type Leaf, type Mark, type Proposal, type Run,
+  type Anchor, type Body, type DocBlock, type DocDocument, type DocEdit, type DocSelection, type ElementLocator,
+  type Leaf, type Mark, type Proposal, type Run, type TableLocator,
 } from './doc.js'
 import {
-  cleanClass, componentCss, isCleanClass, isSafeCss, isSafeId, sanitizeCss, standaloneThemeCss, themeOf,
+  cleanClass, componentCss, isCleanClass, isSafeCss, isSafeId, sanitizeCss, scopeBlockCss, standaloneThemeCss, themeOf,
 } from './doc-theme.js'
 
 export { leaves, leafText }
@@ -175,6 +176,32 @@ function inline(leaf: Leaf): string {
   }).join('')
 }
 
+export const ASSET_SRC_PATTERN = /^asset:([a-f0-9]{64})$/i
+
+/** Collect every managed image `assetId` referenced by `image` blocks or `asset:<sha256>` inside `html` blocks. */
+export function extractManagedAssets(blocks: readonly Body[]): string[] {
+  const seen = new Set<string>()
+  for (const body of blocks) {
+    if (body.kind === 'image') {
+      seen.add(body.assetId)
+    } else if (body.kind === 'html') {
+      for (const m of body.html.matchAll(/\bsrc="asset:([a-f0-9]{64})"/gi)) {
+        if (m[1]) seen.add(m[1].toLowerCase())
+      }
+    }
+  }
+  return [...seen]
+}
+
+function resolveHtmlAssets(html: string, assetUrl: AssetUrl | undefined, annotate: boolean): string {
+  if (!assetUrl) return html
+  return html.replace(/<img\b([^>]*?)\bsrc="asset:([a-f0-9]{64})"([^>]*)>/gi, (full, before: string, id: string, after: string) => {
+    const resolved = assetUrl(id.toLowerCase())
+    if (!resolved || !/^(?:data:image\/(?:png|jpeg|webp);base64,|blob:)/i.test(resolved)) return full
+    const dataAttr = annotate && !/\bdata-asset=/.test(before + after) ? ` data-asset="${escape(id.toLowerCase())}"` : ''
+    return `<img${before}src="${escape(resolved)}"${dataAttr}${after}>`
+  })
+}
 type AssetUrl = (id: string) => string
 function figure(body: Extract<Body, { kind: 'image' }>, src: string) {
   return `<figure><img src="${escape(src)}" alt="${escape(body.alt)}"><figcaption>${inline(body.caption)}</figcaption></figure>`
@@ -505,7 +532,11 @@ export function renderDocument(
       check(total <= 48 * 1024 * 1024, 'too-large')
       return ''
     }
-    let output = body.kind === 'image' ? serialize(body, assetUrl) : base
+    let output = body.kind === 'image'
+      ? serialize(body, assetUrl)
+      : body.kind === 'html'
+        ? resolveHtmlAssets(base, assetUrl, annotate)
+        : base
     if (annotate) output = annotateBlock(output, block)
     const plain = body.kind === 'html'
       ? htmlBlockText(body.html)
@@ -697,7 +728,7 @@ function isAllowedAttr(tag: string, name: string, value: string, inSvg = false):
   if (name === 'type') return /^[a-z0-9/-]{1,40}$/i.test(value)
   // A remote image would be fetched the moment the document opens, telling a
   // third party who is reading what. Only bytes this profile already holds load.
-  if (name === 'src') return /^(?:data:image\/(?:png|jpeg|webp|gif);base64,|blob:)/i.test(value)
+  if (name === 'src') return /^(?:data:image\/(?:png|jpeg|webp|gif);base64,|blob:|asset:[a-f0-9]{64}$)/i.test(value)
   return !/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(value)
 }
 
@@ -1101,7 +1132,7 @@ export function validateDocHtml(html: string): DocHtmlValidation {
   const withoutCode = html
     .replace(/<pre(?:\s[^>]*)?>[\s\S]*?<\/pre\s*>/gi, '')
     .replace(/<code(?:\s[^>]*)?>[\s\S]*?<\/code\s*>/gi, '')
-  const escapedTag = /&lt;(?:div|section|header|article|footer|main|aside|table|style|svg)\b[^&\n]{0,60}/i.exec(withoutCode)
+  const escapedTag = /&lt;\/?(?:div|section|header|article|footer|main|aside|table|style|svg|span|p|mark|strong|em|h[1-6]|ul|ol|li|blockquote|figure)\b[^&\n]{0,60}/i.exec(withoutCode)
   if (escapedTag !== null) {
     errors.push(`正文检测到被错误转义的 HTML 标签片段（${escapedTag[0]}…），会被渲染为原始代码文本；请直接输出未转义的 HTML 标签。`)
   }
@@ -1138,6 +1169,11 @@ export function validateDocHtml(html: string): DocHtmlValidation {
   return { ok: true, blocks: bodies!.length }
 }
 
+/** Plain-text representation of a structured table block for whole-table quoting. */
+export function tableBlockText(block: Extract<Body, { kind: 'table' }>): string {
+  return block.rows.map(row => row.map(leafText).join(' | ')).join('\n')
+}
+
 /** Visible text of a stored HTML fragment, skipping `<style>` declarations. */
 export function htmlBlockText(html: string): string {
   const tree = parseFragment(html)
@@ -1159,6 +1195,35 @@ export function htmlBlockText(html: string): string {
 /** Replace UTF-16 range `[start, end)` in visible text nodes of a stored HTML fragment. */
 function spliceHtmlText(html: string, start: number, end: number, replacement: string): string {
   const tree = parseFragment(html)
+  // First pass: check how many distinct parent elements contain non-whitespace
+  // text overlapping `[start, end)`. Splicing plain text across multiple cards
+  // or grid items would hollow them out into empty boxes, so refuse it.
+  const touchedParents = new Set<unknown>()
+  let scan = 0
+  function inspect(nodes: Node[], parent: unknown) {
+    for (const node of nodes) {
+      if ('value' in node) {
+        const next = scan + node.value.length
+        if (next > start && scan < end) {
+          const sliceStart = Math.max(0, start - scan)
+          const sliceEnd = Math.min(node.value.length, end - scan)
+          if (node.value.slice(sliceStart, sliceEnd).trim().length > 0) {
+            touchedParents.add(parent)
+          }
+        }
+        scan = next
+        continue
+      }
+      if (!('tagName' in node)) continue
+      const tag = node.tagName.toLowerCase()
+      if (tag === 'style' || tag === 'script') continue
+      if (tag === 'br') { scan += 1; continue }
+      inspect(node.childNodes, node)
+    }
+  }
+  inspect(tree.childNodes, tree)
+  check(touchedParents.size <= 1, 'invalid')
+
   let offset = 0
   let inserted = false
   function walk(nodes: Node[]) {
@@ -1169,8 +1234,14 @@ function spliceHtmlText(html: string, start: number, end: number, replacement: s
         if (next > start && offset < end) {
           const prefix = offset < start ? node.value.slice(0, start - offset) : ''
           const suffix = next > end ? node.value.slice(end - offset) : ''
-          node.value = prefix + (inserted ? '' : replacement) + suffix
-          inserted = true
+          // Never dump replacement text into inter-element whitespace before a card.
+          const isPureWhitespace = node.value.trim().length === 0
+          if (isPureWhitespace && !inserted) {
+            node.value = prefix + suffix
+          } else {
+            node.value = prefix + (inserted ? '' : replacement) + suffix
+            inserted = true
+          }
         }
         offset = next
         continue
@@ -1193,6 +1264,30 @@ function boundary(text: string, offset: number): boolean {
   return new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(text).containing(offset)?.index === offset
 }
 
+function validateElementLocator(raw: unknown): asserts raw is ElementLocator {
+  check(exact(raw, ['path', 'tag']))
+  check(Array.isArray(raw.path) && raw.path.length <= 64
+    && raw.path.every(n => typeof n === 'number' && Number.isSafeInteger(n) && n >= 0 && n <= 10000))
+  check(typeof raw.tag === 'string' && /^[a-z][a-z0-9-]{0,31}$/i.test(raw.tag))
+}
+
+function validateTableLocator(raw: unknown): asserts raw is TableLocator {
+  check(raw !== null && typeof raw === 'object' && !Array.isArray(raw))
+  const obj = raw as Record<string, unknown>
+  const allowed = new Set(['scope', 'rowIndex', 'colIndex', 'rowCount', 'colCount', 'tablePath'])
+  for (const k of Object.keys(obj)) check(allowed.has(k))
+  check(obj.scope === 'cell' || obj.scope === 'row' || obj.scope === 'col' || obj.scope === 'table')
+  for (const field of ['rowIndex', 'colIndex', 'rowCount', 'colCount'] as const) {
+    if (obj[field] !== undefined) {
+      check(typeof obj[field] === 'number' && Number.isSafeInteger(obj[field]) && (obj[field] as number) >= 0 && (obj[field] as number) <= 10000)
+    }
+  }
+  if (obj.tablePath !== undefined) {
+    check(Array.isArray(obj.tablePath) && obj.tablePath.length <= 64
+      && obj.tablePath.every(n => typeof n === 'number' && Number.isSafeInteger(n) && n >= 0 && n <= 10000))
+  }
+}
+
 /** The document snapshot is informational: only touched blocks and epoch must still match. */
 export function validateSelection(doc: DocDocument, s: DocSelection): void {
   check(exact(s, ['id', 'workId', 'epoch', 'revisionSnapshot', 'ranges', 'images', 'createdAt']))
@@ -1203,21 +1298,42 @@ export function validateSelection(doc: DocDocument, s: DocSelection): void {
   const blocks = new Map(doc.blocks.map(block => [block.id, block]))
   const ids = new Set<string>()
   const seen: Anchor[] = []
+  const allowedAnchorKeys = new Set(['rangeId', 'blockId', 'leafId', 'baseRevision', 'start', 'end', 'quote', 'html', 'domPath', 'table'])
+  const requiredAnchorKeys = ['rangeId', 'blockId', 'leafId', 'baseRevision', 'start', 'end', 'quote']
   for (const a of s.ranges) {
-    const keys = ['rangeId', 'blockId', 'leafId', 'baseRevision', 'start', 'end', 'quote']
-    check(exact(a, keys) || exact(a, [...keys, 'html']))
+    check(a !== null && typeof a === 'object' && !Array.isArray(a))
+    for (const k of Object.keys(a)) check(allowedAnchorKeys.has(k))
+    for (const k of requiredAnchorKeys) check(Object.hasOwn(a, k))
     check(isDocId(a.rangeId) && !ids.has(a.rangeId) && isDocId(a.blockId) && isDocId(a.leafId)
       && isRevision(a.baseRevision) && Number.isSafeInteger(a.start) && Number.isSafeInteger(a.end)
       && a.start >= 0 && a.end > a.start && typeof a.quote === 'string')
     check(a.quote.trim())
     if (a.html !== undefined) string(a.html)
+    if (a.domPath !== undefined) validateElementLocator(a.domPath)
+    if (a.table !== undefined) validateTableLocator(a.table)
     const block = blocks.get(a.blockId)
     check(block && block.revision === a.baseRevision, 'stale')
     if (block.kind === 'html') {
       check(a.leafId === block.id, 'stale')
-      const text = htmlBlockText(block.html)
-      check(a.end <= text.length && text.slice(a.start, a.end) === a.quote, 'stale')
-      check(boundary(text, a.start) && boundary(text, a.end))
+      if (a.table && (a.table.scope === 'row' || a.table.scope === 'col' || a.table.scope === 'cell')) {
+        // Table row/col/cell anchors use logical grid coordinates rather than contiguous text offsets.
+        check(a.start === 0 && a.end === a.quote.length, 'stale')
+      } else {
+        const text = htmlBlockText(block.html)
+        if (!text.trim() && /<svg[\s>]/i.test(block.html)) {
+          check(a.start === 0 && a.end === a.quote.length, 'stale')
+        } else {
+          check(a.end <= text.length && text.slice(a.start, a.end) === a.quote, 'stale')
+          check(boundary(text, a.start) && boundary(text, a.end))
+        }
+      }
+    } else if (block.kind === 'table' && a.leafId === block.id) {
+      if (a.table && (a.table.scope === 'row' || a.table.scope === 'col' || a.table.scope === 'cell')) {
+        check(a.start === 0 && a.end === a.quote.length, 'stale')
+      } else {
+        const text = tableBlockText(block)
+        check(a.start === 0 && a.end === text.length && a.quote === text, 'stale')
+      }
     } else {
       const leaf = leaves(block).find(l => l.id === a.leafId)
       check(leaf, 'stale')
@@ -1225,15 +1341,30 @@ export function validateSelection(doc: DocDocument, s: DocSelection): void {
       check(a.end <= text.length && text.slice(a.start, a.end) === a.quote, 'stale')
       check(boundary(text, a.start) && boundary(text, a.end))
     }
-    check(!seen.some(b => a.blockId === b.blockId && a.leafId === b.leafId && a.start < b.end && b.start < a.end))
+    const overlaps = seen.some(b => {
+      if (a.blockId !== b.blockId || a.leafId !== b.leafId) return false
+      // Distinct table rows or distinct table columns in the same table do not overlap if they target different indices.
+      if (a.table && b.table && a.table.scope === b.table.scope) {
+        if (a.table.scope === 'row' && a.table.rowIndex !== b.table.rowIndex) return false
+        if (a.table.scope === 'col' && a.table.colIndex !== b.table.colIndex) return false
+      }
+      return a.start < b.end && b.start < a.end
+    })
+    check(!overlaps)
     ids.add(a.rangeId)
     seen.push(a)
   }
   const ordinals = new Set<number>()
-  const imageBlocks = new Set<string>()
+  const imageKeys = new Set<string>()
+  const allowedImageKeys = new Set(['refId', 'ordinal', 'blockId', 'baseRevision', 'assetId', 'sha256', 'mime', 'width', 'height', 'alt', 'domPath'])
+  const requiredImageKeys = ['refId', 'ordinal', 'blockId', 'baseRevision', 'assetId', 'sha256', 'mime', 'width', 'height', 'alt']
   for (const image of s.images) {
-    check(exact(image, ['refId', 'ordinal', 'blockId', 'baseRevision', 'assetId', 'sha256', 'mime', 'width', 'height', 'alt']))
-    check(isDocId(image.refId) && !ids.has(image.refId) && isDocId(image.blockId) && !imageBlocks.has(image.blockId)
+    check(image !== null && typeof image === 'object' && !Array.isArray(image))
+    for (const k of Object.keys(image)) check(allowedImageKeys.has(k))
+    for (const k of requiredImageKeys) check(Object.hasOwn(image, k))
+    if (image.domPath !== undefined) validateElementLocator(image.domPath)
+    const imageKey = image.domPath ? `${image.blockId}:${image.domPath.path.join('.')}` : image.blockId
+    check(isDocId(image.refId) && !ids.has(image.refId) && isDocId(image.blockId) && !imageKeys.has(imageKey)
       && isRevision(image.ordinal) && image.ordinal <= 4 && !ordinals.has(image.ordinal)
       && isRevision(image.baseRevision) && isDocId(image.assetId) && typeof image.sha256 === 'string'
       && /^[a-f0-9]{64}$/i.test(image.sha256) && ['image/png', 'image/jpeg', 'image/webp'].includes(image.mime)
@@ -1242,7 +1373,8 @@ export function validateSelection(doc: DocDocument, s: DocSelection): void {
     string(image.alt)
     const block = blocks.get(image.blockId)
     if (block?.kind === 'html') {
-      check(block.revision === image.baseRevision && image.assetId === block.id && /<img[\s>]/i.test(block.html), 'stale')
+      const validAsset = image.assetId === block.id || /^[a-f0-9]{64}$/i.test(image.assetId)
+      check(block.revision === image.baseRevision && validAsset && /<img[\s>]/i.test(block.html), 'stale')
     } else {
       check(block?.kind === 'image' && block.revision === image.baseRevision && block.assetId === image.assetId
         && block.alt === image.alt, 'stale')
@@ -1250,7 +1382,7 @@ export function validateSelection(doc: DocDocument, s: DocSelection): void {
       if (/^[a-f0-9]{64}$/.test(block.assetId)) check(block.assetId === image.sha256, 'stale')
     }
     ids.add(image.refId)
-    imageBlocks.add(image.blockId)
+    imageKeys.add(imageKey)
     ordinals.add(image.ordinal)
   }
 }
@@ -1278,7 +1410,7 @@ function splice(leaf: Leaf, { start, end }: Anchor, replacement: string) {
 export function applyRanges(doc: DocDocument, s: DocSelection, p: Extract<Proposal, { kind: 'ranges' }>): DocEdit['changes'] {
   validateSelection(doc, s)
   const proposal = parseProposal(p)
-  check(proposal?.kind === 'ranges' && proposal.edits.length === s.ranges.length)
+  check(proposal && 'kind' in proposal && proposal.kind === 'ranges' && proposal.edits.length === s.ranges.length)
   const edits = new Map(proposal.edits.map(e => [e.rangeId, e]))
   const changes = new Map<string, DocEdit['changes'][number]>()
   // Across leaves the order is immaterial. Descending offsets keep earlier anchors stable.
@@ -1295,7 +1427,8 @@ export function applyRanges(doc: DocDocument, s: DocSelection, p: Extract<Propos
     if (change.body.kind === 'html') {
       change.body = { kind: 'html', html: spliceHtmlText(change.body.html, a.start, a.end, edit.replacementText) }
     } else {
-      const leaf = leaves(change.body).find(l => l.id === a.leafId)!
+      const leaf = leaves(change.body).find(l => l.id === a.leafId)
+      check(leaf, 'invalid')
       splice(leaf, a, edit.replacementText)
     }
   }
@@ -1308,4 +1441,432 @@ export function applyRanges(doc: DocDocument, s: DocSelection, p: Extract<Propos
     check(bytes <= DOC_BYTES, 'too-large')
   }
   return result
+}
+
+
+/** Scope all `<style>` tags inside a local HTML fragment to `[data-block="<blockId>"]`. */
+export function scopeBlockHtmlStyles(
+  html: string,
+  blockId: string,
+): { ok: true; html: string } | { ok: false; reason: string } {
+  const safeId = blockId.replace(/["\\]/g, '')
+  const scopeSelector = `[data-block="${safeId}"]`
+  let failureReason: string | undefined
+  const scoped = html.replace(/<style(?:\s[^>]*)?>([\s\S]*?)<\/style\s*>/gi, (_full, body: string) => {
+    const res = scopeBlockCss(body, scopeSelector)
+    if (!res.ok) {
+      failureReason = res.reason
+      return ''
+    }
+    return res.css ? `<style>${res.css}</style>` : ''
+  })
+  if (failureReason) return { ok: false, reason: failureReason }
+  return { ok: true, html: scoped }
+}
+
+function elementChildren(node: { childNodes: Node[] }): Tree.Element[] {
+  return node.childNodes.filter((n): n is Tree.Element => 'tagName' in n)
+}
+
+/** Find a descendant element inside `root` by deterministic child-element index path. */
+export function findElementByPath(root: Tree.Element, path: readonly number[]): Tree.Element | undefined {
+  let current: Tree.Element = root
+  for (const idx of path) {
+    const kids = elementChildren(current)
+    const next = kids[idx]
+    if (!next) return undefined
+    current = next
+  }
+  return current
+}
+
+/** Replace only the subtree at `locator` inside `blockHtml`, leaving all sibling nodes byte-untouched. */
+export function replaceSubtreeByPath(
+  blockHtml: string,
+  locator: ElementLocator,
+  replacementHtml: string,
+  blockId: string,
+): { ok: true; html: string } | { ok: false; reason: string } {
+  const scoped = scopeBlockHtmlStyles(replacementHtml, blockId)
+  if (!scoped.ok) return scoped
+  let cleanReplacement: string
+  try {
+    cleanReplacement = sanitizeFragment(scoped.html)
+  } catch (err) {
+    return { ok: false, reason: `局部替换 HTML 清洗失败：${err instanceof Error ? err.message : 'invalid'}` }
+  }
+  if (locator.path.length === 0) {
+    try {
+      checkFragment(cleanReplacement)
+      return { ok: true, html: cleanReplacement }
+    } catch {
+      return { ok: false, reason: '替换后的顶层块 HTML 结构无效，请检查标签闭合与属性。' }
+    }
+  }
+  const tree = parseFragment(blockHtml)
+  const roots = elementChildren(tree)
+  const root = roots[0]
+  if (!root) return { ok: false, reason: '原区块 HTML 无法解析。' }
+  const target = findElementByPath(root, locator.path)
+  if (!target || target.tagName.toLowerCase() !== locator.tag.toLowerCase()) {
+    return { ok: false, reason: `目标子树定位失败（期望 <${locator.tag}>），原区块结构可能已变化。` }
+  }
+  const parent = target.parentNode as (Tree.Element | Tree.DocumentFragment | null)
+  if (!parent || !('childNodes' in parent)) return { ok: false, reason: '目标节点缺少父容器。' }
+  const repTree = parseFragment(cleanReplacement)
+  const newNodes = repTree.childNodes.filter(n => 'tagName' in n || n.nodeName === '#text')
+  if (newNodes.length === 0) return { ok: false, reason: '替换后的局部 HTML 为空。' }
+  for (const n of newNodes) (n as { parentNode: unknown }).parentNode = parent
+  const at = parent.childNodes.indexOf(target)
+  if (at < 0) return { ok: false, reason: '目标节点不在父容器中。' }
+  parent.childNodes.splice(at, 1, ...newNodes)
+  const serialized = outer(root)
+  try {
+    checkFragment(serialized)
+    return { ok: true, html: serialized }
+  } catch (err) {
+    const code = err instanceof Error ? err.message : 'invalid'
+    return { ok: false, reason: code === 'too-large' ? '替换后该区块超出 100KB 大小限制，请精简内容。' : '替换后区块 HTML 结构校验未通过。' }
+  }
+}
+
+/** Replace the `src` (and optional `alt`) of a targeted `<img>` inside a rich HTML block with a managed `asset:<id>` reference. */
+export function replaceImageByPath(
+  blockHtml: string,
+  locator: ElementLocator | undefined,
+  assetId: string,
+  alt?: string,
+): { ok: true; html: string } | { ok: false; reason: string } {
+  const tree = parseFragment(blockHtml)
+  const root = elementChildren(tree)[0]
+  if (!root) return { ok: false, reason: '原图片所在区块无法解析。' }
+  let img: Tree.Element | undefined
+  if (locator) {
+    const found = findElementByPath(root, locator.path)
+    if (found && found.tagName.toLowerCase() === 'img') img = found
+  } else {
+    const stack: Tree.Element[] = [root]
+    while (stack.length) {
+      const el = stack.shift()!
+      if (el.tagName.toLowerCase() === 'img') { img = el; break }
+      stack.push(...elementChildren(el))
+    }
+  }
+  if (!img) return { ok: false, reason: '未在目标区块中定位到要替换的 <img> 元素。' }
+  const setAttr = (name: string, value: string) => {
+    const existing = img!.attrs.find(a => a.name.toLowerCase() === name)
+    if (existing) existing.value = value
+    else img!.attrs.push({ name, value })
+  }
+  setAttr('src', `asset:${assetId}`)
+  if (alt !== undefined) setAttr('alt', alt)
+  const serialized = outer(root)
+  try {
+    checkFragment(serialized)
+    return { ok: true, html: serialized }
+  } catch {
+    return { ok: false, reason: '图片替换后区块 HTML 校验失败。' }
+  }
+}
+
+export interface HtmlTableGridCell {
+  cell: Tree.Element
+  originRow: number
+  originCol: number
+  colspan: number
+  rowspan: number
+}
+
+export interface HtmlTableGrid {
+  rows: Tree.Element[]
+  grid: (HtmlTableGridCell | undefined)[][]
+  colCount: number
+}
+
+/** Expand a `<table>` (including `colspan` / `rowspan`) into a 2D logical grid matrix. */
+export function buildHtmlTableGrid(tableEl: Tree.Element): HtmlTableGrid {
+  const rows: Tree.Element[] = []
+  for (const child of elementChildren(tableEl)) {
+    const tag = child.tagName.toLowerCase()
+    if (tag === 'tr') rows.push(child)
+    else if (tag === 'thead' || tag === 'tbody' || tag === 'tfoot') {
+      for (const tr of elementChildren(child)) {
+        if (tr.tagName.toLowerCase() === 'tr') rows.push(tr)
+      }
+    }
+  }
+  const grid: (HtmlTableGridCell | undefined)[][] = Array.from({ length: rows.length }, () => [])
+  let colCount = 0
+  for (let r = 0; r < rows.length; r++) {
+    const tr = rows[r]!
+    let c = 0
+    for (const cell of elementChildren(tr)) {
+      const tag = cell.tagName.toLowerCase()
+      if (tag !== 'th' && tag !== 'td') continue
+      while (grid[r]![c] !== undefined) c++
+      const colspan = Math.max(1, Number.parseInt(attr(cell, 'colspan') ?? '1', 10) || 1)
+      const rowspan = Math.max(1, Number.parseInt(attr(cell, 'rowspan') ?? '1', 10) || 1)
+      const entry: HtmlTableGridCell = { cell, originRow: r, originCol: c, colspan, rowspan }
+      for (let dr = 0; dr < rowspan; dr++) {
+        if (!grid[r + dr]) grid[r + dr] = []
+        for (let dc = 0; dc < colspan; dc++) {
+          grid[r + dr]![c + dc] = entry
+        }
+      }
+      c += colspan
+      if (c > colCount) colCount = c
+    }
+  }
+  return { rows, grid, colCount }
+}
+
+function locateTableElement(root: Tree.Element, tablePath?: readonly number[]): Tree.Element | undefined {
+  if (tablePath && tablePath.length > 0) {
+    const el = findElementByPath(root, tablePath)
+    return el?.tagName.toLowerCase() === 'table' ? el : undefined
+  }
+  if (root.tagName.toLowerCase() === 'table') return root
+  const stack: Tree.Element[] = [root]
+  while (stack.length) {
+    const el = stack.shift()!
+    if (el.tagName.toLowerCase() === 'table') return el
+    stack.push(...elementChildren(el))
+  }
+  return undefined
+}
+
+function parseRowCells(rowHtml: string): Tree.Element[] | null {
+  const trimmed = rowHtml.trim()
+  const wrapped = /^<tr[\s>]/i.test(trimmed) ? `<table><tbody>${trimmed}</tbody></table>` : `<table><tbody><tr>${trimmed}</tr></tbody></table>`
+  const tree = parseFragment(wrapped)
+  const table = elementChildren(tree)[0]
+  if (!table) return null
+  const { rows } = buildHtmlTableGrid(table)
+  const tr = rows[0]
+  if (!tr) return null
+  return elementChildren(tr).filter(el => el.tagName.toLowerCase() === 'th' || el.tagName.toLowerCase() === 'td')
+}
+
+function rowLogicalWidth(cells: readonly Tree.Element[]): number {
+  let width = 0
+  for (const cell of cells) {
+    width += Math.max(1, Number.parseInt(attr(cell, 'colspan') ?? '1', 10) || 1)
+  }
+  return width
+}
+
+/** Replace one row in a structured `table` block or a rich HTML `<table>`, checking column alignment. */
+export function replaceTableRow(
+  body: Body,
+  locator: TableLocator,
+  replacementRowHtml: string,
+  blockId: string,
+): { ok: true; body: Body } | { ok: false; reason: string } {
+  const rowIndex = locator.rowIndex
+  if (rowIndex === undefined || rowIndex < 0) return { ok: false, reason: '缺少有效的目标行索引 rowIndex。' }
+  const scoped = scopeBlockHtmlStyles(replacementRowHtml, blockId)
+  if (!scoped.ok) return scoped
+
+  const baseHtml = body.kind === 'html' ? body.html : serialize(body)
+  const tree = parseFragment(baseHtml)
+  const root = elementChildren(tree)[0]
+  if (!root) return { ok: false, reason: '表格区块 HTML 无法解析。' }
+  const table = locateTableElement(root, locator.tablePath)
+  if (!table) return { ok: false, reason: '未在目标区块中定位到 <table> 元素。' }
+  const { rows } = buildHtmlTableGrid(table)
+  const oldRow = rows[rowIndex]
+  if (!oldRow) return { ok: false, reason: `目标第 ${rowIndex + 1} 行超出表格行数（共 ${rows.length} 行）。` }
+  const oldCells = elementChildren(oldRow).filter(el => el.tagName.toLowerCase() === 'th' || el.tagName.toLowerCase() === 'td')
+  const expectedWidth = rowLogicalWidth(oldCells)
+
+  const newCells = parseRowCells(scoped.html)
+  if (!newCells || newCells.length === 0) {
+    return { ok: false, reason: '替换行 HTML 中未找到有效的 <td>/<th> 单元格，请输出完整的 <tr>...</tr>。' }
+  }
+  const actualWidth = rowLogicalWidth(newCells)
+  if (actualWidth !== expectedWidth) {
+    return {
+      ok: false,
+      reason: `表格行宽不匹配：原第 ${rowIndex + 1} 行共有 ${expectedWidth} 列，提交的新行有 ${actualWidth} 列（会导致表格错位跑版），请补齐或调整列数后重新提交。`,
+    }
+  }
+  // Sanitize the new row inside a table wrapper so `<tr>` / `<td>` are preserved by parse5.
+  const wrappedClean = sanitizeFragment(`<table><tbody><tr>${newCells.map(c => outer(c)).join('')}</tr></tbody></table>`)
+  const cleanTree = parseFragment(wrappedClean)
+  const cleanTable = elementChildren(cleanTree)[0]
+  const cleanRow = cleanTable ? buildHtmlTableGrid(cleanTable).rows[0] : undefined
+  if (!cleanRow) return { ok: false, reason: '清洗后的表格行无效。' }
+  // Preserve original `<tr>` attributes if caller didn't supply a styled `<tr>`
+  if (!/^<tr\b[^>]+>/i.test(scoped.html.trim())) {
+    cleanRow.attrs = oldRow.attrs.map(a => ({ ...a }))
+  }
+  const parent = oldRow.parentNode as Tree.Element
+  const at = parent.childNodes.indexOf(oldRow)
+  ;(cleanRow as { parentNode: unknown }).parentNode = parent
+  parent.childNodes.splice(at, 1, cleanRow)
+  const nextHtml = outer(root)
+  try {
+    if (body.kind === 'table' && !styled(root) && !hasRich(root.childNodes)) {
+      const parsed = parseHtml(nextHtml)
+      if (parsed.length === 1) return { ok: true, body: validateBody(parsed[0]!) }
+    }
+    checkFragment(nextHtml)
+    return { ok: true, body: validateBody({ kind: 'html', html: nextHtml }) }
+  } catch (err) {
+    return { ok: false, reason: `表格行替换后校验失败：${err instanceof Error ? err.message : 'invalid'}` }
+  }
+}
+
+/** Replace one logical column in a structured `table` block or a rich HTML `<table>`, preserving all other columns. */
+export function replaceTableCol(
+  body: Body,
+  locator: TableLocator,
+  cells: readonly string[],
+  blockId: string,
+): { ok: true; body: Body } | { ok: false; reason: string } {
+  const colIndex = locator.colIndex
+  if (colIndex === undefined || colIndex < 0) return { ok: false, reason: '缺少有效的目标列索引 colIndex。' }
+  const baseHtml = body.kind === 'html' ? body.html : serialize(body)
+  const tree = parseFragment(baseHtml)
+  const root = elementChildren(tree)[0]
+  if (!root) return { ok: false, reason: '表格区块 HTML 无法解析。' }
+  const table = locateTableElement(root, locator.tablePath)
+  if (!table) return { ok: false, reason: '未在目标区块中定位到 <table> 元素。' }
+  const { grid, colCount } = buildHtmlTableGrid(table)
+  if (colIndex >= colCount) {
+    return { ok: false, reason: `目标第 ${colIndex + 1} 列超出表格列数（共 ${colCount} 列）。` }
+  }
+  // Collect unique cells occupying `colIndex` in top-to-bottom order.
+  const colCells: Tree.Element[] = []
+  const seen = new Set<Tree.Element>()
+  for (let r = 0; r < grid.length; r++) {
+    const entry = grid[r]?.[colIndex]
+    if (entry && !seen.has(entry.cell)) {
+      seen.add(entry.cell)
+      colCells.push(entry.cell)
+    }
+  }
+  if (cells.length !== colCells.length) {
+    return {
+      ok: false,
+      reason: `表格列单元格数量不匹配：原第 ${colIndex + 1} 列共有 ${colCells.length} 个单元格，但提交的 cells 数组有 ${cells.length} 项。请提供恰好 ${colCells.length} 项（按从上到下顺序对应每一行）。`,
+    }
+  }
+  for (let i = 0; i < colCells.length; i++) {
+    const targetCell = colCells[i]!
+    const raw = cells[i]!
+    const scoped = scopeBlockHtmlStyles(raw, blockId)
+    if (!scoped.ok) return scoped
+    // Allow either full `<td>...</td>` or inner HTML/text for each cell.
+    const trimmed = scoped.html.trim()
+    let innerHtml = trimmed
+    const cellWrapMatch = /^<(?:th|td)(?:\s[^>]*)?>([\s\S]*)<\/(?:th|td)\s*>$/i.exec(trimmed)
+    if (cellWrapMatch) innerHtml = cellWrapMatch[1] ?? ''
+    const cleanCellWrap = sanitizeFragment(`<div>${innerHtml}</div>`)
+    const cleanDiv = elementChildren(parseFragment(cleanCellWrap))[0]
+    if (!cleanDiv) return { ok: false, reason: `第 ${i + 1} 个单元格内容清洗失败。` }
+    for (const child of cleanDiv.childNodes) (child as { parentNode: unknown }).parentNode = targetCell
+    targetCell.childNodes = cleanDiv.childNodes
+  }
+  const nextHtml = outer(root)
+  try {
+    if (body.kind === 'table' && !styled(root) && !hasRich(root.childNodes)) {
+      const parsed = parseHtml(nextHtml)
+      if (parsed.length === 1) return { ok: true, body: validateBody(parsed[0]!) }
+    }
+    checkFragment(nextHtml)
+    return { ok: true, body: validateBody({ kind: 'html', html: nextHtml }) }
+  } catch (err) {
+    return { ok: false, reason: `表格列替换后校验失败：${err instanceof Error ? err.message : 'invalid'}` }
+  }
+}
+
+/**
+ * Upgrade a selected text range inside a structured paragraph/heading/quote/list/table
+ * or HTML block by splicing sanitized inline HTML at `[start, end)`.
+ */
+export function spliceTextAsInlineHtml(
+  body: Body,
+  anchor: Anchor,
+  inlineHtml: string,
+  blockId: string,
+): { ok: true; body: Body } | { ok: false; reason: string } {
+  const scoped = scopeBlockHtmlStyles(inlineHtml, blockId)
+  if (!scoped.ok) return scoped
+  const cleanInline = sanitizeFragment(`<span>${scoped.html}</span>`)
+  const innerClean = /^<span>([\s\S]*)<\/span>$/.exec(cleanInline)?.[1] ?? cleanInline
+  const marker = `__MS_INLINE_SLOT_${docId().replace(/-/g, '')}__`
+  try {
+    let htmlWithMarker: string
+    if (body.kind === 'html') {
+      htmlWithMarker = spliceHtmlText(body.html, anchor.start, anchor.end, marker)
+    } else {
+      const cloned = structuredClone(body)
+      const leaf = leaves(cloned).find(l => l.id === anchor.leafId)
+      if (!leaf) return { ok: false, reason: '未找到目标文本叶子节点。' }
+      splice(leaf, anchor, marker)
+      htmlWithMarker = serialize(cloned)
+    }
+    const nextHtml = htmlWithMarker.replace(marker, innerClean)
+    checkFragment(nextHtml)
+    return { ok: true, body: validateBody({ kind: 'html', html: nextHtml }) }
+  } catch (err) {
+    return { ok: false, reason: `行内样式替换失败：${err instanceof Error ? err.message : 'invalid'}` }
+  }
+}
+
+function normalizeViewText(text: string): string {
+  return text.replace(/\s+/g, ' ').trim()
+}
+
+function bodyViewText(body: Body): string {
+  if (body.kind === 'html') {
+    if (/^<style[\s>]/i.test(body.html)) return ''
+    return normalizeViewText(htmlBlockText(body.html))
+  }
+  return normalizeViewText(leaves(body).map(leafText).join(' '))
+}
+
+/**
+ * Verify that a fallback whole-document regeneration (`mode: "regenerate"`)
+ * did not drop or alter non-adjusted regions' rendered text or managed images.
+ */
+export function verifyNonAdjustedPreserved(
+  oldDoc: DocDocument,
+  newBodies: readonly Body[],
+  editedBlockIds: ReadonlySet<string>,
+): { ok: true } | { ok: false; missingTexts: string[]; missingAssets: string[]; reason: string } {
+  const newCorpus = normalizeViewText(newBodies.map(bodyViewText).filter(Boolean).join(' '))
+  const newAssets = new Set(extractManagedAssets(newBodies))
+  const missingTexts: string[] = []
+  const missingAssets: string[] = []
+
+  for (const block of oldDoc.blocks) {
+    if (editedBlockIds.has(block.id)) continue
+    const text = bodyViewText(block)
+    if (text.length >= 2 && !newCorpus.includes(text)) {
+      missingTexts.push(text.slice(0, 60))
+    }
+    for (const assetId of extractManagedAssets([block])) {
+      if (!newAssets.has(assetId)) missingAssets.push(assetId)
+    }
+  }
+
+  if (missingTexts.length === 0 && missingAssets.length === 0) {
+    return { ok: true }
+  }
+  const details: string[] = []
+  if (missingTexts.length > 0) {
+    const preview = missingTexts.slice(0, 5).map(t => `「${t}${t.length >= 60 ? '…' : ''}」`).join('、')
+    details.push(`非调整区有 ${missingTexts.length} 处正文内容丢失或被擅自改写：${preview}`)
+  }
+  if (missingAssets.length > 0) {
+    details.push(`非调整区有 ${missingAssets.length} 张既有图片资产丢失（请使用 <img src="asset:${missingAssets[0]}"> 保留原图）`)
+  }
+  return {
+    ok: false,
+    missingTexts,
+    missingAssets,
+    reason: `【非调整区视图保全校验未通过，未写入文档】整篇重生成不得丢失或修改非调整区内容：\n${details.map((d, i) => `${i + 1}. ${d}`).join('\n')}\n请原样保留上述非调整区内容后重新调用 matrix_studio_edit_doc。`,
+  }
 }

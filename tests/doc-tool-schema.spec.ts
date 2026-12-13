@@ -43,14 +43,21 @@ describe('the hand-written tool definitions', () => {
     const accepts = (schema: Record<string, unknown>, args: unknown) =>
       validateJsonSchemaValue(schema as never, args as never, '')
     expect(accepts(DOC_TOOL_DEFINITION.parameters, {
+      mode: 'replace', edits: [{ target: 1, html: '<div class="card">新卡片</div>' }],
+    })).toEqual([])
+    expect(accepts(DOC_TOOL_DEFINITION.parameters, {
+      mode: 'regenerate', reason: '需要重构双栏布局', html: '<section><h1>新</h1></section>',
+    })).toEqual([])
+    expect(accepts(DOC_TOOL_DEFINITION.parameters, {
       kind: 'document', requestId: 'req-1', baseDocRevision: 2, html: '<p>x</p>',
     })).toEqual([])
     expect(accepts(DOC_TOOL_DEFINITION.parameters, {
       kind: 'ranges', requestId: 'req-1',
       edits: [{ rangeId: 'r1', baseRevision: 1, replacementText: '白堤' }],
     })).toEqual([])
-    // A call missing the id it must quote is refused before any work happens.
-    expect(accepts(DOC_TOOL_DEFINITION.parameters, { kind: 'document' })).not.toEqual([])
+    // Unknown fields or invalid enum values are refused before any work happens.
+    expect(accepts(DOC_TOOL_DEFINITION.parameters, { mode: 'unknown' })).not.toEqual([])
+    expect(accepts(DOC_TOOL_DEFINITION.parameters, { extraField: true })).not.toEqual([])
     expect(accepts(PATCH_TOOL_DEFINITION.parameters, {
       prose: '说明', patches: [{ blockId: 'b1', baseRevision: 1, replacement: '新' }],
     })).toEqual([])

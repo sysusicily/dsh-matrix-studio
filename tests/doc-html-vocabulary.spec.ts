@@ -121,6 +121,20 @@ describe('nothing executable or remote is ever stored', () => {
       kind: 'document', requestId: 'req-1', baseDocRevision: 1,
       html: '<style>.broken{color:red</style><p>text</p>',
     })).toThrow(/花括号/)
+    // Putting HTML markup into kind="ranges" replacementText would be escaped as literal text and break layout.
+    expect(() => proposeDocEdit({
+      kind: 'ranges', requestId: 'req-2',
+      edits: [{ rangeId: 'r1', baseRevision: 1, replacementText: '<span style="background:#ffe066">4类可清单化的检查项</span>' }],
+    })).toThrow(/kind="blocks"/)
+    // Valid kind="blocks" passes pre-validation; broken HTML inside kind="blocks" is rejected.
+    expect(() => proposeDocEdit({
+      kind: 'blocks', requestId: 'req-3',
+      blocks: [{ blockId: 'b1', baseRevision: 1, html: '<div class="stats"><div class="stat"><span class="stat-value">4</span></div></div>' }],
+    })).not.toThrow()
+    expect(() => proposeDocEdit({
+      kind: 'blocks', requestId: 'req-4',
+      blocks: [{ blockId: 'b1', baseRevision: 1, html: '<style>.a{color:red</style><p>bad</p>' }],
+    })).toThrow(/花括号/)
   })
 
   it('rewrites an external link so it cannot reach back', () => {

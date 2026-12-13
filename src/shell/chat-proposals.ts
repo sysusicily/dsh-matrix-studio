@@ -17,7 +17,7 @@ import { asRecord, type MirrorEntry } from './session-mirror.js'
 
 /** What one closed turn asked the document to become. */
 export type LatestWrite =
-  | { kind: 'proposal'; key: string; proposal: Proposal }
+  | { kind: 'proposal'; key: string; proposal: Proposal; applied?: boolean; revision?: number }
   | { kind: 'answer'; key: string; text: string }
 
 function completedReason(event: { data?: unknown }): boolean {
@@ -53,8 +53,27 @@ function isFailedResult(data: Record<string, unknown>, message?: Record<string, 
     || message?.isError === true
 }
 
+function parseMetaProposal(value: unknown): { proposal: Proposal; applied?: boolean; revision?: number } | null {
+  if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
+    const obj = value as Record<string, unknown>
+    if (obj.applied === true) {
+      const { applied: _a, revision, workId: _w, ...rest } = obj
+      const parsed = parseProposal(rest)
+      if (parsed) {
+        return {
+          proposal: parsed,
+          applied: true,
+          ...(typeof revision === 'number' ? { revision } : {}),
+        }
+      }
+    }
+  }
+  const direct = parseProposal(value)
+  return direct ? { proposal: direct } : null
+}
+
 /** One proposal carried by a tool result, or null when this is not one. */
-function fromResult(event: { data?: unknown }, callNames?: ReadonlyMap<string, string>): Proposal | null {
+function fromResult(event: { data?: unknown }, callNames?: ReadonlyMap<string, string>): { proposal: Proposal; applied?: boolean; revision?: number } | null {
   const data = asRecord(event.data)
   if (data === undefined) return null
   const source = asRecord(data.source)
@@ -71,15 +90,16 @@ function fromResult(event: { data?: unknown }, callNames?: ReadonlyMap<string, s
   // Real DSH host tool/result events carry `message.source: { kind: 'tool', callId }`
   // without a tool name, and store `presentationMeta` directly on `data.meta`.
   // When no name is present, only accept a strictly validated `data.meta` proposal.
-  if (name === undefined) return parseProposal(data.meta)
+  if (name === undefined) return parseMetaProposal(data.meta)
   if (!isDocToolName(name)) return null
-  return parseProposal(data.meta)
-    ?? parseProposal(data.result)
-    ?? parseProposal(message?.result)
-    ?? parseProposal(message?.content)
-    ?? parseProposal(data.content)
-    ?? fenceProposal(textOf(message?.content))
-    ?? fenceProposal(textOf(data.content))
+  const found = parseMetaProposal(data.meta)
+    ?? parseMetaProposal(data.result)
+    ?? parseMetaProposal(message?.result)
+    ?? parseMetaProposal(message?.content)
+    ?? parseMetaProposal(data.content)
+  if (found) return found
+  const fenced = fenceProposal(textOf(message?.content)) ?? fenceProposal(textOf(data.content))
+  return fenced ? { proposal: fenced } : null
 }
 
 function parseJsonValue(raw: unknown): unknown {
@@ -149,7 +169,7 @@ function lastClosedTurn(entries: readonly MirrorEntry[], sessionId: string): Spa
 export function latestWrite(entries: readonly MirrorEntry[], sessionId: string): LatestWrite | undefined {
   const span = lastClosedTurn(entries, sessionId)
   if (span === undefined) return undefined
-  let proposal: { key: string; proposal: Proposal; callId?: string } | undefined
+  let proposal: { key: string; proposal: Proposal; callId?: string; applied?: boolean; revision?: number } | undefined
   let answer: { key: string; text: string } | undefined
   const callNames = new Map<string, string>()
   for (let index = span.from; index <= span.to; index++) {
@@ -165,8 +185,9 @@ export function latestWrite(entries: readonly MirrorEntry[], sessionId: string):
       const found = fromCall(event)
       if (found !== null) {
         const turn = data?.turn
+        const reqKey = found.requestId ?? String(event.seq ?? index)
         proposal = {
-          key: typeof turn === 'number' ? `${turn}:${found.requestId}` : `seq:${String(event.seq ?? index)}`,
+          key: typeof turn === 'number' ? `${turn}:${reqKey}` : `seq:${String(event.seq ?? index)}`,
           proposal: found,
           ...(callId !== undefined ? { callId } : {}),
         }
@@ -184,9 +205,12 @@ export function latestWrite(entries: readonly MirrorEntry[], sessionId: string):
       const found = fromResult(event, callNames)
       if (found !== null) {
         const turn = data?.turn
+        const reqKey = found.proposal.requestId ?? String(event.seq ?? index)
         proposal = {
-          key: typeof turn === 'number' ? `${turn}:${found.requestId}` : `seq:${String(event.seq ?? index)}`,
-          proposal: found,
+          key: typeof turn === 'number' ? `${turn}:${reqKey}` : `seq:${String(event.seq ?? index)}`,
+          proposal: found.proposal,
+          ...(found.applied ? { applied: true } : {}),
+          ...(found.revision !== undefined ? { revision: found.revision } : {}),
           ...(callId !== undefined ? { callId } : {}),
         }
       }

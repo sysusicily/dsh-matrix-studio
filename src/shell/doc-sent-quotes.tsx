@@ -13,9 +13,51 @@ import { createPortal } from 'react-dom'
 import type { Anchor, ImageRef } from '../shared/doc.js'
 import { asRecord, type MirrorEntry } from './session-mirror.js'
 
+export type QuoteKind = 'text' | 'image' | 'table' | 'table-row' | 'table-col' | 'table-cell' | 'svg' | 'card' | 'grid' | 'callout' | 'hero' | 'code' | 'block'
+
 export type SentQuoteItem =
-  | { kind: 'text'; rangeId: string; quote: string }
+  | { kind: 'text'; rangeId: string; quote: string; objectKind?: Exclude<QuoteKind, 'image'> }
   | { kind: 'image'; refId: string; ordinal: number; alt: string }
+
+export function quoteKindMeta(kind: QuoteKind, zh: boolean): { icon: string; label: string } {
+  switch (kind) {
+    case 'image': return { icon: '🖼', label: zh ? '图片' : 'Image' }
+    case 'table': return { icon: '⊞', label: zh ? '表格' : 'Table' }
+    case 'table-row': return { icon: '▤', label: zh ? '表格行' : 'Table row' }
+    case 'table-col': return { icon: '▥', label: zh ? '表格列' : 'Table col' }
+    case 'table-cell': return { icon: '▫', label: zh ? '单元格' : 'Cell' }
+    case 'svg': return { icon: '◈', label: zh ? '图表' : 'Chart' }
+    case 'card': return { icon: '▭', label: zh ? '卡片' : 'Card' }
+    case 'grid': return { icon: '◫', label: zh ? '区块组' : 'Group' }
+    case 'callout': return { icon: '❝', label: zh ? '提示块' : 'Callout' }
+    case 'hero': return { icon: '✦', label: zh ? '封面' : 'Cover' }
+    case 'code': return { icon: '</>', label: zh ? '代码' : 'Code' }
+    case 'block': return { icon: '▢', label: zh ? '区块' : 'Block' }
+    default: return { icon: '≡', label: zh ? '文字' : 'Text' }
+  }
+}
+
+export function inferAnchorKind(anchor: Anchor, explicit?: QuoteKind): Exclude<QuoteKind, 'image'> {
+  if (explicit && explicit !== 'image') return explicit
+  if (anchor.table) {
+    if (anchor.table.scope === 'row') return 'table-row'
+    if (anchor.table.scope === 'col') return 'table-col'
+    if (anchor.table.scope === 'cell') return 'table-cell'
+    return 'table'
+  }
+  if (anchor.html) {
+    if (/^<table[\s>]/i.test(anchor.html)) return 'table'
+    if (/^<svg[\s>]/i.test(anchor.html)) return 'svg'
+    if (/^<pre[\s>]/i.test(anchor.html)) return 'code'
+    if (/class="[^"]*\bhero\b/i.test(anchor.html)) return 'hero'
+    if (/class="[^"]*\b(?:stats|grid-[234])\b/i.test(anchor.html)) return 'grid'
+    if (/class="[^"]*\b(?:stat|card|frame)\b/i.test(anchor.html)) return 'card'
+    if (/class="[^"]*\b(?:callout|summary-box|banner|pull-quote)\b|^<blockquote[\s>]/i.test(anchor.html)) return 'callout'
+    return 'block'
+  }
+  if (anchor.leafId === anchor.blockId && anchor.quote.includes(' | ')) return 'table'
+  return 'text'
+}
 
 export interface SentQuoteRecord {
   id: string
@@ -45,9 +87,18 @@ export function saveSentQuotes(sessionId: string | undefined, records: readonly 
   } catch { /* Private browsing or unavailable storage is non-fatal. */ }
 }
 
-export function quoteItemsOf(ranges: readonly Anchor[], images: readonly ImageRef[]): SentQuoteItem[] {
+export function quoteItemsOf(
+  ranges: readonly Anchor[],
+  images: readonly ImageRef[],
+  anchorKinds?: ReadonlyMap<string, QuoteKind>,
+): SentQuoteItem[] {
   return [
-    ...ranges.map(item => ({ kind: 'text' as const, rangeId: item.rangeId, quote: item.quote })),
+    ...ranges.map(item => ({
+      kind: 'text' as const,
+      rangeId: item.rangeId,
+      quote: item.quote,
+      objectKind: inferAnchorKind(item, anchorKinds?.get(item.rangeId)),
+    })),
     ...images.map(item => ({ kind: 'image' as const, refId: item.refId, ordinal: item.ordinal, alt: item.alt })),
   ]
 }
@@ -191,33 +242,44 @@ function InlineQuoteChips({ record, zh, onLocate }: {
   onLocate?: (item: SentQuoteItem) => void
 }) {
   return <>
-    {record.items.map((item, idx) => (
-      item.kind === 'text'
-        ? <button
+    {record.items.map((item, idx) => {
+      if (item.kind === 'image') {
+        const meta = quoteKindMeta('image', zh)
+        return (
+          <button
+            key={item.refId}
+            type="button"
+            className="ms-doc-q-chip"
+            data-kind="image"
+            data-sent-quote={record.id}
+            title={item.alt || (zh ? `图片 ${item.ordinal}` : `Image ${item.ordinal}`)}
+            onClick={e => { e.stopPropagation(); onLocate?.(item) }}
+          >
+            <span className="ms-doc-q-ico" aria-hidden="true">{meta.icon}</span>
+            <span className="ms-doc-q-label">{clampLabel(item.alt || `${meta.label}${item.ordinal}`, 14)}</span>
+            <span className="ms-doc-q-tag">{zh ? `图片${item.ordinal}` : `Img${item.ordinal}`}</span>
+          </button>
+        )
+      }
+      const kind = item.objectKind ?? 'text'
+      const meta = quoteKindMeta(kind, zh)
+      const tag = kind === 'text' ? `#${idx + 1}` : meta.label
+      return (
+        <button
           key={item.rangeId}
           type="button"
           className="ms-doc-q-chip"
+          data-kind={kind}
           data-sent-quote={record.id}
-          title={item.quote}
+          title={kind === 'text' ? item.quote : `[${meta.label}] ${item.quote}`}
           onClick={e => { e.stopPropagation(); onLocate?.(item) }}
         >
-          <span className="ms-doc-q-ico" aria-hidden="true">≡</span>
+          <span className="ms-doc-q-ico" aria-hidden="true">{meta.icon}</span>
           <span className="ms-doc-q-label">{clampLabel(item.quote)}</span>
-          <span className="ms-doc-q-tag">#{idx + 1}</span>
+          <span className="ms-doc-q-tag">{tag}</span>
         </button>
-        : <button
-          key={item.refId}
-          type="button"
-          className="ms-doc-q-chip"
-          data-sent-quote={record.id}
-          title={item.alt || (zh ? `图 ${item.ordinal}` : `Image ${item.ordinal}`)}
-          onClick={e => { e.stopPropagation(); onLocate?.(item) }}
-        >
-          <span className="ms-doc-q-ico" aria-hidden="true">🖼</span>
-          <span className="ms-doc-q-label">{clampLabel(item.alt || (zh ? '文档图片' : 'Image'), 14)}</span>
-          <span className="ms-doc-q-tag">{zh ? `图${item.ordinal}` : `Img${item.ordinal}`}</span>
-        </button>
-    ))}
+      )
+    })}
   </>
 }
 

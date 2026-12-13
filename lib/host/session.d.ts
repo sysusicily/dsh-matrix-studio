@@ -11,6 +11,7 @@
  */
 import type { Context } from '@deepseek-ai/cordis';
 import { type HostToolDefinition } from './doc-tool.js';
+import type { DocStore } from './doc-store.js';
 /** The subset of `ctx.sessions` this plugin uses. The host owns the transcript. */
 export interface HarnessSessions {
     create(id?: string): {
@@ -47,5 +48,5 @@ export declare const PATCH_TOOL_DEFINITION: HostToolDefinition;
  * @param ctx - host context.
  * @returns true when the document tool is installed.
  */
-export declare function registerPatchTool(ctx: Context): boolean;
+export declare function registerPatchTool(ctx: Context, docs?: DocStore): boolean;
 //# sourceMappingURL=session.d.ts.map

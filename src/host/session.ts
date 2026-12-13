@@ -13,7 +13,8 @@ import type { Context } from '@deepseek-ai/cordis'
 import { PATCH_TOOL_NAME } from '../shared/patch.js'
 import { assertSessionId, WorkStoreError } from '../shared/work.js'
 import { turnFromPayload } from './turn.js'
-import { DOC_TOOL_DEFINITION, type HostToolDefinition } from './doc-tool.js'
+import { createDocToolDefinition, DOC_TOOL_DEFINITION, type HostToolDefinition } from './doc-tool.js'
+import type { DocStore } from './doc-store.js'
 
 /** The subset of `ctx.sessions` this plugin uses. The host owns the transcript. */
 export interface HarnessSessions {
@@ -133,11 +134,11 @@ export const PATCH_TOOL_DEFINITION: HostToolDefinition = {
  * @param ctx - host context.
  * @returns true when the document tool is installed.
  */
-export function registerPatchTool(ctx: Context): boolean {
+export function registerPatchTool(ctx: Context, docs?: DocStore): boolean {
   const registry = findRegistry(ctx)
   if (registry === undefined) return false
   install(registry, PATCH_TOOL_DEFINITION)
-  return install(registry, DOC_TOOL_DEFINITION)
+  return install(registry, docs ? createDocToolDefinition(docs) : DOC_TOOL_DEFINITION)
 }
 
 /** Register one definition, answering whether the registry kept it. */

@@ -1,0 +1,492 @@
+// @vitest-environment happy-dom
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { act } from 'react'
+import { createRoot } from 'react-dom/client'
+import sharp from 'sharp'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { Context } from '@deepseek-ai/cordis'
+import { apply } from '../src/host/index.ts'
+import { createDocToolDefinition, DocProposalError } from '../src/host/doc-tool.ts'
+import { docId, type DocDocument } from '../src/shared/doc.ts'
+import {
+  extractManagedAssets, parseHtml, renderDocument, replaceSubtreeByPath,
+  replaceTableCol, replaceTableRow, scopeBlockHtmlStyles, verifyNonAdjustedPreserved,
+} from '../src/shared/doc-sanitize.ts'
+import { selectionTurn } from '../src/shell/doc-context.ts'
+import { buildDomTableGrid, captureTableScopeAnchor } from '../src/shell/doc-selection.ts'
+import { DocReader, probeReaderLayout } from '../src/shell/doc-reader.tsx'
+import type { StudioApi } from '../src/shell/api.ts'
+
+const PNG_1X1_BASE64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a8b8AAAAASUVORK5CYII='
+const PNG_1X1_DATA_URL = `data:image/png;base64,${PNG_1X1_BASE64}`
+
+const tempDirs: string[] = []
+
+async function makeTempDir(prefix: string): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), prefix))
+  tempDirs.push(dir)
+  return dir
+}
+
+afterEach(async () => {
+  await Promise.all(tempDirs.splice(0).map(dir => rm(dir, { recursive: true, force: true })))
+})
+
+describe('office HTML local edit — shared guards & AST replacement', () => {
+  it('replaces a single card subtree by DOM path while keeping siblings byte-identical', () => {
+    const original = '<div class="grid-3"><div class="card"><h3>卡片一</h3><p>保留原文一</p></div><div class="card"><h3>卡片二</h3><p>旧内容</p></div><div class="card"><h3>卡片三</h3><p>保留原文三</p></div></div>'
+    const res = replaceSubtreeByPath(
+      original,
+      { path: [1], tag: 'div' },
+      '<div class="card card-accent"><h3>卡片二（新）</h3><p>升级后的内容</p></div>',
+      'blk-grid',
+    )
+    expect(res.ok).toBe(true)
+    if (!res.ok) return
+    expect(res.html).toContain('<div class="card"><h3>卡片一</h3><p>保留原文一</p></div>')
+    expect(res.html).toContain('<div class="card card-accent"><h3>卡片二（新）</h3><p>升级后的内容</p></div>')
+    expect(res.html).toContain('<div class="card"><h3>卡片三</h3><p>保留原文三</p></div>')
+  })
+
+  it('replaces a table row and rejects mismatched logical column width', () => {
+    const tableBody = parseHtml('<table class="table-striped"><thead><tr><th>指标</th><th>Q1</th><th>Q2</th></tr></thead><tbody><tr><td>营收</td><td>100</td><td>120</td></tr><tr><td>利润</td><td>20</td><td>30</td></tr></tbody></table>')[0]!
+    const bad = replaceTableRow(tableBody, { scope: 'row', rowIndex: 1 }, '<tr><td>营收</td><td>999</td></tr>', 'blk-t')
+    expect(bad.ok).toBe(false)
+    if (!bad.ok) expect(bad.reason).toContain('列')
+
+    const ok = replaceTableRow(tableBody, { scope: 'row', rowIndex: 1 }, '<tr><td>总营收</td><td>180</td><td>210</td></tr>', 'blk-t')
+    expect(ok.ok).toBe(true)
+    if (!ok.ok) return
+    const html = ok.body.kind === 'html' ? ok.body.html : ''
+    expect(html).toContain('总营收')
+    expect(html).toContain('180')
+    expect(html).toContain('利润')
+  })
+
+  it('replaces a logical table column across rows (with colspan) and preserves other columns', () => {
+    const tableBody = parseHtml('<table class="table-accent"><tr><th>项目</th><th>预算</th><th>状态</th></tr><tr><td>研发</td><td>50万</td><td>进行中</td></tr><tr><td>市场</td><td>30万</td><td>待启动</td></tr></table>')[0]!
+    const wrongLen = replaceTableCol(tableBody, { scope: 'col', colIndex: 1 }, ['新预算'], 'blk-t')
+    expect(wrongLen.ok).toBe(false)
+
+    const ok = replaceTableCol(tableBody, { scope: 'col', colIndex: 1 }, ['预算（万元）', '<strong>65万</strong>', '40万'], 'blk-t')
+    expect(ok.ok).toBe(true)
+    if (!ok.ok) return
+    const html = ok.body.kind === 'html' ? ok.body.html : ''
+    expect(html).toContain('预算（万元）')
+    expect(html).toContain('<strong>65万</strong>')
+    expect(html).toContain('40万')
+    // Non-adjusted columns survive untouched
+    expect(html).toContain('研发')
+    expect(html).toContain('进行中')
+    expect(html).toContain('待启动')
+  })
+
+  it('scopes local <style> rules to [data-block] and blocks global selectors', () => {
+    const ok = scopeBlockHtmlStyles('<style>.badge{color:#e11d48}@media (max-width:600px){.badge{font-size:12px}}</style><div class="badge">新</div>', 'blk-9')
+    expect(ok.ok).toBe(true)
+    if (ok.ok) {
+      expect(ok.html).toContain('[data-block="blk-9"] .badge{color:#e11d48}')
+      expect(ok.html).toContain('@media (max-width:600px){[data-block="blk-9"] .badge{font-size:12px}}')
+    }
+    const bad = scopeBlockHtmlStyles('<style>body{background:#000}</style><p>x</p>', 'blk-9')
+    expect(bad.ok).toBe(false)
+    if (!bad.ok) expect(bad.reason).toContain('全局选择器')
+  })
+
+  it('supports managed asset:<sha256> image references in HTML blocks and renderDocument', () => {
+    const digest = 'a'.repeat(64)
+    const bodies = parseHtml(`<div class="card"><img src="asset:${digest}" alt="架构图"><p>说明</p></div>`)
+    expect(extractManagedAssets(bodies)).toEqual([digest])
+    const doc: DocDocument = {
+      schemaVersion: 1, workId: 'w1', format: 'html', lang: 'zh-CN', revision: 1, epoch: 1, updatedAt: '',
+      blocks: bodies.map((b, i) => ({ ...b, id: `b${i}`, revision: 1, author: 'agent', updatedAt: '' })),
+    }
+    const rendered = renderDocument(doc, '测试', id => id === digest ? PNG_1X1_DATA_URL : '', { annotate: true })
+    expect(rendered).toContain(`src="${PNG_1X1_DATA_URL}"`)
+    expect(rendered).toContain(`data-asset="${digest}"`)
+  })
+
+  it('verifies non-adjusted regions are preserved during fallback regeneration', () => {
+    const digest = 'b'.repeat(64)
+    const bodies = parseHtml(`<h1>核心报告</h1><p>第一章固定内容不可丢失。</p><div class="card"><img src="asset:${digest}" alt="图"></div><p>待修改段落。</p>`)
+    const doc: DocDocument = {
+      schemaVersion: 1, workId: 'w1', format: 'html', lang: 'zh-CN', revision: 1, epoch: 1, updatedAt: '',
+      blocks: bodies.map((b, i) => ({ ...b, id: `b${i}`, revision: 1, author: 'agent', updatedAt: '' })),
+    }
+    const edited = new Set(['b3'])
+    const dropped = verifyNonAdjustedPreserved(doc, parseHtml('<h1>核心报告</h1><p>修改后的段落。</p>'), edited)
+    expect(dropped.ok).toBe(false)
+    if (!dropped.ok) {
+      expect(dropped.missingTexts.some(t => t.includes('第一章固定内容'))).toBe(true)
+      expect(dropped.missingAssets).toContain(digest)
+    }
+    const intact = verifyNonAdjustedPreserved(
+      doc,
+      parseHtml(`<h1>核心报告</h1><p>第一章固定内容不可丢失。</p><div class="card"><img src="asset:${digest}" alt="图"></div><p>修改后的新段落。</p>`),
+      edited,
+    )
+    expect(intact.ok).toBe(true)
+  })
+})
+
+describe('office HTML local edit — host tool execution & image regeneration', () => {
+  it('commits simplified mode="replace" edits atomically with author="agent" and supports local image file replacement', async () => {
+    const profile = await makeTempDir('dsh-office-local-')
+    const ctx = new Context()
+    const remote = apply(ctx, { profileDir: profile })
+    const { work } = await remote.createDocWork('op-create', 'html', '项目复盘', 'sess-local')
+    const pngBytes = await sharp({ create: { width: 4, height: 4, channels: 3, background: { r: 37, g: 99, b: 235 } } }).png().toBuffer()
+    const initialAsset = await remote.store.docs.importDocImage(work.id, `data:image/png;base64,${pngBytes.toString('base64')}`)
+
+    const now = new Date().toISOString()
+    const seeded = await remote.saveDocStructure(work.id, 'op-seed', 1, 1, [
+      ...parseHtml('<div class="grid-2"><div class="card"><h3>左卡</h3><p>左卡不动</p></div><div class="card"><h3>右卡</h3><p>旧右卡</p></div></div>')
+        .map(b => ({ ...b, id: docId(), revision: 1, author: 'human' as const, updatedAt: now })),
+      {
+        kind: 'image' as const,
+        id: docId(),
+        revision: 1,
+        author: 'human' as const,
+        updatedAt: now,
+        assetId: initialAsset.assetId,
+        alt: '旧配图',
+        caption: { id: docId(), runs: [{ text: '旧图注', marks: [] }] },
+      },
+    ])
+    expect(seeded.status).toBe('accepted')
+    const doc = await remote.readDoc(work.id)
+    const gridBlock = doc.blocks[0]!
+    const imgBlock = doc.blocks[1]!
+
+    // Prepare a turn with both a subtree target (right card) and an image target
+    const turn = selectionTurn(
+      doc,
+      work.id,
+      'sess-local',
+      [{
+        rangeId: docId(),
+        blockId: gridBlock.id,
+        leafId: gridBlock.id,
+        baseRevision: gridBlock.revision,
+        start: 6,
+        end: 11,
+        quote: '右卡旧右卡',
+        domPath: { path: [1], tag: 'div' },
+        html: '<div class="card"><h3>右卡</h3><p>旧右卡</p></div>',
+      }],
+      [{
+        refId: docId(),
+        ordinal: 1,
+        blockId: imgBlock.id,
+        baseRevision: imgBlock.revision,
+        assetId: initialAsset.assetId,
+        sha256: initialAsset.sha256,
+        mime: initialAsset.mime,
+        width: initialAsset.width,
+        height: initialAsset.height,
+        alt: '旧配图',
+      }],
+    )
+    expect(turn.scope.mode).toBe('ranges')
+    await remote.prepareDocTurn(turn)
+
+    // Write a local generated PNG file to simulate an image generation tool output
+    const genDir = await makeTempDir('dsh-gen-img-')
+    const genPngPath = join(genDir, 'generated.png')
+    const genBytes = await sharp({ create: { width: 8, height: 8, channels: 3, background: { r: 16, g: 185, b: 129 } } }).png().toBuffer()
+    await writeFile(genPngPath, genBytes)
+
+    const tool = createDocToolDefinition(remote.store.docs)
+    const result = await tool.execute({
+      mode: 'replace',
+      edits: [
+        { target: 1, html: '<div class="card card-accent"><h3>右卡（更新）</h3><p>全新右卡</p></div>' },
+        { target: 2, imageSrc: genPngPath, alt: '新科技风配图', caption: '新图注' },
+      ],
+    }, { sessionId: 'sess-local' }) as { applied?: boolean; revision?: number }
+
+    expect(result.applied).toBe(true)
+    expect(result.revision).toBe(3)
+    const updated = await remote.readDoc(work.id)
+    expect(updated.blocks[0]!.author).toBe('agent')
+    expect(updated.blocks[0]!.kind === 'html' ? updated.blocks[0]!.html : '').toContain('左卡不动')
+    expect(updated.blocks[0]!.kind === 'html' ? updated.blocks[0]!.html : '').toContain('全新右卡')
+    expect(updated.blocks[1]!.kind).toBe('image')
+    if (updated.blocks[1]!.kind === 'image') {
+      expect(updated.blocks[1]!.alt).toBe('新科技风配图')
+    }
+  })
+
+  it('blocks mode="regenerate" when non-adjusted content is dropped, and succeeds once preserved', async () => {
+    const profile = await makeTempDir('dsh-office-regen-')
+    const ctx = new Context()
+    const remote = apply(ctx, { profileDir: profile })
+    const { work } = await remote.createDocWork('op-create', 'html', '方案', 'sess-regen')
+    await remote.writeDocBodies(work.id, 'op-seed', 1, parseHtml('<h1>标题不动</h1><p>核心保留段落。</p><p>需要改写的部分。</p>'), true)
+    const doc = await remote.readDoc(work.id)
+    const targetBlock = doc.blocks[2]!
+    const leaf = targetBlock.kind === 'paragraph' ? targetBlock.leaf : undefined
+    const turn = selectionTurn(doc, work.id, 'sess-regen', [{
+      rangeId: docId(), blockId: targetBlock.id, leafId: leaf!.id, baseRevision: targetBlock.revision,
+      start: 0, end: 8, quote: '需要改写的部分。',
+    }], [])
+    await remote.prepareDocTurn(turn)
+
+    const tool = createDocToolDefinition(remote.store.docs)
+    await expect(tool.execute({
+      mode: 'regenerate',
+      reason: '需要重新排版',
+      html: '<h1>标题不动</h1><p>只剩新段落。</p>',
+    }, { sessionId: 'sess-regen' })).rejects.toBeInstanceOf(DocProposalError)
+
+    const ok = await tool.execute({
+      mode: 'regenerate',
+      reason: '需要重新排版为卡片',
+      html: '<h1>标题不动</h1><p>核心保留段落。</p><div class="card"><p>改写后的卡片内容。</p></div>',
+    }, { sessionId: 'sess-regen' }) as { applied?: boolean }
+    expect(ok.applied).toBe(true)
+  })
+})
+
+describe('office HTML local edit — frontend selection & visual layout probe', () => {
+  it('treats pure image selections as editable ranges instead of read-only ask', () => {
+    const doc: DocDocument = {
+      schemaVersion: 1, workId: 'w1', format: 'html', lang: 'zh-CN', revision: 1, epoch: 1, updatedAt: '',
+      blocks: [{ kind: 'image', id: 'img-1', revision: 1, author: 'human', updatedAt: '', assetId: 'a'.repeat(64), alt: '图', caption: { id: 'c1', runs: [] } }],
+    }
+    const turn = selectionTurn(doc, 'w1', 's1', [], [{
+      refId: 'r1', ordinal: 1, blockId: 'img-1', baseRevision: 1,
+      assetId: 'a'.repeat(64), sha256: 'a'.repeat(64), mime: 'image/webp', width: 100, height: 100, alt: '图',
+    }])
+    expect(turn.scope.mode).toBe('ranges')
+  })
+
+  it('captures distinct table row and column anchors via DOM logical grid', () => {
+    const root = document.createElement('div')
+    root.innerHTML = '<table data-block="b1" data-html=""><tr><th>名称</th><th>Q1</th><th>Q2</th></tr><tr><td>A</td><td>10</td><td>20</td></tr></table>'
+    const table = root.querySelector('table') as HTMLTableElement
+    const block = { kind: 'html' as const, id: 'b1', revision: 1, author: 'agent' as const, updatedAt: '', html: table.outerHTML }
+    const grid = buildDomTableGrid(table)
+    expect(grid.rows.length).toBe(2)
+    expect(grid.colCount).toBe(3)
+
+    const col1 = captureTableScopeAnchor(root, block, table, 'col', 0, 1, [], true)
+    expect(col1?.table?.scope).toBe('col')
+    expect(col1?.table?.colIndex).toBe(1)
+    expect(col1?.quote).toContain('Q1')
+    expect(col1?.quote).toContain('10')
+
+    const col2 = captureTableScopeAnchor(root, block, table, 'col', 0, 2, col1 ? [col1] : [], true)
+    expect(col2?.table?.scope).toBe('col')
+    expect(col2?.table?.colIndex).toBe(2)
+  })
+
+  it('detects horizontal overflow, collapsed block, and broken image in probeReaderLayout', () => {
+    const root = document.createElement('div')
+    Object.defineProperty(root, 'clientWidth', { value: 600, configurable: true })
+
+    const overflowEl = document.createElement('div')
+    overflowEl.dataset.block = 'b-over'
+    Object.defineProperty(overflowEl, 'clientWidth', { value: 600, configurable: true })
+    Object.defineProperty(overflowEl, 'scrollWidth', { value: 780, configurable: true })
+    root.append(overflowEl)
+
+    const collapsedEl = document.createElement('div')
+    collapsedEl.dataset.block = 'b-zero'
+    collapsedEl.setAttribute('data-html', '')
+    collapsedEl.textContent = '被隐藏的文字'
+    collapsedEl.getBoundingClientRect = () => ({ width: 500, height: 0, top: 0, left: 0, right: 500, bottom: 0, x: 0, y: 0, toJSON: () => ({}) })
+    root.append(collapsedEl)
+
+    const imgWrap = document.createElement('div')
+    imgWrap.dataset.block = 'b-img'
+    const img = document.createElement('img')
+    img.setAttribute('src', 'data:image/png;base64,bad')
+    img.alt = '破图'
+    Object.defineProperty(img, 'complete', { value: true, configurable: true })
+    Object.defineProperty(img, 'naturalWidth', { value: 0, configurable: true })
+    imgWrap.append(img)
+    root.append(imgWrap)
+
+    const issues = probeReaderLayout(root, true)
+    expect(issues.map(i => i.kind)).toEqual(['overflow', 'collapsed', 'broken-image'])
+  })
+})
+
+describe('office HTML local edit — inline image, inline HTML upgrade, and DocReader UI', () => {
+  it('replaces an inline <img> inside a rich HTML block with a managed asset:<sha256> and supports prepareDocImages', async () => {
+    const profile = await makeTempDir('dsh-office-inline-img-')
+    const ctx = new Context()
+    const remote = apply(ctx, { profileDir: profile })
+    const { work } = await remote.createDocWork('op-create', 'html', '图文卡片', 'sess-inline-img')
+
+    const oldPng = await sharp({ create: { width: 4, height: 4, channels: 3, background: { r: 200, g: 50, b: 50 } } }).png().toBuffer()
+    const oldDataUrl = `data:image/png;base64,${oldPng.toString('base64')}`
+    const seeded = await remote.writeDocBodies(
+      work.id,
+      'op-seed',
+      1,
+      parseHtml(`<div class="card"><h3>配图卡片</h3><img src="${oldDataUrl}" alt="旧内嵌图"><p>卡片文字不动</p></div>`),
+      true,
+    )
+    expect(seeded.status).toBe('accepted')
+    const doc = await remote.readDoc(work.id)
+    const cardBlock = doc.blocks[0]!
+
+    const turn = selectionTurn(doc, work.id, 'sess-inline-img', [], [{
+      refId: docId(),
+      ordinal: 1,
+      blockId: cardBlock.id,
+      baseRevision: cardBlock.revision,
+      assetId: cardBlock.id,
+      sha256: '0'.repeat(64),
+      mime: 'image/png',
+      width: 4,
+      height: 4,
+      alt: '旧内嵌图',
+      domPath: { path: [1], tag: 'img' },
+    }])
+    await remote.prepareDocTurn(turn)
+
+    // Unmanaged inline data:image/* works cleanly with prepareDocImages without throwing
+    const handles = await remote.store.docs.prepareDocImages(work.id, turn.requestId)
+    expect(handles).toHaveLength(1)
+    expect(handles[0]!.handle).toBe(oldDataUrl)
+
+    const newPng = await sharp({ create: { width: 6, height: 6, channels: 3, background: { r: 30, g: 160, b: 220 } } }).png().toBuffer()
+    const newDataUrl = `data:image/png;base64,${newPng.toString('base64')}`
+    const tool = createDocToolDefinition(remote.store.docs)
+    const res = await tool.execute({
+      mode: 'replace',
+      edits: [{ target: 1, imageSrc: newDataUrl, alt: '新内嵌图' }],
+    }, { sessionId: 'sess-inline-img' }) as { applied?: boolean }
+    expect(res.applied).toBe(true)
+
+    const updated = await remote.readDoc(work.id)
+    const html = updated.blocks[0]!.kind === 'html' ? updated.blocks[0]!.html : ''
+    expect(html).toContain('src="asset:')
+    expect(html).toContain('alt="新内嵌图"')
+    expect(html).toContain('卡片文字不动')
+  })
+
+  it('upgrades a plain text selection into styled inline HTML via mode="replace"', async () => {
+    const profile = await makeTempDir('dsh-office-inline-html-')
+    const ctx = new Context()
+    const remote = apply(ctx, { profileDir: profile })
+    const { work } = await remote.createDocWork('op-create', 'html', '文本高亮', 'sess-inline-html')
+    await remote.writeDocBodies(work.id, 'op-seed', 1, parseHtml('<p>这里是需要高亮的重点内容，前后不动。</p>'), true)
+    const doc = await remote.readDoc(work.id)
+    const pBlock = doc.blocks[0]!
+    const leaf = pBlock.kind === 'paragraph' ? pBlock.leaf : undefined
+    const turn = selectionTurn(doc, work.id, 'sess-inline-html', [{
+      rangeId: docId(),
+      blockId: pBlock.id,
+      leafId: leaf!.id,
+      baseRevision: pBlock.revision,
+      start: 8,
+      end: 12,
+      quote: '重点内容',
+    }], [])
+    await remote.prepareDocTurn(turn)
+
+    const tool = createDocToolDefinition(remote.store.docs)
+    const res = await tool.execute({
+      mode: 'replace',
+      edits: [{ target: 1, html: '<mark><strong>核心重点</strong></mark>' }],
+    }, { sessionId: 'sess-inline-html' }) as { applied?: boolean }
+    expect(res.applied).toBe(true)
+
+    const updated = await remote.readDoc(work.id)
+    const html = updated.blocks[0]!.kind === 'html' ? updated.blocks[0]!.html : ''
+    expect(html).toContain('这里是需要高亮的<mark><strong>核心重点</strong></mark>，前后不动。')
+  })
+
+  it('renders hover dashed overlay in pickMode, exits on Esc, and switches table bar to column scope', async () => {
+    const host = document.createElement('div')
+    document.body.append(host)
+    const root = createRoot(host)
+    const onPickModeChange = vi.fn()
+    const onAppend = vi.fn()
+    const bodies = parseHtml('<table class="table-striped"><tr><th>项目</th><th>Q1</th></tr><tr><td>研发</td><td>80</td></tr></table>')
+    const doc: DocDocument = {
+      schemaVersion: 1, workId: 'w-ui', format: 'html', lang: 'zh-CN', revision: 1, epoch: 1, updatedAt: '',
+      blocks: bodies.map((b, i) => ({ ...b, id: `b${i}`, revision: 1, author: 'agent', updatedAt: '' })),
+    }
+    const stubApi = {
+      getDocThumbnail: async () => '',
+      getDocAsset: async () => { throw new Error('unused') },
+    } as unknown as StudioApi
+
+    try {
+      await act(async () => {
+        root.render(
+          <DocReader
+            api={stubApi}
+            doc={doc}
+            title="测试表"
+            zh={true}
+            pickMode={true}
+            onPickModeChange={onPickModeChange}
+            onAppend={onAppend}
+          />,
+        )
+      })
+      await act(async () => {
+        await new Promise(resolve => setTimeout(resolve, 20))
+      })
+      const iframe = host.querySelector<HTMLIFrameElement>('iframe')
+      expect(iframe).toBeTruthy()
+      const idoc = iframe!.contentDocument!
+      idoc.open()
+      idoc.write(iframe!.getAttribute('srcdoc') ?? '')
+      idoc.close()
+      await act(async () => {
+        iframe!.dispatchEvent(new Event('load'))
+      })
+
+      const cell = idoc.querySelector<HTMLTableCellElement>('td:nth-child(2)')!
+      const table = idoc.querySelector<HTMLTableElement>('table')!
+      cell.getBoundingClientRect = () => ({ top: 20, left: 80, width: 60, height: 24, right: 140, bottom: 44, x: 80, y: 20, toJSON: () => ({}) })
+      table.getBoundingClientRect = () => ({ top: 10, left: 10, width: 200, height: 80, right: 210, bottom: 90, x: 10, y: 10, toJSON: () => ({}) })
+
+      // Hover over cell in pickMode draws the dashed overlay with semantic label
+      await act(async () => {
+        cell.dispatchEvent(new MouseEvent('mousemove', { bubbles: true }))
+      })
+      const overlay = idoc.querySelector<HTMLElement>('.ms-pick-overlay')
+      expect(overlay?.style.display).toBe('block')
+      expect(overlay?.querySelector('.ms-pick-tag')?.textContent).toContain('第 2 行 第 2 列')
+
+      // Clicking cell opens table bar; switching to 整列 and clicking adds a table-col anchor
+      await act(async () => {
+        cell.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      })
+      const colBtn = Array.from(host.querySelectorAll<HTMLButtonElement>('.ms-doc-reader-bar-sub'))
+        .find(b => b.textContent === '整列')
+      expect(colBtn).toBeTruthy()
+      await act(async () => {
+        colBtn!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
+      })
+      const addBtn = host.querySelector<HTMLButtonElement>('.ms-doc-reader-bar > button')!
+      expect(addBtn.textContent).toBe('添加第 2 列到对话')
+      await act(async () => {
+        addBtn.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
+      })
+      expect(onAppend).toHaveBeenCalledTimes(1)
+      const [ranges] = onAppend.mock.calls[0]!
+      expect(ranges[0].table?.scope).toBe('col')
+      expect(ranges[0].table?.colIndex).toBe(1)
+
+      // Pressing Escape exits pickMode
+      await act(async () => {
+        idoc.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+      })
+      expect(onPickModeChange).toHaveBeenCalledWith(false)
+    } finally {
+      await act(async () => { root.unmount() })
+      host.remove()
+    }
+  })
+})

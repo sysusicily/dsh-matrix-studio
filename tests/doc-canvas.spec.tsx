@@ -140,6 +140,8 @@ it('quotes table cells and rich HTML blocks by clicking the floating Add to chat
     const remote = apply(ctx, { profileDir })
     const { work } = await remote.createDocWork('new-rich', 'html', '报表', 'session-rich')
     const richHtml = '<header class="hero theme-ocean"><h1>季度报告</h1><p class="lead">核心增长亮点</p></header>'
+      + '<div class="stats"><div class="stat"><span class="stat-value">4</span><span class="stat-label">类检查项</span></div>'
+      + '<div class="stat"><span class="stat-value">3</span><span class="stat-label">种结论</span></div></div>'
       + '<table><tr><th>指标</th><th>数值</th></tr><tr><td>转化率</td><td>42%</td></tr></table>'
     await remote.writeDocBodies(work.id, 'seed', 1, parseHtml(richHtml), true)
     const api = Object.assign(remote, { mirror: {
@@ -204,6 +206,52 @@ it('quotes table cells and rich HTML blocks by clicking the floating Add to chat
       await prepared.mock.results[1].value
     })
     expect(container.querySelector('.ms-doc-refs')?.textContent).toContain('核心增长亮点')
+
+    // Click the table (with collapsed selection) to select and quote the entire table as one chip.
+    idoc.getSelection()?.removeAllRanges()
+    const tableEl = idoc.querySelector<HTMLElement>('.doc-content table')!
+    tableEl.getBoundingClientRect = () => ({ top: 80, left: 20, bottom: 180, right: 320, width: 300, height: 100 } as DOMRect)
+    await act(async () => {
+      tableEl.querySelector('th')!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    const addTableBtn = container.querySelector<HTMLButtonElement>('.ms-doc-reader-bar button')
+    expect(addTableBtn?.textContent).toBe('添加表格到对话')
+    await act(async () => {
+      addTableBtn!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))
+    })
+    await act(async () => {
+      await vi.waitFor(() => expect(prepared).toHaveBeenCalledTimes(3))
+      await prepared.mock.results[2].value
+    })
+    expect(container.querySelector('.ms-doc-refs')?.textContent).toContain('表格')
+    expect(container.querySelector('.ms-doc-refs')?.textContent).toContain('指标 | 数值')
+
+    // Click a stat card inside a .stats grid, expand to the enclosing 2-card group via "↑ 外层", and quote it.
+    const statEl = idoc.querySelector<HTMLElement>('.doc-content .stat')!
+    const statsEl = idoc.querySelector<HTMLElement>('.doc-content .stats')!
+    statEl.getBoundingClientRect = () => ({ top: 40, left: 20, bottom: 110, right: 160, width: 140, height: 70 } as DOMRect)
+    statsEl.getBoundingClientRect = () => ({ top: 40, left: 20, bottom: 110, right: 320, width: 300, height: 70 } as DOMRect)
+    await act(async () => {
+      statEl.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    expect(container.querySelector<HTMLButtonElement>('.ms-doc-reader-bar button')?.textContent).toBe('添加卡片到对话')
+    const parentBtn = container.querySelector<HTMLButtonElement>('.ms-doc-reader-bar-sub')
+    expect(parentBtn?.textContent).toBe('↑ 外层')
+    await act(async () => {
+      parentBtn!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))
+    })
+    const addGroupBtn = container.querySelector<HTMLButtonElement>('.ms-doc-reader-bar button')
+    expect(addGroupBtn?.textContent).toBe('添加区块组到对话')
+    await act(async () => {
+      addGroupBtn!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))
+    })
+    await act(async () => {
+      await vi.waitFor(() => expect(prepared).toHaveBeenCalledTimes(4))
+      await prepared.mock.results[3].value
+    })
+    expect(container.querySelector('.ms-doc-refs')?.textContent).toContain('区块组')
+    expect(container.querySelector('.ms-doc-refs')?.textContent).toContain('类检查项')
+    expect(container.querySelector('.ms-doc-refs')?.textContent).toContain('种结论')
     release()
   } finally {
     act(() => root.unmount())
@@ -312,7 +360,7 @@ it('renders a friendly sent quote card next to the sent user message and opens i
       await vi.waitFor(() => expect(prepared).toHaveBeenCalledTimes(2))
       await prepared.mock.results[1].value
     })
-    expect(container.querySelector('.ms-doc-refs')?.textContent).toContain('图 1')
+    expect(container.querySelector('.ms-doc-refs')?.textContent).toContain('图片 1')
     expect(attach).toHaveBeenCalledOnce()
 
     bubbles = [...bubbles, { id: 'u2', text: '帮我分析这张图' }]
@@ -329,7 +377,8 @@ it('renders a friendly sent quote card next to the sent user message and opens i
     const secondBubble = container.querySelector('.msg-row:nth-child(2) .bubble')
     const secondChip = secondBubble?.querySelector('.ms-doc-inline-quotes .ms-doc-q-chip')
     expect(secondChip).not.toBeNull()
-    expect(secondChip?.textContent).toContain('图1')
+    expect(secondChip?.getAttribute('data-kind')).toBe('image')
+    expect(secondChip?.textContent).toContain('图片1')
     expect(secondChip?.textContent).toContain('西湖全景')
     expect(secondBubble?.firstElementChild?.classList.contains('ms-doc-inline-quotes')).toBe(true)
 
@@ -365,6 +414,51 @@ it('renders a friendly sent quote card next to the sent user message and opens i
     expect(thirdBubble?.querySelector('.ms-doc-inline-quotes .ms-doc-q-chip')?.textContent).toContain('风光正好')
     release()
   } finally {
+    act(() => root.unmount())
+    container.remove()
+    await rm(profileDir, { recursive: true, force: true })
+  }
+})
+
+it('clears chat context by minting and rebinding a new session while preserving the document', async () => {
+  const profileDir = await mkdtemp(join(tmpdir(), 'doc-canvas-reset-'))
+  const container = document.createElement('div')
+  document.body.append(container)
+  const root = createRoot(container)
+  const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true)
+  try {
+    const ctx = new Context()
+    const remote = apply(ctx, { profileDir })
+    const { work } = await remote.createDocWork('new-reset', 'html', '方案', 'session-old')
+    await remote.writeDocBodies(work.id, 'seed', 1, parseHtml('<p>保留的正文</p>'), true)
+    const createSession = vi.fn(async () => 'session-fresh')
+    const api = Object.assign(remote, {
+      createSession,
+      mirror: {
+        exists: () => true, retain: () => () => {}, prompt: vi.fn(async () => {}),
+        window: () => ({ entries: [], revision: 0, hasMore: false }),
+        subscribe: () => () => {},
+      },
+    }) as unknown as StudioApi
+    const onWork = vi.fn()
+    const read = vi.spyOn(api, 'readDoc')
+    await act(async () => {
+      root.render(<DocCanvas api={api} work={work} onBack={vi.fn()} onWork={onWork} autoFocus={false} zh
+        renderChat={({ sessionId }) => <div data-session={sessionId} />} />)
+    })
+    await act(async () => { await read.mock.results[0].value })
+    const resetBtn = container.querySelector<HTMLButtonElement>('.ms-doc-chat-reset')
+    expect(resetBtn?.textContent).toBe('清空上下文')
+    await act(async () => {
+      resetBtn!.click()
+      await vi.waitFor(() => expect(onWork).toHaveBeenCalledOnce())
+    })
+    expect(createSession).toHaveBeenCalledOnce()
+    expect(onWork.mock.calls[0]?.[0]?.sessionId).toBe('session-fresh')
+    // Document content stays intact.
+    expect(JSON.stringify(await remote.readDoc(work.id))).toContain('保留的正文')
+  } finally {
+    confirmSpy.mockRestore()
     act(() => root.unmount())
     container.remove()
     await rm(profileDir, { recursive: true, force: true })

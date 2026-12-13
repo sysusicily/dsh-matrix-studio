@@ -52,6 +52,18 @@ export declare function sanitizeCss(raw: string, inline?: boolean): string;
 /** Whether a stored CSS string is already clean. */
 export declare function isSafeCss(raw: string, inline?: boolean): boolean;
 /**
+ * Scope every CSS rule in a local `<style>` fragment under `scopeSelector`
+ * (e.g. `[data-block="blk-1"]`), rejecting global selectors that could leak
+ * into non-adjusted areas of the document.
+ */
+export declare function scopeBlockCss(rawCss: string, scopeSelector: string): {
+    ok: true;
+    css: string;
+} | {
+    ok: false;
+    reason: string;
+};
+/**
  * The palette one document asks for: the first `theme-*` token in its markup.
  * @param html - concatenated stored fragments.
  */

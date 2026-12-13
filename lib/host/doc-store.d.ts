@@ -6,6 +6,8 @@ export declare class DocStore {
     private readonly turns;
     /** Latest unconsumed selection turn per session, injected silently by pre-step. */
     private readonly pendingTurns;
+    /** Latest active frozen turn per session, so tool calls do not need to echo requestId. */
+    private readonly activeTurns;
     constructor(worksDir: string | undefined, readWork: (dir: string, id: string) => Promise<Work>);
     private get works();
     private get root();
@@ -64,6 +66,25 @@ export declare class DocStore {
     private frozen;
     applyDocPatch(id: string, opId: string, requestId: string, input: Proposal): Promise<CommitResult>;
     adoptDoc(id: string, opId: string, requestId: string, input: Proposal): Promise<CommitResult>;
+    /**
+     * Resolve the active frozen turn for a tool call without requiring the model
+     * to copy `requestId` or `blockId` when a session has an active turn.
+     */
+    private resolveActiveTurn;
+    /**
+     * Unified backend atomic commit for `matrix_studio_edit_doc`.
+     * Performs structural validation, CSS scoping, managed image import, and
+     * non-adjusted region view preservation in one transaction (`author: 'agent'`).
+     */
+    applyToolEdit(input: Proposal, sessionId?: string): Promise<{
+        ok: true;
+        workId: string;
+        revision: number;
+    } | {
+        ok: false;
+        reason: string;
+        code: string;
+    }>;
     /**
      * Write one assistant answer into the body as the user asked, without a
      * proposal object.

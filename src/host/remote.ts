@@ -169,10 +169,10 @@ export class StudioRemote extends TypertRemoteService {
     this.profileDir = configuredProfile(config) ?? profileDirectory(ctx)
     this.store = new WorkStore(this.profileDir === undefined ? undefined : worksDirectory(this.profileDir))
     this.versionsRoot = this.profileDir === undefined ? '' : versionsDirectory(this.profileDir)
-    this.patchToolRegistered = registerPatchTool(ctx)
+    this.patchToolRegistered = registerPatchTool(ctx, this.store.docs)
     if (!this.patchToolRegistered) {
       ctx.inject(['tools'], (toolsCtx) => {
-        if (!this.patchToolRegistered) this.patchToolRegistered = registerPatchTool(toolsCtx)
+        if (!this.patchToolRegistered) this.patchToolRegistered = registerPatchTool(toolsCtx, this.store.docs)
       })
     }
     // Every turn of a document's conversation carries that document, so the
@@ -187,7 +187,7 @@ export class StudioRemote extends TypertRemoteService {
   @Remote
   async rebindDocSession(workId: string, oldId: string, newId: string): Promise<Work> {
     const updated = await this.store.docs.updateWork(workId, work => {
-      if (!oldId || work.sessionId !== oldId || oldId === newId) throw new WorkStoreError('stale')
+      if ((work.sessionId ?? '') !== oldId || !newId || oldId === newId) throw new WorkStoreError('stale')
       return withSession(work, newId)
     })
     this.transfers.cancel(workId)
