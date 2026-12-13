@@ -9,7 +9,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { apply } from '../src/host/index.ts'
 import { createDocToolDefinition, DocProposalError } from '../src/host/doc-tool.ts'
-import { docId, type DocDocument } from '../src/shared/doc.ts'
+import { DOC_CONTEXT_MARKER, docId, type DocDocument } from '../src/shared/doc.ts'
+import {
+  loadSentQuotes, mergeSentQuotes, recoverSentQuotesFromEntries, saveSentQuotes,
+  type SentQuoteRecord,
+} from '../src/shell/doc-sent-quotes.tsx'
 import {
   extractManagedAssets, parseHtml, renderDocument, replaceSubtreeByPath,
   replaceTableCol, replaceTableRow, scopeBlockHtmlStyles, verifyNonAdjustedPreserved,
@@ -488,5 +492,63 @@ describe('office HTML local edit — inline image, inline HTML upgrade, and DocR
       await act(async () => { root.unmount() })
       host.remove()
     }
+  })
+})
+
+describe('sent quotes persistence across plugin restarts', () => {
+  it('persists sent quotes in localStorage (surviving sessionStorage clear) and migrates legacy sessionStorage entries', () => {
+    const sid = `sess-persist-${Date.now()}`
+    const sample: SentQuoteRecord[] = [{
+      id: 'rec-1',
+      messageId: 'msg-1',
+      messageText: '把这列改成百分比',
+      items: [{ kind: 'text', rangeId: 'r1', quote: 'Q1 / 80', objectKind: 'table-col' }],
+    }]
+    saveSentQuotes(sid, sample)
+    // Simulate plugin/window restart clearing sessionStorage
+    globalThis.sessionStorage?.clear()
+    expect(loadSentQuotes(sid)).toEqual(sample)
+
+    // Legacy sessionStorage entry migrates automatically to localStorage
+    const legacySid = `sess-legacy-${Date.now()}`
+    globalThis.localStorage?.removeItem(`ms-doc-sent-quotes:${legacySid}`)
+    globalThis.sessionStorage?.setItem(`ms-doc-sent-quotes:${legacySid}`, JSON.stringify(sample))
+    expect(loadSentQuotes(legacySid)).toEqual(sample)
+    globalThis.sessionStorage?.clear()
+    expect(loadSentQuotes(legacySid)).toEqual(sample)
+  })
+
+  it('recovers historical sent quotes from session mirror entries and deduplicates on merge', () => {
+    const sid = 'sess-recover'
+    const header = JSON.stringify({
+      requestId: 'req-hist-1',
+      scope: 'ranges',
+      ranges: [{
+        rangeId: 'r-col-1', blockId: 'b1', leafId: 'b1', baseRevision: 1,
+        start: 0, end: 7, quote: 'Q1 / 80', table: { scope: 'col', colIndex: 1 },
+      }],
+      images: [{
+        refId: 'img-1', ordinal: 1, blockId: 'b2', baseRevision: 1,
+        assetId: 'a'.repeat(64), alt: '架构图', width: 100, height: 100,
+      }],
+    })
+    const entries = [
+      { type: 'event' as const, event: { type: 'turn/start', sessionId: sid } },
+      { type: 'event' as const, event: { type: 'user/message', sessionId: sid, data: { message: { id: 'm-1', content: '帮我优化这列和配图' } } } },
+      { type: 'event' as const, event: { type: 'user/message', sessionId: sid, data: { message: { id: 'm-ctx', content: `${DOC_CONTEXT_MARKER}\n${header}\n【要求】...` } } } },
+      { type: 'event' as const, event: { type: 'turn/end', sessionId: sid } },
+    ]
+    const recovered = recoverSentQuotesFromEntries(entries, sid)
+    expect(recovered).toHaveLength(1)
+    expect(recovered[0]!.messageId).toBe('m-1')
+    expect(recovered[0]!.messageText).toBe('帮我优化这列和配图')
+    expect(recovered[0]!.items).toHaveLength(2)
+    expect(recovered[0]!.items[0]).toMatchObject({ kind: 'text', objectKind: 'table-col' })
+    expect(recovered[0]!.items[1]).toMatchObject({ kind: 'image', alt: '架构图' })
+
+    // Merging twice produces no duplicates
+    const mergedOnce = mergeSentQuotes([], recovered)
+    const mergedTwice = mergeSentQuotes(mergedOnce, recovered)
+    expect(mergedTwice).toHaveLength(1)
   })
 })

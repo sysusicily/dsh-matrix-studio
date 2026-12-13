@@ -9,7 +9,7 @@
  * the start of that exact user message bubble.
  */
 import { type RefObject } from 'react';
-import type { Anchor, ImageRef } from '../shared/doc.js';
+import { type Anchor, type ImageRef } from '../shared/doc.js';
 import { type MirrorEntry } from './session-mirror.js';
 export type QuoteKind = 'text' | 'image' | 'table' | 'table-row' | 'table-col' | 'table-cell' | 'svg' | 'card' | 'grid' | 'callout' | 'hero' | 'code' | 'block';
 export type SentQuoteItem = {
@@ -36,6 +36,13 @@ export interface SentQuoteRecord {
 }
 export declare function loadSentQuotes(sessionId: string | undefined): SentQuoteRecord[];
 export declare function saveSentQuotes(sessionId: string | undefined, records: readonly SentQuoteRecord[]): void;
+/**
+ * Reconstruct historical sent quote records from persisted session mirror events
+ * (e.g. after a plugin restart or storage clear).
+ */
+export declare function recoverSentQuotesFromEntries(entries: readonly MirrorEntry[], sessionId: string): SentQuoteRecord[];
+/** Merge recovered historical quote records into existing records without duplicates. */
+export declare function mergeSentQuotes(existing: readonly SentQuoteRecord[], recovered: readonly SentQuoteRecord[]): SentQuoteRecord[];
 export declare function quoteItemsOf(ranges: readonly Anchor[], images: readonly ImageRef[], anchorKinds?: ReadonlyMap<string, QuoteKind>): SentQuoteItem[];
 /** Extract message id and plain text from a `user/message` mirror entry, if present. */
 export declare function extractUserMessageMeta(entries: readonly MirrorEntry[], fromIndex: number): {

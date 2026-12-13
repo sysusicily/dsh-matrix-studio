@@ -10,8 +10,9 @@
  */
 import { useLayoutEffect, useState, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
-import type { Anchor, ImageRef } from '../shared/doc.js'
+import { DOC_CONTEXT_MARKER, type Anchor, type ImageRef } from '../shared/doc.js'
 import { asRecord, type MirrorEntry } from './session-mirror.js'
+import { studioStorage } from './view-state.js'
 
 export type QuoteKind = 'text' | 'image' | 'table' | 'table-row' | 'table-col' | 'table-cell' | 'svg' | 'card' | 'grid' | 'callout' | 'hero' | 'code' | 'block'
 
@@ -67,11 +68,31 @@ export interface SentQuoteRecord {
 }
 
 const STORAGE_PREFIX = 'ms-doc-sent-quotes:'
+const MAX_STORED_RECORDS = 100
+
+function legacySessionStorage(): Storage | undefined {
+  try {
+    const ss = globalThis.window?.sessionStorage ?? globalThis.sessionStorage
+    if (ss && typeof ss.getItem === 'function' && typeof ss.setItem === 'function') return ss
+  } catch { /* Unavailable in restricted contexts. */ }
+  return undefined
+}
 
 export function loadSentQuotes(sessionId: string | undefined): SentQuoteRecord[] {
   if (!sessionId) return []
+  const key = `${STORAGE_PREFIX}${sessionId}`
   try {
-    const raw = globalThis.sessionStorage?.getItem(`${STORAGE_PREFIX}${sessionId}`)
+    const primary = studioStorage()
+    let raw = primary.getItem(key)
+    // Migrate legacy sessionStorage entries into persistent localStorage on first read.
+    if (!raw) {
+      const legacy = legacySessionStorage()
+      const legacyRaw = legacy?.getItem(key)
+      if (legacyRaw) {
+        raw = legacyRaw
+        try { primary.setItem(key, legacyRaw) } catch { /* Non-fatal. */ }
+      }
+    }
     if (!raw) return []
     const parsed = JSON.parse(raw)
     return Array.isArray(parsed) ? parsed as SentQuoteRecord[] : []
@@ -82,9 +103,116 @@ export function loadSentQuotes(sessionId: string | undefined): SentQuoteRecord[]
 
 export function saveSentQuotes(sessionId: string | undefined, records: readonly SentQuoteRecord[]): void {
   if (!sessionId) return
+  const key = `${STORAGE_PREFIX}${sessionId}`
+  const payload = JSON.stringify(records.slice(-MAX_STORED_RECORDS))
   try {
-    globalThis.sessionStorage?.setItem(`${STORAGE_PREFIX}${sessionId}`, JSON.stringify(records.slice(-30)))
+    studioStorage().setItem(key, payload)
   } catch { /* Private browsing or unavailable storage is non-fatal. */ }
+}
+
+function contentText(content: unknown): string {
+  if (typeof content === 'string') return content
+  if (!Array.isArray(content)) return ''
+  return content
+    .map(part => {
+      const block = asRecord(part)
+      return block?.type === 'text' && typeof block.text === 'string' ? block.text : ''
+    })
+    .join('')
+}
+
+/**
+ * Reconstruct historical sent quote records from persisted session mirror events
+ * (e.g. after a plugin restart or storage clear).
+ */
+export function recoverSentQuotesFromEntries(
+  entries: readonly MirrorEntry[],
+  sessionId: string,
+): SentQuoteRecord[] {
+  const recovered: SentQuoteRecord[] = []
+  let currentPrompt: { messageId?: string; messageText: string } | undefined
+
+  for (const entry of entries) {
+    if (entry.type !== 'event') continue
+    const ev = entry.event
+    if (ev.sessionId !== undefined && ev.sessionId !== sessionId) continue
+    if (ev.type === 'turn/start' || ev.type === 'turn/end') {
+      currentPrompt = undefined
+      continue
+    }
+    if (ev.type !== 'user/message') continue
+    const data = asRecord(ev.data)
+    const message = asRecord(data?.message)
+    const rawText = contentText(message?.content ?? data?.content ?? data?.text)
+    if (!rawText) continue
+
+    const markerIdx = rawText.indexOf(DOC_CONTEXT_MARKER)
+    if (markerIdx < 0) {
+      const rawId = message?.id ?? data?.id ?? data?.messageId
+      const messageId = typeof rawId === 'string' && rawId.length > 0 ? rawId : undefined
+      const trimmed = rawText.trim()
+      if (trimmed || messageId) currentPrompt = { messageId, messageText: trimmed }
+      continue
+    }
+
+    // Context message (either combined with user prompt or injected as a second user message)
+    const beforeMarker = rawText.slice(0, markerIdx).trim()
+    const rawId = message?.id ?? data?.id ?? data?.messageId
+    const fallbackId = typeof rawId === 'string' && rawId.length > 0 ? rawId : undefined
+    const promptMeta = beforeMarker
+      ? { messageId: fallbackId, messageText: beforeMarker }
+      : currentPrompt
+    const afterMarker = rawText.slice(markerIdx + DOC_CONTEXT_MARKER.length).trimStart()
+    const firstLine = afterMarker.split(/\r?\n/, 1)[0]?.trim()
+    if (!firstLine || !firstLine.startsWith('{')) continue
+    try {
+      const payload = JSON.parse(firstLine) as {
+        requestId?: string
+        ranges?: Anchor[]
+        images?: ImageRef[]
+      }
+      const ranges = Array.isArray(payload.ranges) ? payload.ranges : []
+      const images = Array.isArray(payload.images) ? payload.images : []
+      if (ranges.length === 0 && images.length === 0) continue
+      const items = quoteItemsOf(ranges, images)
+      if (items.length === 0) continue
+      recovered.push({
+        id: typeof payload.requestId === 'string' && payload.requestId ? payload.requestId : `rec:${recovered.length}`,
+        ...(promptMeta?.messageId ? { messageId: promptMeta.messageId } : {}),
+        messageText: promptMeta?.messageText ?? '',
+        items,
+      })
+    } catch { /* Ignore malformed historical context lines. */ }
+  }
+  return recovered
+}
+
+function recordSignature(r: SentQuoteRecord): string {
+  const itemSig = r.items.map(it => it.kind === 'image' ? `img:${it.refId}` : `txt:${it.rangeId}`).join(',')
+  return `${r.messageId ?? ''}|${normalize(r.messageText)}|${itemSig}`
+}
+
+/** Merge recovered historical quote records into existing records without duplicates. */
+export function mergeSentQuotes(
+  existing: readonly SentQuoteRecord[],
+  recovered: readonly SentQuoteRecord[],
+): SentQuoteRecord[] {
+  if (recovered.length === 0) return [...existing]
+  const byId = new Set(existing.map(r => r.id))
+  const byMsgId = new Set(existing.map(r => r.messageId).filter((id): id is string => Boolean(id)))
+  const bySig = new Set(existing.map(recordSignature))
+  const next = [...existing]
+  let changed = false
+  for (const rec of recovered) {
+    const sig = recordSignature(rec)
+    if (byId.has(rec.id) || (rec.messageId && byMsgId.has(rec.messageId)) || bySig.has(sig)) continue
+    byId.add(rec.id)
+    if (rec.messageId) byMsgId.add(rec.messageId)
+    bySig.add(sig)
+    next.push(rec)
+    changed = true
+  }
+  return changed ? next : [...existing]
 }
 
 export function quoteItemsOf(

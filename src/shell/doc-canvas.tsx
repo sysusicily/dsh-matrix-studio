@@ -10,7 +10,8 @@ import { selectionContext, selectionTurn } from './doc-context.js'
 import { committed, DocDraft } from './doc-draft.js'
 import { DocReader, documentHtml, openDocument, type DocReaderHandle, type LayoutIssue } from './doc-reader.js'
 import {
-  extractUserMessageMeta, inferAnchorKind, loadSentQuotes, quoteItemsOf, quoteKindMeta, saveSentQuotes, SentQuotesOverlay,
+  extractUserMessageMeta, inferAnchorKind, loadSentQuotes, mergeSentQuotes, quoteItemsOf, quoteKindMeta,
+  recoverSentQuotesFromEntries, saveSentQuotes, SentQuotesOverlay,
   type QuoteKind, type SentQuoteItem, type SentQuoteRecord,
 } from './doc-sent-quotes.js'
 import type { MirrorEntry } from './session-mirror.js'
@@ -592,6 +593,17 @@ function Workspace({ api, work, onBack, onWork, zh, beforeLeave, renderChat }: P
       const current = live.current
       if (!alive || lock.current || current === undefined) return
       const entries = port.window(sessionId)?.entries ?? []
+      if (entries.length > 0) {
+        const recovered = recoverSentQuotesFromEntries(entries, sessionId)
+        if (recovered.length > 0) {
+          setSentQuotes(prev => {
+            const merged = mergeSentQuotes(prev, recovered)
+            if (merged.length === prev.length) return prev
+            saveSentQuotes(sessionId, merged)
+            return merged
+          })
+        }
+      }
       if (pendingScope.current && !pendingScope.current.consumed) {
         const fresh = newEntriesSince(entries, pendingScope.current.cursor)
         const started = fresh.some(entry => entry.event.type === 'turn/start' || entry.event.type === 'user/message')
