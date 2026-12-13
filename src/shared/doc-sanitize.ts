@@ -1468,6 +1468,207 @@ function elementChildren(node: { childNodes: Node[] }): Tree.Element[] {
   return node.childNodes.filter((n): n is Tree.Element => 'tagName' in n)
 }
 
+/**
+ * Phrasing tags that live inside one text container, and the tags that own a
+ * single run of text. A selection is "same level" when every word sits in one
+ * of these containers — one paragraph, heading, cell, or a box of only inline
+ * children — and not across two cards or two headings.
+ *
+ * Keep both sets in sync with `doc-selection.ts`.
+ */
+const INLINE_TAGS = new Set(('a abbr b bdi bdo br cite code data del dfn em i img ins kbd mark q s samp '
+  + 'small span strong sub sup time u var wbr').split(' '))
+const TEXT_HOST_TAGS = new Set(('p h1 h2 h3 h4 h5 h6 li td th figcaption dt dd blockquote pre caption '
+  + 'button label summary legend').split(' '))
+
+function isPhrasingElement(el: Tree.Element): boolean {
+  return elementChildren(el).every(child => INLINE_TAGS.has(child.tagName.toLowerCase()))
+}
+
+type TextNode = Extract<Node, { value: string }>
+
+/** The element whose visible text is one flat run, for a text node inside a stored fragment. */
+function textHostElement(node: TextNode): Tree.Element | undefined {
+  const parent = node.parentNode
+  if (!parent || !('tagName' in parent)) return
+  const tag = parent.tagName.toLowerCase()
+  if (tag === 'style' || tag === 'script') return
+  if (INLINE_TAGS.has(tag)) {
+    const outer = parent.parentNode
+    if (outer && 'tagName' in outer) {
+      const outerTag = outer.tagName.toLowerCase()
+      if (TEXT_HOST_TAGS.has(outerTag) || isPhrasingElement(outer)) return outer
+    }
+    return parent
+  }
+  if (TEXT_HOST_TAGS.has(tag) || isPhrasingElement(parent)) return parent
+}
+
+function nodeParent(node: Node): { childNodes: Node[] } | undefined {
+  const parent = node.parentNode as { childNodes?: Node[] } | null
+  if (!parent?.childNodes) return
+  return parent as { childNodes: Node[] }
+}
+
+function detachNode(node: Node) {
+  const parent = nodeParent(node)
+  if (!parent) return
+  const at = parent.childNodes.indexOf(node)
+  if (at >= 0) parent.childNodes.splice(at, 1)
+}
+
+function replacementNodes(text: string, asBreaks: boolean): Node[] {
+  if (!asBreaks) return text.length > 0 ? [defaultTreeAdapter.createTextNode(text)] : []
+  const parts = text.split('\n')
+  const nodes: Node[] = []
+  parts.forEach((part, i) => {
+    if (i > 0) nodes.push(defaultTreeAdapter.createElement('br', NS, []))
+    if (part.length > 0) nodes.push(defaultTreeAdapter.createTextNode(part))
+  })
+  return nodes
+}
+
+function isEmptyInline(el: Tree.Element): boolean {
+  const tag = el.tagName.toLowerCase()
+  if (!INLINE_TAGS.has(tag) || tag === 'br' || tag === 'img') return false
+  return !el.childNodes.some(child => ('value' in child && child.value.length > 0) || 'tagName' in child)
+}
+
+function pruneEmptyInlines(el: Tree.Element) {
+  for (const child of [...elementChildren(el)]) {
+    pruneEmptyInlines(child)
+    if (isEmptyInline(child)) detachNode(child)
+  }
+}
+
+/**
+ * Replace visible text `[start, end)` when it all belongs to one text container.
+ *
+ * Inline marks inside that container (a `<strong>` inside a paragraph) are
+ * allowed. Text that crosses two containers (two cards, a heading and a
+ * paragraph) is refused, because a plain-text splice would hollow one of them.
+ * A newline in the replacement becomes a `<br>`, except inside `<pre>`.
+ */
+function spliceSameLevelHtml(html: string, start: number, end: number, replacement: string): string {
+  const tree = parseFragment(html)
+  type TextGap = { kind: 'text'; node: TextNode; prefix: string; suffix: string; blank: boolean }
+  type BrGap = { kind: 'br'; node: Tree.Element }
+  const gaps: Array<TextGap | BrGap> = []
+  let offset = 0
+  function walk(nodes: Node[]) {
+    for (const node of nodes) {
+      if ('value' in node) {
+        const len = node.value.length
+        const next = offset + len
+        if (next > start && offset < end) {
+          const sliceStart = Math.max(0, start - offset)
+          const sliceEnd = Math.min(len, end - offset)
+          gaps.push({
+            kind: 'text',
+            node,
+            prefix: node.value.slice(0, sliceStart),
+            suffix: node.value.slice(sliceEnd),
+            blank: node.value.trim().length === 0,
+          })
+        }
+        offset = next
+        continue
+      }
+      if (!('tagName' in node)) continue
+      const tag = node.tagName.toLowerCase()
+      if (tag === 'style' || tag === 'script') continue
+      if (tag === 'br') {
+        if (offset >= start && offset < end) gaps.push({ kind: 'br', node })
+        offset += 1
+        continue
+      }
+      walk(node.childNodes)
+    }
+  }
+  walk(tree.childNodes)
+  const hosts = new Set<Tree.Element>()
+  for (const gap of gaps) {
+    if (gap.kind !== 'text' || gap.blank) continue
+    const host = textHostElement(gap.node)
+    check(host, 'invalid')
+    hosts.add(host)
+  }
+  check(hosts.size === 1, 'invalid')
+  const host = [...hosts][0]!
+  const carrier = gaps.find((gap): gap is TextGap => gap.kind === 'text' && !gap.blank)
+  check(carrier, 'invalid')
+  const middle = replacementNodes(replacement, host.tagName.toLowerCase() !== 'pre')
+  for (const gap of gaps) {
+    if (gap.kind === 'br') {
+      detachNode(gap.node)
+      continue
+    }
+    const parent = nodeParent(gap.node)
+    check(parent, 'invalid')
+    const at = parent.childNodes.indexOf(gap.node)
+    check(at >= 0, 'invalid')
+    const next: Node[] = []
+    if (gap.prefix) next.push(defaultTreeAdapter.createTextNode(gap.prefix))
+    if (gap === carrier) next.push(...middle)
+    if (gap.suffix) next.push(defaultTreeAdapter.createTextNode(gap.suffix))
+    for (const n of next) (n as { parentNode: unknown }).parentNode = parent
+    parent.childNodes.splice(at, 1, ...next)
+  }
+  pruneEmptyInlines(host)
+  if (isEmptyInline(host)) detachNode(host)
+  const roots = tree.childNodes.filter(node => 'tagName' in node || node.nodeName === '#text')
+  return roots.map(node => outer(node)).join('')
+}
+
+/** Replace one same-level text anchor and return the block change a human save can commit. */
+export function manualTextChange(doc: DocDocument, anchor: Anchor, replacement: string): DocEdit['changes'] {
+  check(typeof replacement === 'string' && !/[\0\p{Cs}]/u.test(replacement))
+  const block = doc.blocks.find(b => b.id === anchor.blockId)
+  check(block && block.revision === anchor.baseRevision, 'stale')
+  const body = validateBody(block)
+  if (body.kind === 'html') {
+    check(anchor.leafId === block.id, 'stale')
+    const text = htmlBlockText(body.html)
+    check(anchor.start >= 0 && anchor.end <= text.length && text.slice(anchor.start, anchor.end) === anchor.quote, 'stale')
+    check(boundary(text, anchor.start) && boundary(text, anchor.end))
+    const html = spliceSameLevelHtml(body.html, anchor.start, anchor.end, replacement)
+    return [{ blockId: block.id, baseRevision: block.revision, body: validateBody({ kind: 'html', html }) }]
+  }
+  check(body.kind !== 'hr', 'invalid')
+  const leaf = leaves(body).find(l => l.id === anchor.leafId)
+  check(leaf, 'stale')
+  const text = leafText(leaf)
+  check(anchor.start >= 0 && anchor.end <= text.length && text.slice(anchor.start, anchor.end) === anchor.quote, 'stale')
+  check(boundary(text, anchor.start) && boundary(text, anchor.end))
+  if (body.kind === 'code') splice(leaf, anchor, replacement)
+  else spliceWithBreaks(leaf, anchor, replacement)
+  return [{ blockId: block.id, baseRevision: block.revision, body: validateBody(body) }]
+}
+
+/** Like `splice`, but a newline in the replacement becomes a break run. */
+function spliceWithBreaks(leaf: Leaf, anchor: Anchor, replacement: string) {
+  const before: Run[] = []
+  const after: Run[] = []
+  let common: Mark[] | undefined
+  let offset = 0
+  for (const run of leaf.runs) {
+    const next = offset + ('text' in run ? run.text.length : 1)
+    if (next <= anchor.start) before.push(run)
+    else if (offset >= anchor.end) after.push(run)
+    else if ('text' in run) {
+      if (offset < anchor.start) append(before, run.text.slice(0, anchor.start - offset), run.marks)
+      if (next > anchor.end) append(after, run.text.slice(anchor.end - offset), run.marks)
+      common = common === undefined ? run.marks : common.filter(m => run.marks.some(other => same(m, other)))
+    }
+    offset = next
+  }
+  replacement.split('\n').forEach((part, i) => {
+    if (i > 0) before.push({ break: true })
+    append(before, part, common ?? [])
+  })
+  leaf.runs = before.concat(after)
+}
+
 /** Find a descendant element inside `root` by deterministic child-element index path. */
 export function findElementByPath(root: Tree.Element, path: readonly number[]): Tree.Element | undefined {
   let current: Tree.Element = root

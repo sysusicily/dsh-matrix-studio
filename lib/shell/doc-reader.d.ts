@@ -5,7 +5,9 @@
  * The sandbox keeps the document inert (`allow-scripts` is never granted),
  * while `allow-same-origin` lets this shell read the user's text selection so
  * any passage — inside headings, cards, callouts, tables, or custom HTML — can
- * be quoted directly into the conversation.
+ * be quoted directly into the conversation. A selection that stays inside one
+ * text container (one paragraph, heading, cell, or inline-only box) can also
+ * be rewritten by hand.
  */
 import React from 'react';
 import { type Anchor, type DocDocument, type ImageRef } from '../shared/doc.js';
@@ -33,6 +35,8 @@ interface Props {
     onPickModeChange?: (next: boolean) => void;
     onLayoutIssue?: (issues: LayoutIssue[]) => void;
     onAppend?: (ranges: Anchor[], images: ImageRef[], inlineImageUrls?: ReadonlyMap<string, string>, anchorKinds?: ReadonlyMap<string, QuoteKind>) => void;
+    /** Commit a same-level text selection as a direct edit of those words. */
+    onManualEdit?: (anchor: Anchor, text: string) => Promise<void> | void;
 }
 /** Render the whole standalone page, with stored images inlined. */
 export declare function documentHtml(api: StudioApi, doc: DocDocument, title: string, options?: {

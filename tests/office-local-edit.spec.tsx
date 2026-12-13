@@ -9,17 +9,17 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { apply } from '../src/host/index.ts'
 import { createDocToolDefinition, DocProposalError } from '../src/host/doc-tool.ts'
-import { DOC_CONTEXT_MARKER, docId, type DocDocument } from '../src/shared/doc.ts'
+import { DOC_CONTEXT_MARKER, docId, leafText, leaves, type Body, type DocDocument } from '../src/shared/doc.ts'
 import {
   loadSentQuotes, mergeSentQuotes, recoverSentQuotesFromEntries, saveSentQuotes,
   type SentQuoteRecord,
 } from '../src/shell/doc-sent-quotes.tsx'
 import {
-  extractManagedAssets, parseHtml, renderDocument, replaceSubtreeByPath,
+  extractManagedAssets, htmlBlockText, manualTextChange, parseHtml, renderBody, renderDocument, replaceSubtreeByPath,
   replaceTableCol, replaceTableRow, scopeBlockHtmlStyles, verifyNonAdjustedPreserved,
 } from '../src/shared/doc-sanitize.ts'
 import { selectionTurn } from '../src/shell/doc-context.ts'
-import { buildDomTableGrid, captureTableScopeAnchor } from '../src/shell/doc-selection.ts'
+import { buildDomTableGrid, captureTableScopeAnchor, sameLevelTextHost } from '../src/shell/doc-selection.ts'
 import { DocReader, probeReaderLayout } from '../src/shell/doc-reader.tsx'
 import type { StudioApi } from '../src/shell/api.ts'
 
@@ -488,6 +488,164 @@ describe('office HTML local edit — inline image, inline HTML upgrade, and DocR
         idoc.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
       })
       expect(onPickModeChange).toHaveBeenCalledWith(false)
+    } finally {
+      await act(async () => { root.unmount() })
+      host.remove()
+    }
+  })
+})
+
+function docOf(bodies: Body[]): DocDocument {
+  return {
+    schemaVersion: 1, workId: 'w-edit', format: 'html', lang: 'zh-CN', revision: 1, epoch: 1, updatedAt: '',
+    blocks: bodies.map((body, i) => ({ ...body, id: `b${i}`, revision: 1, author: 'agent' as const, updatedAt: '' })),
+  }
+}
+
+describe('office HTML manual text edit', () => {
+  it('treats inline text inside one paragraph as the same level, and refuses a heading plus a paragraph', () => {
+    const root = document.createElement('div')
+    root.innerHTML = '<div class="card"><h3>标题</h3><p>这里是<strong>重点</strong></p></div>'
+      + '<div class="stats"><div class="stat"><span>4</span><span>类</span></div><div class="stat">3种</div></div>'
+    const p = root.querySelector('p')!
+    const strong = p.querySelector('strong')!
+    const inside = document.createRange()
+    inside.setStart(p.firstChild!, 0)
+    inside.setEnd(strong.firstChild!, 2)
+    expect(sameLevelTextHost(root, inside)?.tagName).toBe('P')
+
+    const cross = document.createRange()
+    cross.setStart(root.querySelector('h3')!.firstChild!, 0)
+    cross.setEnd(p.firstChild!, 2)
+    expect(sameLevelTextHost(root, cross)).toBeUndefined()
+
+    const stat = root.querySelector('.stat')!
+    const spans = stat.querySelectorAll('span')
+    const siblings = document.createRange()
+    siblings.setStart(spans[0]!.firstChild!, 0)
+    siblings.setEnd(spans[1]!.firstChild!, 1)
+    expect(sameLevelTextHost(root, siblings)).toBe(stat)
+
+    const cards = document.createRange()
+    cards.setStart(spans[0]!.firstChild!, 0)
+    cards.setEnd(root.querySelectorAll('.stat')[1]!.firstChild!, 1)
+    expect(sameLevelTextHost(root, cards)).toBeUndefined()
+  })
+
+  it('rewrites one paragraph, including text that crosses inline marks, and keeps line breaks', () => {
+    const doc = docOf(parseHtml('<p>这里是<strong>重点</strong>内容</p>'))
+    const leaf = leaves(doc.blocks[0]!)[0]!
+    const quote = '是重点内'
+    const start = leafText(leaf).indexOf(quote)
+    const changes = manualTextChange(doc, {
+      rangeId: 'r1', blockId: 'b0', leafId: leaf.id, baseRevision: 1,
+      start, end: start + quote.length, quote,
+    }, '改为')
+    expect(leafText(leaves(changes[0]!.body)[0]!)).toBe('这里改为容')
+    expect(renderBody(changes[0]!.body)).not.toContain('<strong>')
+
+    const broken = docOf(parseHtml('<div class="card"><p>第一行<br>第二行</p></div>'))
+    const html = broken.blocks[0]!.kind === 'html' ? broken.blocks[0]!.html : ''
+    const text = htmlBlockText(html)
+    const line = '第一行\n第二行'
+    const at = text.indexOf(line)
+    const next = manualTextChange(broken, {
+      rangeId: 'r1', blockId: 'b0', leafId: 'b0', baseRevision: 1,
+      start: at, end: at + line.length, quote: line,
+    }, '一行\n两行')
+    const out = next[0]!.body.kind === 'html' ? next[0]!.body.html : ''
+    expect(out).toContain('一行')
+    expect(out).toContain('<br>')
+    expect(out).toContain('两行')
+    expect(out).toContain('class="card"')
+  })
+
+  it('edits one card paragraph and refuses text that crosses two cards', () => {
+    const doc = docOf(parseHtml('<div class="grid-2"><div class="card"><p>左卡不动</p></div><div class="card"><p>这里是<strong>重点</strong>内容</p></div></div>'))
+    const html = doc.blocks[0]!.kind === 'html' ? doc.blocks[0]!.html : ''
+    const text = htmlBlockText(html)
+    const quote = '是重点内'
+    const start = text.indexOf(quote)
+    const changes = manualTextChange(doc, {
+      rangeId: 'r1', blockId: 'b0', leafId: 'b0', baseRevision: 1,
+      start, end: start + quote.length, quote,
+    }, '改为')
+    const out = changes[0]!.body.kind === 'html' ? changes[0]!.body.html : ''
+    expect(out).toContain('左卡不动')
+    expect(out).toContain('这里改为容')
+    expect(out).not.toContain('重点')
+    expect(out).not.toContain('<strong>')
+
+    const whole = htmlBlockText(html)
+    expect(() => manualTextChange(doc, {
+      rangeId: 'r2', blockId: 'b0', leafId: 'b0', baseRevision: 1,
+      start: 0, end: whole.length, quote: whole,
+    }, '合并')).toThrow('invalid')
+  })
+
+  it('shows 人工修改 for one paragraph and writes the edited words back', async () => {
+    const host = document.createElement('div')
+    document.body.append(host)
+    const root = createRoot(host)
+    const onManualEdit = vi.fn(async () => {})
+    const onAppend = vi.fn()
+    const bodies = parseHtml('<div class="card"><h3>标题文字</h3><p>正文可以改</p></div>')
+    const doc: DocDocument = {
+      schemaVersion: 1, workId: 'w-ui', format: 'html', lang: 'zh-CN', revision: 1, epoch: 1, updatedAt: '',
+      blocks: bodies.map((b, i) => ({ ...b, id: `b${i}`, revision: 1, author: 'agent', updatedAt: '' })),
+    }
+    const stubApi = {
+      getDocThumbnail: async () => '',
+      getDocAsset: async () => { throw new Error('unused') },
+    } as unknown as StudioApi
+
+    const select = (startNode: Node, start: number, endNode: Node, end: number) => {
+      const idoc = host.querySelector('iframe')!.contentDocument!
+      const range = idoc.createRange()
+      range.setStart(startNode, start)
+      range.setEnd(endNode, end)
+      const selection = idoc.getSelection()!
+      selection.removeAllRanges()
+      selection.addRange(range)
+      idoc.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }))
+    }
+
+    try {
+      await act(async () => {
+        root.render(
+          <DocReader api={stubApi} doc={doc} title="人工修改" zh={true} onAppend={onAppend} onManualEdit={onManualEdit} />,
+        )
+      })
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)) })
+      const iframe = host.querySelector<HTMLIFrameElement>('iframe')!
+      const idoc = iframe.contentDocument!
+      idoc.open()
+      idoc.write(iframe.getAttribute('srcdoc') ?? '')
+      idoc.close()
+      await act(async () => { iframe.dispatchEvent(new Event('load')) })
+
+      const heading = idoc.querySelector('h3')!
+      const paragraph = idoc.querySelector('p')!
+      await act(async () => { select(heading.firstChild!, 0, paragraph.firstChild!, 2) })
+      expect(host.querySelector('[data-action="manual-edit"]')).toBeNull()
+
+      await act(async () => { select(paragraph.firstChild!, 0, paragraph.firstChild!, 4) })
+      const editBtn = host.querySelector<HTMLButtonElement>('[data-action="manual-edit"]')
+      expect(editBtn?.textContent).toBe('人工修改')
+      await act(async () => { editBtn!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })) })
+      const field = host.querySelector<HTMLTextAreaElement>('textarea')
+      expect(field?.value).toBe('正文可以')
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set
+      await act(async () => {
+        setter?.call(field, '正文已改')
+        field!.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+      const save = host.querySelector<HTMLButtonElement>('.ms-doc-reader-edit-actions button[type="submit"]')!
+      expect(save.disabled).toBe(false)
+      await act(async () => { save.click() })
+      expect(onManualEdit).toHaveBeenCalledTimes(1)
+      expect(onManualEdit.mock.calls[0]![1]).toBe('正文已改')
+      expect(onManualEdit.mock.calls[0]![0].quote).toBe('正文可以')
     } finally {
       await act(async () => { root.unmount() })
       host.remove()

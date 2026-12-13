@@ -1,6 +1,11 @@
 import { type Anchor, type DocBlock, type ElementLocator, type TableScope } from '../shared/doc.js';
 export declare function paperRange(root: HTMLElement): Range | undefined;
 export declare function selectRange(range: Range): void;
+/**
+ * The single text container for a selection whose words all sit at the same
+ * level. A heading plus the paragraph under it, or two cards, returns nothing.
+ */
+export declare function sameLevelTextHost(root: HTMLElement, range: Range): HTMLElement | undefined;
 export declare function leafRange(el: HTMLElement, start: number, end: number): Range;
 export declare function bookmarkLeaves(root: HTMLElement, range: Range): () => void;
 export declare function captureRanges(root: HTMLElement, blocks: DocBlock[], range: Range, existing: Anchor[], zh: boolean): Anchor[];

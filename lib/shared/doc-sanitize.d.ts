@@ -68,6 +68,8 @@ export declare function scopeBlockHtmlStyles(html: string, blockId: string): {
     ok: false;
     reason: string;
 };
+/** Replace one same-level text anchor and return the block change a human save can commit. */
+export declare function manualTextChange(doc: DocDocument, anchor: Anchor, replacement: string): DocEdit['changes'];
 /** Find a descendant element inside `root` by deterministic child-element index path. */
 export declare function findElementByPath(root: Tree.Element, path: readonly number[]): Tree.Element | undefined;
 /** Replace only the subtree at `locator` inside `blockHtml`, leaving all sibling nodes byte-untouched. */

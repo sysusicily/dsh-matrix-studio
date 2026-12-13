@@ -1,7 +1,7 @@
 .cursor
 .agent
 openspec
-docs/
+docs
 node_modules/
 *.tsbuildinfo
 lib/**/*.map

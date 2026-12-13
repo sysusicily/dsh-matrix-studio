@@ -5,7 +5,9 @@
  * The sandbox keeps the document inert (`allow-scripts` is never granted),
  * while `allow-same-origin` lets this shell read the user's text selection so
  * any passage — inside headings, cards, callouts, tables, or custom HTML — can
- * be quoted directly into the conversation.
+ * be quoted directly into the conversation. A selection that stays inside one
+ * text container (one paragraph, heading, cell, or inline-only box) can also
+ * be rewritten by hand.
  */
 import React, { useCallback, useEffect, useImperativeHandle, useRef, useState, type ReactNode } from 'react'
 import { docId, type Anchor, type DocDocument, type ElementLocator, type ImageRef, type TableScope } from '../shared/doc.js'
@@ -13,7 +15,7 @@ import { extractManagedAssets, renderDocument } from '../shared/doc-sanitize.js'
 import type { StudioApi } from './api.js'
 import {
   buildDomTableGrid, captureElementAnchor, captureRanges, captureTableScopeAnchor,
-  computeElementLocator, findHighlight, paperRange, selectRange,
+  computeElementLocator, findHighlight, paperRange, sameLevelTextHost, selectRange,
 } from './doc-selection.js'
 import type { QuoteKind } from './doc-sent-quotes.js'
 
@@ -113,6 +115,15 @@ interface Props {
     inlineImageUrls?: ReadonlyMap<string, string>,
     anchorKinds?: ReadonlyMap<string, QuoteKind>,
   ) => void
+  /** Commit a same-level text selection as a direct edit of those words. */
+  onManualEdit?: (anchor: Anchor, text: string) => Promise<void> | void
+}
+
+interface TextEdit {
+  anchor: Anchor
+  text: string
+  top: number
+  left: number
 }
 
 interface PickedBlock {
@@ -281,8 +292,8 @@ function prepareReaderHtml(html: string, doc: DocDocument, zh: boolean): string 
     .replace(/<a ([^>]*href="(?:https?:|mailto:))/gi, '<a target="_blank" rel="noopener noreferrer" $1')
   if (isBlankDoc(doc)) {
     const hint = zh
-      ? '<div class="doc-empty-hint"><strong>准备开始创作</strong>在左侧向写作助手描述你想生成的文档，AI 会自动排版出色彩丰富、层次清晰的 HTML 页面。<br>生成后，选中页面中任意文字即可「添加到对话」继续局部修改。</div>'
-      : '<div class="doc-empty-hint"><strong>Ready to create</strong>Describe the document you want in the chat panel. Select any text in the rendered page to quote it into the conversation.</div>'
+      ? '<div class="doc-empty-hint"><strong>准备开始创作</strong>在左侧向写作助手描述你想生成的文档，AI 会自动排版出色彩丰富、层次清晰的 HTML 页面。<br>生成后，选中同一段落中的文字可直接「人工修改」，或「添加到对话」继续局部修改。</div>'
+      : '<div class="doc-empty-hint"><strong>Ready to create</strong>Describe the document you want in the chat panel. Select text in one paragraph to edit it yourself, or add any passage to the chat.</div>'
     out = out.replace('<div class="doc-content">', `<div class="doc-content">${hint}`)
   }
   return out
@@ -326,7 +337,7 @@ function tableScopeLabel(picked: PickedTable, zh: boolean): string {
 }
 
 export const DocReader = React.forwardRef<DocReaderHandle, Props>(function DocReader(
-  { api, doc, title, zh, zoom = 100, ranges = [], images = [], pickMode = false, onPickModeChange, onLayoutIssue, onAppend },
+  { api, doc, title, zh, zoom = 100, ranges = [], images = [], pickMode = false, onPickModeChange, onLayoutIssue, onAppend, onManualEdit },
   ref,
 ): ReactNode {
   const t = (cn: string, en: string) => zh ? cn : en
@@ -337,6 +348,9 @@ export const DocReader = React.forwardRef<DocReaderHandle, Props>(function DocRe
   const [pickedTable, setPickedTable] = useState<PickedTable>()
   const [lightbox, setLightbox] = useState<{ src: string; alt: string; actual: boolean }>()
   const [notice, setNotice] = useState('')
+  const [sameLevel, setSameLevel] = useState(false)
+  const [textEdit, setTextEdit] = useState<TextEdit>()
+  const [savingEdit, setSavingEdit] = useState(false)
   const containerRef = useRef<HTMLDivElement>(null)
   const frameRef = useRef<HTMLIFrameElement>(null)
   const bookmarkRef = useRef<Range>()
@@ -351,6 +365,8 @@ export const DocReader = React.forwardRef<DocReaderHandle, Props>(function DocRe
   const pickedBlockRef = useRef<PickedBlock>()
   const pickedTableRef = useRef<PickedTable>()
   const quotingRef = useRef(false)
+  const editingRef = useRef(false)
+  const barPos = useRef<{ top: number; left: number }>()
   docRef.current = doc
   rangesRef.current = ranges
   imagesRef.current = images
@@ -448,6 +464,10 @@ export const DocReader = React.forwardRef<DocReaderHandle, Props>(function DocRe
     let alive = true
     setState('loading')
     setBar(undefined)
+    setSameLevel(false)
+    setTextEdit(undefined)
+    setSavingEdit(false)
+    editingRef.current = false
     setPickedImage(undefined)
     setPickedBlock(undefined)
     setPickedTable(undefined)
@@ -467,28 +487,42 @@ export const DocReader = React.forwardRef<DocReaderHandle, Props>(function DocRe
     if (rect.width === 0 && rect.height === 0) { setBar(undefined); return }
     const rawTop = fBox.top - cBox.top + rect.top - 42
     const top = Math.max(8, Math.min(cBox.height - 44, rawTop < 8 ? fBox.top - cBox.top + rect.bottom + 8 : rawTop))
-    const rawLeft = fBox.left - cBox.left + rect.left + rect.width / 2 - 58
-    const left = Math.max(8, Math.min(Math.max(8, cBox.width - 136), rawLeft))
-    setBar({ top, left })
+    const half = Math.min(170, Math.max(8, cBox.width / 2))
+    const center = fBox.left - cBox.left + rect.left + rect.width / 2
+    const left = Math.max(half, Math.min(Math.max(half, cBox.width - half), center))
+    const pos = { top, left }
+    barPos.current = pos
+    setBar(pos)
   }, [])
 
   const updateSelection = useCallback(() => {
+    if (editingRef.current) return
     const root = contentRoot()
-    if (!root) { setBar(undefined); return }
+    if (!root) { setBar(undefined); setSameLevel(false); return }
     const range = paperRange(root)
     if (range && !range.collapsed && range.toString().trim().length > 0) {
       bookmarkRef.current = range.cloneRange()
       setPickedImage(undefined)
       setPickedBlock(undefined)
       setPickedTable(undefined)
+      let editable = false
+      try {
+        if (sameLevelTextHost(root, range)) {
+          editable = captureRanges(root, docRef.current.blocks, range, [], zh).length === 1
+        }
+      } catch { editable = false }
+      setSameLevel(editable)
       const rect = range.getBoundingClientRect()
       const box = (rect.width === 0 && rect.height === 0 ? range.getClientRects()[0] : undefined) ?? rect
-      measureBar(box)
+      if (box.width === 0 && box.height === 0) {
+        measureBar({ top: 48, left: 48, width: 120, height: 20, right: 168, bottom: 68, x: 48, y: 48, toJSON() { return {} } } as DOMRect)
+      } else measureBar(box)
       return
     }
     bookmarkRef.current = undefined
+    setSameLevel(false)
     if (!pickedImageRef.current && !pickedBlockRef.current && !pickedTableRef.current) setBar(undefined)
-  }, [measureBar])
+  }, [measureBar, zh])
 
   const quoteCurrent = useCallback(async () => {
     if (quotingRef.current) return
@@ -622,9 +656,17 @@ export const DocReader = React.forwardRef<DocReaderHandle, Props>(function DocRe
       const onSelectionChange = () => updateSelection()
       const onKeyDown = (event: KeyboardEvent) => {
         if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
+          if (editingRef.current) return
           event.preventDefault()
           void quoteCurrent()
         } else if (event.key === 'Escape') {
+          if (editingRef.current) {
+            event.preventDefault()
+            editingRef.current = false
+            setTextEdit(undefined)
+            setSavingEdit(false)
+            return
+          }
           setBar(undefined)
           setPickedImage(undefined)
           setPickedBlock(undefined)
@@ -813,6 +855,52 @@ export const DocReader = React.forwardRef<DocReaderHandle, Props>(function DocRe
     }
   }, [state, bindFrame, updateSelection, quoteCurrent, measureBar])
 
+  const closeTextEdit = () => {
+    editingRef.current = false
+    setTextEdit(undefined)
+    setSavingEdit(false)
+  }
+
+  const beginManualEdit = () => {
+    const root = contentRoot()
+    const live = root ? paperRange(root) : undefined
+    const range = live && !live.collapsed ? live : bookmarkRef.current
+    if (!root || !range || range.collapsed || !onManualEdit) return
+    setNotice('')
+    try {
+      if (!sameLevelTextHost(root, range)) {
+        throw new Error(t('请选中同一段落或同一层次的文字', 'Select text at the same level'))
+      }
+      const selected = captureRanges(root, docRef.current.blocks, range, [], zh)
+      if (selected.length !== 1) {
+        throw new Error(t('只能修改同一层次的一段文字', 'Edit one passage at the same level'))
+      }
+      const anchor = selected[0]!
+      const pos = barPos.current ?? { top: 8, left: 8 }
+      editingRef.current = true
+      setBar(undefined)
+      setTextEdit({ anchor, text: anchor.quote, top: pos.top, left: pos.left })
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : String(error))
+    }
+  }
+
+  const saveTextEdit = async () => {
+    if (!textEdit || savingEdit || !onManualEdit) return
+    if (textEdit.text === textEdit.anchor.quote) return
+    setSavingEdit(true)
+    setNotice('')
+    try {
+      await onManualEdit(textEdit.anchor, textEdit.text)
+      editingRef.current = false
+      setTextEdit(undefined)
+    } catch {
+      // The document canvas already reported why the write failed.
+    } finally {
+      setSavingEdit(false)
+    }
+  }
+
   if (state === 'loading') {
     return (
       <div className="ms-doc-reader" data-reader="loading" aria-busy="true">
@@ -843,8 +931,40 @@ export const DocReader = React.forwardRef<DocReaderHandle, Props>(function DocRe
         sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"
         referrerPolicy="no-referrer"
       />
-      {bar && onAppend && <div className="ms-doc-reader-bar" role="group" aria-label={t('选区操作', 'Selection')} style={bar}>
-        <button
+      {textEdit && <form
+        className="ms-doc-reader-edit"
+        style={{ top: textEdit.top, left: textEdit.left }}
+        onSubmit={e => { e.preventDefault(); void saveTextEdit() }}
+        onMouseDown={e => e.stopPropagation()}
+      >
+        <label>
+          {t('修改选中文字', 'Edit selected text')}
+          <textarea
+            value={textEdit.text}
+            rows={Math.min(8, Math.max(2, textEdit.text.split('\n').length + 1))}
+            autoFocus
+            aria-label={t('修改选中文字', 'Edit selected text')}
+            onChange={e => setTextEdit(prev => prev && { ...prev, text: e.target.value })}
+            onKeyDown={e => {
+              if (e.key === 'Escape') {
+                e.preventDefault()
+                closeTextEdit()
+              } else if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+                e.preventDefault()
+                void saveTextEdit()
+              }
+            }}
+          />
+        </label>
+        <div className="ms-doc-reader-edit-actions">
+          <button type="button" onClick={closeTextEdit}>{t('取消', 'Cancel')}</button>
+          <button type="submit" disabled={savingEdit || textEdit.text === textEdit.anchor.quote}>
+            {savingEdit ? t('保存中', 'Saving') : t('保存', 'Save')}
+          </button>
+        </div>
+      </form>}
+      {bar && !textEdit && (onAppend || onManualEdit) && <div className="ms-doc-reader-bar" role="group" aria-label={t('选区操作', 'Selection')} style={bar}>
+        {onAppend && <button
           type="button"
           onMouseDown={e => { e.preventDefault(); e.stopPropagation(); void quoteCurrent() }}
           onClick={e => { if (e.detail === 0) void quoteCurrent() }}
@@ -854,7 +974,18 @@ export const DocReader = React.forwardRef<DocReaderHandle, Props>(function DocRe
             : pickedBlock
               ? objectButtonLabel(pickedBlock.kind, zh)
               : t('添加到对话', 'Add to chat')}
-        </button>
+        </button>}
+        {sameLevel && onManualEdit && !pickedTable && !pickedBlock && !pickedImage && (
+          <button
+            type="button"
+            className="ms-doc-reader-bar-edit"
+            data-action="manual-edit"
+            onMouseDown={e => { e.preventDefault(); e.stopPropagation(); beginManualEdit() }}
+            onClick={e => { if (e.detail === 0) beginManualEdit() }}
+          >
+            {t('人工修改', 'Edit text')}
+          </button>
+        )}
         {pickedTable && (
           <>
             {(['cell', 'row', 'col', 'table'] as const).map(scope => (

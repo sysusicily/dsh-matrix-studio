@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type CSSProperties, type MutableRefObject, type ReactNode } from 'react'
 import { docId, leaves, leafText, type Anchor, type Body, type DocBlock, type DocDocument, type DocPatch, type DocVersion, type ImageRef, type Proposal, type TurnContext } from '../shared/doc.js'
 import { markdownToBodies } from '../shared/doc-markdown.js'
-import { parseHtml, renderBody, renderDocument, sanitizeFragment, validateBody, validateDocHtml, validateSelection } from '../shared/doc-sanitize.js'
+import { manualTextChange, parseHtml, renderBody, renderDocument, sanitizeFragment, validateBody, validateDocHtml, validateSelection } from '../shared/doc-sanitize.js'
 import type { Work } from '../shared/work.js'
 import type { StudioApi } from './api.js'
 import { lastTurnScope, latestWrite, type LatestWrite } from './chat-proposals.js'
@@ -894,6 +894,50 @@ function Workspace({ api, work, onBack, onWork, zh, beforeLeave, renderChat }: P
       setImages(list => [...list, ...attachedImages])
     } catch (error) { fail(error) }
   }
+  const editSelectionText = async (anchor: Anchor, text: string) => {
+    if (lock.current || !live.current) throw new Error('busy')
+    lock.current = true
+    setBusy(true)
+    setNotice('')
+    try {
+      const saved = await flush()
+      const block = saved.blocks.find(b => b.id === anchor.blockId)
+      if (!block) throw new Error('stale')
+      const changes = manualTextChange(saved, { ...anchor, baseRevision: block.revision }, text)
+      const result = await api.saveDocBlocks(id, {
+        opId: docId(),
+        epoch: saved.epoch,
+        baseDocRevision: saved.revision,
+        changes,
+      })
+      if (result.status === 'stale') throw new Error('stale')
+      if (result.status !== 'accepted' && result.status !== 'unchanged') throw new Error(result.status)
+      const next = committed(result)
+      const liveDraft = live.current
+      if (liveDraft) {
+        liveDraft.remember(next)
+        liveDraft.reset(next)
+        if (result.status === 'accepted') setUndoAt(next.revision)
+      }
+      const scopeNow = context?.turn.scope
+      const quoted = scopeNow && scopeNow.mode !== 'document'
+        && scopeNow.selection.ranges.some(item => item.blockId === anchor.blockId)
+      setRanges(prev => prev.filter(item => item.blockId !== anchor.blockId))
+      if (quoted && context) {
+        if (context.turn.requestId) void api.cancelDocTurn(id, context.turn.requestId).catch(() => undefined)
+        if (context.text) chatFor(id).replace(context.text, '')
+        setContext(undefined)
+        pendingScope.current = undefined
+      }
+      setNotice(t('已修改选中文字', 'Updated the selected text'))
+    } catch (error) {
+      fail(error)
+      throw error
+    } finally {
+      lock.current = false
+      setBusy(false)
+    }
+  }
   const scope = patch?.turn.scope
   const refs = scope && scope.mode !== 'document' ? scope.selection : undefined
   const stale = expired || (scope?.mode === 'document'
@@ -1222,7 +1266,8 @@ function Workspace({ api, work, onBack, onWork, zh, beforeLeave, renderChat }: P
         <div className="ms-doc-paper-pane" style={{ display: pane === 'source' ? 'none' : 'flex' }}>
           <DocReader ref={reader} api={api} doc={doc} title={work.title} zh={zh} zoom={view.zoom}
             pickMode={pickMode} onPickModeChange={setPickMode} onLayoutIssue={setLayoutIssues}
-            ranges={refs?.ranges ?? ranges} images={refs?.images ?? images} onAppend={append} />
+            ranges={refs?.ranges ?? ranges} images={refs?.images ?? images} onAppend={append}
+            onManualEdit={editSelectionText} />
         </div>
       </div>
     </div>
