@@ -156,14 +156,8 @@ export declare const zh: {
     readonly docHtmlHint: "可直接编辑、导出";
     readonly docWord: "Word（.docx）";
     readonly docPpt: "PPT（.pptx）";
-    readonly docWps: "金山文档（AP）";
-    readonly docFeishu: "飞书文档";
-    readonly docTencent: "腾讯文档";
     readonly wordFormatSoon: "二期开放 · Word 文档";
     readonly pptFormatSoon: "二期开放 · 演示文稿";
-    readonly wpsApFormatSoon: "二期开放 · 金山在线编辑";
-    readonly feishuFormatSoon: "二期开放 · 飞书在线编辑";
-    readonly tencentFormatSoon: "二期开放 · 腾讯在线编辑";
     readonly docFormatFailed: "无法获取可用的文档格式。";
     readonly docCreate: "创建 HTML";
     readonly docCreating: "正在创建…";

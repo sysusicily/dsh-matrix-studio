@@ -8,8 +8,7 @@ import { Glyph } from './glyphs.js'
 
 type Translate = (key: StudioKey) => string
 const formatLabels: Record<DocFormat, StudioKey> = {
-  html: 'docHtml', docx: 'docWord', pptx: 'docPpt', 'wps-ap': 'docWps',
-  'feishu-doc': 'docFeishu', 'tencent-doc': 'docTencent',
+  html: 'docHtml', docx: 'docWord', pptx: 'docPpt',
 }
 type Formats = Awaited<ReturnType<StudioApi['listDocFormats']>>
 

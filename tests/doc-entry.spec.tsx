@@ -75,9 +75,9 @@ describe('office document entry', () => {
     expect(() => withBlocks(work, blocks)).toThrow()
   })
 
-  it('projects only six format descriptors, with five stubs that cannot write', async () => {
+  it('projects only three format descriptors, with two stubs that cannot write', async () => {
     const registry = docAdapters({ create: vi.fn(), load: vi.fn(), save: vi.fn() })
-    expect(docFormats.map(f => f.id)).toEqual(['html', 'docx', 'pptx', 'wps-ap', 'feishu-doc', 'tencent-doc'])
+    expect(docFormats.map(f => f.id)).toEqual(['html', 'docx', 'pptx'])
     expect(docFormats.filter(f => f.available).map(f => f.id)).toEqual(['html'])
     expect(JSON.parse(JSON.stringify(docFormats))).toEqual(docFormats)
     for (const format of docFormats.slice(1)) {
@@ -102,7 +102,7 @@ describe('office document entry', () => {
     const api = await mount([newWork('doc', 'existing', '标题')])
     expect(document.querySelectorAll('[data-node="doc"] [data-page-tab]')).toHaveLength(1)
     await click('新建文档')
-    expect(document.querySelectorAll('dialog input[type=radio]:disabled')).toHaveLength(5)
+    expect(document.querySelectorAll('dialog input[type=radio]:disabled')).toHaveLength(2)
     expect(document.querySelector('dialog input[type=radio]:checked')?.closest('label')?.dataset.format).toBe('html')
     await click('取消')
     expect(api.createSession).not.toHaveBeenCalled()

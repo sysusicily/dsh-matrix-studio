@@ -1,4 +1,4 @@
-export type DocFormat = 'html' | 'docx' | 'pptx' | 'wps-ap' | 'feishu-doc' | 'tencent-doc';
+export type DocFormat = 'html' | 'docx' | 'pptx';
 export type DocAuthor = 'human' | 'agent' | 'import';
 export type Mark = {
     type: 'strong' | 'em' | 'underline' | 'strike' | 'code';
@@ -236,6 +236,14 @@ export declare function fits(value: string, bytes: number): boolean;
  * and that answer arrives as prose around the fence.
  */
 export declare function fenceProposal(text: string): Proposal | null;
+/** Parse a proposal and return an actionable error message when rejected. */
+export declare function parseProposalResult(value: unknown): {
+    ok: true;
+    proposal: Proposal;
+} | {
+    ok: false;
+    reason: string;
+};
 /** Only a complete tool payload or a standalone fallback fence can become a proposal. */
 export declare function parseProposal(value: unknown): Proposal | null;
 /** First line of every context block the workspace attaches to a turn. */

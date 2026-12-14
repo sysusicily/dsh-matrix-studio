@@ -46,6 +46,11 @@ describe('the hand-written tool definitions', () => {
       mode: 'replace', edits: [{ target: 1, html: '<div class="card">新卡片</div>' }],
     })).toEqual([])
     expect(accepts(DOC_TOOL_DEFINITION.parameters, {
+      mode: 'replace',
+      prose: '已在文档开头加入封面。',
+      edits: [{ target: 1, html: '<header class="hero"><h1>标题</h1></header>' }],
+    })).toEqual([])
+    expect(accepts(DOC_TOOL_DEFINITION.parameters, {
       mode: 'regenerate', reason: '需要重构双栏布局', html: '<section><h1>新</h1></section>',
     })).toEqual([])
     expect(accepts(DOC_TOOL_DEFINITION.parameters, {
@@ -79,6 +84,31 @@ describe('the hand-written tool definitions', () => {
       .rejects.toBeInstanceOf(DocProposalError)
     await expect(DOC_TOOL_DEFINITION.execute({ kind: 'document', requestId: 'req-1' }, {}))
       .rejects.toThrow(/baseDocRevision/)
+  })
+
+  it('accepts optional prose on mode="replace" and strips it from the normalized proposal', async () => {
+    const value = await DOC_TOOL_DEFINITION.execute({
+      mode: 'replace',
+      prose: '已在文档开头加入深蓝-青色渐变背景封面。',
+      edits: [{ target: 1, html: '<header class="hero"><h1>标题</h1></header>' }],
+    }, {})
+    expect(value).toEqual({
+      mode: 'replace',
+      edits: [{ target: 1, html: '<header class="hero"><h1>标题</h1></header>' }],
+    })
+    expect(validateJsonSchemaValue(DOC_TOOL_DEFINITION.output.schema as never, value as never, 'value')).toEqual([])
+  })
+
+  it('reports the exact offending field when rejecting a malformed proposal', async () => {
+    await expect(DOC_TOOL_DEFINITION.execute({
+      mode: 'replace',
+      unknownKey: 'oops',
+      edits: [{ target: 1, html: '<p>新</p>' }],
+    }, {})).rejects.toThrow(/unknownKey/)
+    await expect(DOC_TOOL_DEFINITION.execute({
+      mode: 'replace',
+      edits: [{ target: 0, html: '<p>新</p>' }],
+    }, {})).rejects.toThrow(/edits\[0\]\.target/)
   })
 
   it('carry the proposal forward as presentation metadata the canvas can read', async () => {

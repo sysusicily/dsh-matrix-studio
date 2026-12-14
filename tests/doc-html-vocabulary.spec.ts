@@ -155,8 +155,8 @@ describe('each format names its own tool', () => {
   it('gives HTML a name distinct from the formats that will follow', () => {
     expect(HTML_TOOL_NAME).toBe(DOC_TOOL_NAME)
     expect(docToolName('html')).toBe(DOC_TOOL_NAME)
-    const other = (['docx', 'pptx', 'wps-ap', 'feishu-doc', 'tencent-doc'] as const).map(docToolName)
-    expect(new Set([DOC_TOOL_NAME, ...other]).size).toBe(6)
+    const other = (['docx', 'pptx'] as const).map(docToolName)
+    expect(new Set([DOC_TOOL_NAME, ...other]).size).toBe(3)
     for (const name of [DOC_TOOL_NAME, ...other]) expect(name).toMatch(/^[a-zA-Z0-9_-]+$/)
     for (const name of other) expect(name).not.toBe(DOC_TOOL_NAME)
   })

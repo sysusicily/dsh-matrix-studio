@@ -24,9 +24,6 @@ const html = { id: 'html', available: true, disabledReasonKey: '' } as const
 const disabled = {
   docx: stub('docx', 'wordFormatSoon'),
   pptx: stub('pptx', 'pptFormatSoon'),
-  'wps-ap': stub('wps-ap', 'wpsApFormatSoon'),
-  'feishu-doc': stub('feishu-doc', 'feishuFormatSoon'),
-  'tencent-doc': stub('tencent-doc', 'tencentFormatSoon'),
 }
 
 export const docFormats: FormatInfo[] = [html, ...Object.values(disabled)]

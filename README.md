@@ -10,7 +10,7 @@
 
 **自媒体 · 小红书。** 在配置页登录账号，在创作页写笔记。交付时把内容填进发布页，由你确认后再提交。
 
-**工作台 · 写文档。** 目前只做 HTML。可以直接在页面上打字、插图，也可以把选中的文字或图片发给对话，让模型只改这一处。写完可以看源码、恢复以前的版本，或导出一份独立 HTML。Word、PPT、金山文档、飞书文档、腾讯文档的在线编辑尚未开放；这些文件现在只作为公众号创作时的素材读入。
+**工作台 · 写文档。** 目前只做 HTML。可以直接在页面上打字、插图，也可以把选中的文字或图片发给对话，让模型只改这一处。写完可以看源码、恢复以前的版本，或导出一份独立 HTML。Word、PPT 的在线编辑尚未开放。金山文档、飞书文档、腾讯文档不作为文档格式，只作为公众号创作时的素材读入。
 
 ## 使用场景
 
@@ -41,10 +41,43 @@ pnpm pack         # 生成 dsh-matrix-studio-<version>.tgz
 
 ## 安装
 
+### 1. 先装 DeepSeek Harness
+
+打开官网下载页 <https://www.deepseek.com/download/>，选自己的系统：
+
+| 系统 | 安装包 | 要求 |
+| --- | --- | --- |
+| macOS | `dsh-latest-macos-arm64.dmg` | Apple 芯片，macOS 13 或更高 |
+| Windows | `dsh-latest-windows-x64.exe` | 64 位 |
+
+macOS 打开 DMG，把应用拖进「应用程序」再启动；Windows 运行 EXE，按向导装完后从开始菜单打开。安装包域名是 `download.deepseek.com`，从别处下的「汉化版」「绿色版」不要用。
+
+首次启动会让你填 DeepSeek API 密钥（也可以点「稍后配置」，之后在 **设置 → 模型** 里填）。选一个工作区之后就能用了。
+
+不想装桌面端、要用命令行版本，装 Node.js 24 以上后执行 `npx @deepseek-ai/dsh web`，打开的地址同样是本插件的工作台。
+
+### 2. 装本插件
+
+在 Harness 左侧栏点 **插件** → 右上 **添加插件**，把本仓库地址粘进输入框：
+
+```text
+https://github.com/sysusicily/dsh-matrix-studio
+```
+
+点 **安装**，等它下载并装载完成。装好后左侧栏出现 **矩阵工坊**，点开就是中栏的工作台，不需要先开一场会话。
+
+> 安装源保持默认的 **npm 官方源** 即可。GitHub 地址和 `.tgz` 直链不经过安装源，由本机直接访问 GitHub，网络不通时改填包名 `dsh-matrix-studio`。
+
+插件是本地以你的权限运行的，装之前确认来源可信。
+
+### 3. 也可以走命令行
+
 用 `dsh plugin add` 装进指定 profile。已安装全局 `dsh` 时：
 
 ```bash
 dsh plugin --profile <profile> add dsh-matrix-studio
+# 或直接从 GitHub 装
+dsh plugin --profile <profile> add github:sysusicily/dsh-matrix-studio
 ```
 
 也可以装本地目录或打好的包：
