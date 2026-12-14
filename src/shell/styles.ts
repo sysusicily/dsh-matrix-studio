@@ -2288,7 +2288,7 @@ const baseCss = `
 .dsh-matrix-studio-node.dsh-matrix-studio-leaf[aria-current="true"] {
   box-shadow: inset 2.5px 0 0 var(--ms-brand);
 }
-/* A page drawn directly under 办公 keeps the page highlight, not the channel one. */
+/* A page drawn directly under 工作台 keeps the page highlight, not the channel one. */
 .dsh-matrix-studio-node[data-level="2"][data-page-tab][aria-current="true"] {
   color: var(--dsw-alias-label-primary);
   background: linear-gradient(90deg, var(--ms-brand-wash-2), var(--ms-brand-wash));

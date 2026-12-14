@@ -32,7 +32,7 @@
   "engines": {
     "node": "^24.22.3 || >=26.13.1",
     "pnpm": ">=11",
-    "dsh": ">=0.2.3-alpha.2 <0.3.0"
+    "dsh": ">=0.2.2-rc.5 <0.3.0"
   },
   "dsh": {
     "bundle": {
@@ -55,12 +55,12 @@
     "test": "vitest run"
   },
   "peerDependencies": {
-    "@deepseek-ai/cordis": "~4.2.0-alpha.1",
-    "@deepseek-ai/dsh-api-gateway": "^0.2.3-alpha.2",
-    "@deepseek-ai/dsh-client-locale": "^0.2.3-alpha.2",
-    "@deepseek-ai/dsh-client-ui-renderer": "^0.2.3-alpha.2",
-    "@deepseek-ai/dsh-client-ui-slots": "^0.2.3-alpha.2",
-    "@deepseek-ai/dsh-typert-protocol": "^0.2.3-alpha.2",
+    "@deepseek-ai/cordis": ">=4.1.0 <4.2.0 || >=4.2.0-alpha.1 <4.3.0",
+    "@deepseek-ai/dsh-api-gateway": ">=0.2.2-rc.5 <0.2.3 || >=0.2.3-alpha.0 <0.3.0",
+    "@deepseek-ai/dsh-client-locale": ">=0.2.2-rc.5 <0.2.3 || >=0.2.3-alpha.0 <0.3.0",
+    "@deepseek-ai/dsh-client-ui-renderer": ">=0.2.2-rc.5 <0.2.3 || >=0.2.3-alpha.0 <0.3.0",
+    "@deepseek-ai/dsh-client-ui-slots": ">=0.2.2-rc.5 <0.2.3 || >=0.2.3-alpha.0 <0.3.0",
+    "@deepseek-ai/dsh-typert-protocol": ">=0.2.2-rc.5 <0.2.3 || >=0.2.3-alpha.0 <0.3.0",
     "react": "^18.2.0"
   },
   "devDependencies": {

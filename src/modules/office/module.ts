@@ -1,4 +1,4 @@
-/** 办公 */
+/** 工作台 */
 
 import type { Domain } from '../../shared/domain.js'
 

@@ -1,4 +1,4 @@
-/** 办公 */
+/** 工作台 */
 export declare const officeModule: {
     readonly id: "office";
     readonly enabled: true;

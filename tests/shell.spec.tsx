@@ -378,7 +378,7 @@ describe('studio shell', () => {
       const sum = parts.reduce((total, part) => total + part, 0)
       return /2\s*\*/.test(value) ? sum * 2 : sum
     }
-    await click(buttonNamed(view.host, '办公'))
+    await click(buttonNamed(view.host, '工作台'))
     await click(buttonNamed(view.host, '电商'))
     const domain = pad('[data-node="media"] > [data-level="1"]')
     const channel = pad('[data-node="wx"] > [data-level="2"]')
@@ -400,7 +400,7 @@ describe('studio shell', () => {
     await flush()
     const topLevel = [...view.host.querySelectorAll('.dsh-matrix-studio-tree > li')]
     expect(topLevel.map(node => node.getAttribute('data-node'))).toEqual(['office', 'media', 'stock', 'commerce'])
-    // 股票, 办公, and 电商 are peers of 自媒体, not children of it.
+    // 股票, 工作台, and 电商 are peers of 自媒体, not children of it.
     for (const node of ['stock', 'office', 'commerce']) {
       expect(view.host.querySelector(`[data-node="${node}"]`)?.parentElement?.classList.contains('dsh-matrix-studio-tree')).toBe(true)
     }
@@ -468,7 +468,7 @@ describe('studio shell', () => {
     const view = mount(<Studio t={translate('zh')} api={api} width={900} entries={allEntries} />)
     roots.push(view.root)
     await flush()
-    await click(toggleNamed(view.host, '办公'))
+    await click(toggleNamed(view.host, '工作台'))
     expect(view.host.querySelector('[data-node="office"]')?.getAttribute('aria-expanded')).toBe('true')
     // 自媒体 stays expanded, including the open 公众号 branch.
     expect(view.host.querySelector('[data-node="media"]')?.getAttribute('aria-expanded')).toBe('true')
@@ -682,7 +682,7 @@ describe('studio shell', () => {
     await flush()
     await click(buttonNamed(first.host, '小红书'))
     await click(first.host.querySelector('[data-status-card="创作中"]') as HTMLButtonElement)
-    await click(toggleNamed(first.host, '办公'))
+    await click(toggleNamed(first.host, '工作台'))
     await click(first.host.querySelector('[data-work-id="xhs1"]') as HTMLButtonElement)
     expect(first.host.querySelector('[data-page="create"] .dsh-matrix-studio-block')?.textContent).toBe('原文')
     await act(async () => { first.root.unmount() })
@@ -772,7 +772,7 @@ describe('studio shell', () => {
     roots.push(view.root)
     await flush()
     expect([...view.host.querySelectorAll('.dsh-matrix-studio-tree > li')].map(node => node.getAttribute('data-node'))).toEqual(['office'])
-    expect(view.host.querySelector('[data-path]')?.getAttribute('data-path')).toBe('办公 / 创作')
+    expect(view.host.querySelector('[data-path]')?.getAttribute('data-path')).toBe('工作台 / 创作')
     expect(view.host.querySelector('[data-domain-state="soon"]')).toBeNull()
     expect(view.host.querySelector('[data-node="office"]')?.getAttribute('aria-expanded')).toBe('true')
     expect(view.host.querySelector('[data-node="office"] [data-page-tab="create"]')).toBeTruthy()

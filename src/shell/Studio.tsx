@@ -94,8 +94,8 @@ function domainOfChannel(channel: ChannelId): DomainId | undefined {
 }
 
 /**
- * 办公 has one workspace. Its pages sit on the domain, so the catalog
- * does not draw the channel name between 办公 and 创作.
+ * 工作台 has one workspace. Its pages sit on the domain, so the catalog
+ * does not draw the channel name between 工作台 and 创作.
  */
 function pagesSitOnDomain(domain: Domain): boolean {
   return domain.id === 'office'
@@ -935,7 +935,7 @@ export function Studio({ t, api, host, width, entries, renderChat }: StudioProps
   )
 }
 
-/** The header path, e.g. 自媒体 / 小红书 / 创作. 办公 skips the channel name. */
+/** The header path, e.g. 自媒体 / 小红书 / 创作. 工作台 skips the channel name. */
 function spacePath(t: Translate, space: Space, domain: Domain): string[] {
   const parts: string[] = [t(DOMAIN_LABEL[domain.id])]
   if (space.channel !== undefined && !pagesSitOnDomain(domain)) parts.push(t(CHANNEL_LABEL[space.channel]))

@@ -129,7 +129,7 @@ export declare const zh: {
     readonly deleteFailed: "这篇作品没有删除";
     readonly domainMedia: "自媒体";
     readonly domainCommerce: "电商";
-    readonly domainOffice: "办公";
+    readonly domainOffice: "工作台";
     readonly domainStock: "股票";
     readonly channelXhs: "小红书";
     readonly channelWx: "公众号";
