@@ -1062,10 +1062,13 @@ function Workspace({ api, work, onBack, onWork, zh, beforeLeave, renderChat }: P
             className="ms-doc-pick-toggle"
             aria-pressed={pickMode}
             data-active={pickMode ? 'true' : undefined}
-            title={t('开启后悬停显示虚边框，单击即可将任意区块/表格行列/图片添加到对话（Esc 退出）', 'Hover to inspect dashed bounds and click to quote blocks, table rows/cols, or images (Esc to exit)')}
+            title={pickMode
+              ? t('拾取已开启：悬停查看虚边框，单击添加到对话（再次点击或 Esc 退出）', 'Pick is on: hover for dashed bounds, click to quote (click again or Esc to exit)')
+              : t('开启后悬停显示虚边框，单击即可将任意区块/表格行列/图片添加到对话（Esc 退出）', 'Hover to inspect dashed bounds and click to quote blocks, table rows/cols, or images (Esc to exit)')}
             onClick={() => setPickMode(prev => !prev)}
           >
-            {t('⬚ 拾取区块', '⬚ Pick block')}
+            <span className="ms-doc-pick-mark" aria-hidden="true" />
+            {t('拾取区块', 'Pick block')}
           </button>
         )}
         {(draft.undo.length > 0 || draft.redo.length > 0) && <>
