@@ -38,7 +38,7 @@ describe('host plugin', () => {
     expect(remote.profileDir).toBeUndefined()
     expect(await remote.listWorks()).toEqual({ works: [], errors: [] })
     expect(await remote.callAdapter('xhs', 'search', '水槽')).toMatchObject({ failure: 'not-installed' })
-    expect(await remote.callAdapter('wx', 'loginStatus')).toMatchObject({ status: 'unconfigured', loggedIn: false })
+    expect(await remote.callAdapter('wx', 'loginStatus', '')).toMatchObject({ status: 'unconfigured', loggedIn: false })
     const found = await remote.callAdapter('wx', 'search', '水槽')
     expect(found).toMatchObject({ status: 'ok', notes: [] })
     expect(urls.some(url => url.includes('api.weixin.qq.com'))).toBe(false)
@@ -52,7 +52,7 @@ describe('host plugin', () => {
       const firstCtx = new Context()
       new MemorySessions(firstCtx)
       const first = apply(firstCtx, { profileDir: profile })
-      const created = await first.createWork('wx')
+      const created = await first.createWork('wx', '', '')
       expect(created.sessionId).toBe('session-1')
       expect(created.channel).toBe('wx')
       expect(created.status).toBe('创作中')
@@ -98,7 +98,7 @@ describe('host plugin', () => {
       const ctx = new Context()
       new MemorySessions(ctx)
       const remote = apply(ctx, { profileDir: profile })
-      const created = await remote.createWork('xhs')
+      const created = await remote.createWork('xhs', '', '')
       const worksDir = join(profile, 'dsh-matrix-studio', 'works')
       await saveWork(worksDir, {
         ...created,
@@ -170,7 +170,7 @@ describe('host plugin', () => {
       expect(mini).toMatchObject({ mpAppIdMask: '••••90ab', draftAuthor: '水槽' })
       expect(JSON.stringify(mini)).not.toContain(appSecret)
       const second = apply(new Context(), { profileDir: profile })
-      const loaded = await second.callAdapter('wx', 'loginStatus')
+      const loaded = await second.callAdapter('wx', 'loginStatus', '')
       expect(loaded).toMatchObject({
         appIdMask: '••••abcd',
         secretMask: '••••cdef',
@@ -194,7 +194,7 @@ describe('host plugin', () => {
       expect(cleared).toMatchObject({ draftAuthor: '厨房', draftSourceUrl: 'https://example.com/a', mpAppIdMask: '••••90ab' })
       expect(JSON.stringify(cleared)).not.toContain(appSecret)
       const third = apply(new Context(), { profileDir: profile })
-      const again = await third.callAdapter('wx', 'loginStatus')
+      const again = await third.callAdapter('wx', 'loginStatus', '')
       expect(again.appIdMask).toBeUndefined()
       expect(again).toMatchObject({ draftAuthor: '厨房', mpSecretMask: '••••2345' })
     } finally {

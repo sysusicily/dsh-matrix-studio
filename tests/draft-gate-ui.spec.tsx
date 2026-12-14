@@ -6,7 +6,7 @@ import { CreationCanvas, type CoverUpload } from '../src/shell/canvas.tsx'
 import { zh, type StudioKey } from '../src/shell/locales.ts'
 import { createBlock, newWork, type Work } from '../src/shared/work.ts'
 
-;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).REACT_ENVIRONMENT = true
+;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 function translate(key: StudioKey, params?: Record<string, unknown>): string {
   let text: string = zh[key]

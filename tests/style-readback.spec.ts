@@ -6,7 +6,7 @@ import { accountDirectoryFor } from '../src/host/wx-directory.ts'
 import { styleCertificateFile, worksDirectory } from '../src/host/profile.ts'
 import { readStyleCertificate, writeStyleCertificate } from '../src/host/style-certificates.ts'
 import { PROBE_TITLE, runStyleProbe } from '../src/host/style-probe.ts'
-import { listWorks, WorkStore } from '../src/host/store.ts'
+import { listWorks, readWork, saveWork, WorkStore } from '../src/host/store.ts'
 import { createWxAdapter, type WxVault } from '../src/modules/media/channels/wx/adapter.ts'
 import { articleFields } from '../src/modules/media/channels/wx/draft.ts'
 import type { WxHttp } from '../src/modules/media/channels/wx/http.ts'
@@ -476,10 +476,15 @@ describe('style probe', () => {
     })
     const profile = await tempDir()
     const store = new WorkStore(worksDirectory(profile))
+    const worksDir = store.worksDir
+    if (worksDir === undefined) throw new Error('missing works directory')
     const adapter = createWxAdapter({
       http,
-      accounts: accountDirectoryFor(profile, store.worksDir),
-      works: store,
+      accounts: accountDirectoryFor(profile, worksDir),
+      works: {
+        read: id => readWork(worksDir, id),
+        save: work => saveWork(worksDir, work),
+      },
     })
     const created = await adapter.startLogin(JSON.stringify({
       op: 'create',

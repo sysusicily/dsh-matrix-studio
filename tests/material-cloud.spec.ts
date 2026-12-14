@@ -39,7 +39,7 @@ describe('Feishu through the CLI', () => {
 
   it('reads the document when the CLI answers JSON', async () => {
     const { works, materials, workId } = await setup()
-    const run = vi.fn(async () => ({
+    const run = vi.fn(async (_command: string, _args: string[]) => ({
       code: 0,
       stdout: JSON.stringify({ ok: true, data: { document: { title: '门店清单', content: '# 门店清单\n\n- 陈列' } } }),
       stderr: '',
@@ -123,7 +123,7 @@ describe('Tencent Docs through MCP', () => {
 
   it('reads the document when the MCP answers Markdown', async () => {
     const { works, materials, workId } = await setup()
-    const mcpCall = vi.fn(async () => ({ content: '# 排期\n\n| 周 | 内容 |' }))
+    const mcpCall = vi.fn(async (_provider: string) => ({ content: '# 排期\n\n| 周 | 内容 |' }))
     const outcome = await service(works, materials, { mcpCall })
       .add(workId, { kind: 'cloud-doc', url: 'https://docs.qq.com/doc/DU3' })
     expect(outcome.ok).toBe(true)

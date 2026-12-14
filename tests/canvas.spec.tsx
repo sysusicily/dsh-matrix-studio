@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { StudioApi } from '../src/shell/api.ts'
 import { zh, type StudioKey } from '../src/shell/locales.ts'
 import { Studio } from '../src/shell/Studio.tsx'
-import { studioStorage } from '../src/shell/view-state.ts'
+import { studioStorage, writeStudioView } from '../src/shell/view-state.ts'
 import { acceptPatch, type Selection, type TurnResult } from '../src/shared/patch.ts'
 import { createBlock, createPatch, newWork, type Evidence, type Patch, type Work } from '../src/shared/work.ts'
 
@@ -99,7 +99,7 @@ function memoryApi(initial: Work[], reply: () => TurnResult): StudioApi & { work
       return { status: 'unavailable' as const, reason: 'adapter-unavailable' }
     },
   }
-  return api
+  return api as unknown as StudioApi & { works: Work[]; accepts: number; turns: number }
 }
 
 function mount(node: React.ReactNode): { host: HTMLDivElement; root: Root } {
@@ -146,6 +146,13 @@ describe('creation canvas', () => {
   const roots: Root[] = []
   beforeEach(() => {
     studioStorage().clear()
+    writeStudioView({
+      space: { domain: 'media', channel: 'wx', page: 'create' },
+      openDomains: ['media'],
+      openChannels: ['wx'],
+      lastPage: {},
+      canvasOpen: false,
+    })
   })
   afterEach(() => {
     for (const root of roots) act(() => { root.unmount() })

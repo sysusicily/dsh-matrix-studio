@@ -4,7 +4,7 @@ import { createRoot } from 'react-dom/client'
 import { describe, expect, it, vi } from 'vitest'
 import { DocReader, patchIframeDocument } from '../src/shell/doc-reader.tsx'
 import { parseHtml } from '../src/shared/doc-sanitize.ts'
-import type { StudioApi } from '../src/shared/api.ts'
+import type { StudioApi } from '../src/shell/api.ts'
 import type { DocDocument } from '../src/shared/doc.ts'
 
 function makeDoc(workId: string, revision: number, html: string): DocDocument {

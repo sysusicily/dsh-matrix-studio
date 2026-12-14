@@ -29,7 +29,7 @@ async function seeded(): Promise<{ dir: string; remote: ReturnType<typeof apply>
   const created = await remote.callAdapter('wx', 'startLogin', JSON.stringify({
     op: 'create', label: '品牌主号', appId: 'wx1234abcd', appSecret: 'secret-value',
   }))
-  const work = await remote.createWork('wx', created.accountId ?? '')
+  const work = await remote.createWork('wx', created.accountId ?? '', '')
   return { dir, remote, workId: work.id }
 }
 

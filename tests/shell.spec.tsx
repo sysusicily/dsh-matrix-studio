@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act } from 'react'
+import { act, type ComponentProps } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { STUDIO_VIEW_KEY, studioStorage } from '../src/shell/view-state.ts'
@@ -96,7 +96,7 @@ function memoryApi(initial: Work[] = [], errors: { id: string; message: string }
       return { status: 'unavailable', reason: 'adapter-unavailable' }
     },
   }
-  return api
+  return api as unknown as StudioApi & { created: ChannelId[]; works: Work[] }
 }
 
 function mount(node: React.ReactNode): { host: HTMLDivElement; root: Root } {
@@ -152,6 +152,20 @@ async function click(button: HTMLButtonElement | undefined): Promise<void> {
   })
 }
 
+/** 自媒体 starts collapsed on a first visit. Open it before using its channels. */
+async function expandMedia(host: ParentNode): Promise<void> {
+  const media = host.querySelector('[data-node="media"]')
+  if (media?.getAttribute('aria-expanded') === 'true') return
+  await click(buttonNamed(host, '自媒体') ?? buttonNamed(host, 'Self-media'))
+}
+
+/** Move the workspace to 公众号 / 创作. A first visit is on 工作台 / 创作. */
+async function openWechat(host: ParentNode): Promise<void> {
+  await expandMedia(host)
+  if (host.querySelector('[data-studio="shell"]')?.getAttribute('data-space-channel') === 'wx') return
+  await click(buttonNamed(host, '公众号') ?? buttonNamed(host, 'WeChat Official Account'))
+}
+
 describe('studio shell', () => {
   const roots: Root[] = []
   beforeEach(() => {
@@ -168,34 +182,35 @@ describe('studio shell', () => {
   it('opens the empty studio when no session is selected', async () => {
     const api = memoryApi()
     const view = mount(
-      <StudioMain
-        t={translate('zh')}
-        listWorks={api.listWorks}
-        createWork={api.createWork}
-        ensureSession={api.ensureSession}
-        addEvidence={api.addEvidence}
-        renameWork={api.renameWork}
-        deleteWork={api.deleteWork}
-        acceptPatch={api.acceptPatch}
-        completeTurn={api.completeTurn}
-        callAdapter={api.callAdapter}
-      />,
+      <StudioMain {...{
+        t: translate('zh'),
+        listWorks: api.listWorks,
+        createWork: api.createWork,
+        ensureSession: api.ensureSession,
+        addEvidence: api.addEvidence,
+        renameWork: api.renameWork,
+        deleteWork: api.deleteWork,
+        acceptPatch: api.acceptPatch,
+        completeTurn: api.completeTurn,
+        callAdapter: api.callAdapter,
+      } as ComponentProps<typeof StudioMain>} />,
     )
     roots.push(view.root)
     await flush()
     const shell = view.host.querySelector('[data-studio="shell"]')
     expect(shell?.getAttribute('data-session')).toBe('none')
     expect(shell?.textContent).toContain('矩阵工坊')
-    expect(view.host.querySelector('[data-empty="works"]')?.textContent).toBe('还没有作品')
-    expect(buttonNamed(view.host, '配置')).toBeTruthy()
-    expect(buttonNamed(view.host, '创作')).toBeTruthy()
+    expect(view.host.querySelector('[data-page]')?.textContent).toContain('写下第一篇文档')
+    expect(buttonNamed(view.host, '创作')?.getAttribute('aria-current')).toBe('true')
+    expect(buttonNamed(view.host, '新建文档')).toBeTruthy()
     const tree = [...view.host.querySelectorAll('.dsh-matrix-studio-tree > li')]
-    expect(tree.map(node => node.getAttribute('data-node'))).toContain('media')
-    expect(view.host.querySelector('[data-node="media"] [data-node="wx"]')).toBeTruthy()
-    expect(view.host.querySelector('[data-node="media"] [data-node="xhs"]')).toBeTruthy()
+    expect(tree.map(node => node.getAttribute('data-node'))).toEqual(['office', 'media', 'stock'])
+    expect(view.host.querySelector('[data-node="office"]')?.getAttribute('aria-expanded')).toBe('true')
+    expect(view.host.querySelector('[data-node="media"]')?.getAttribute('aria-expanded')).toBe('false')
+    expect(view.host.querySelector('[data-path]')?.getAttribute('data-path')).toBe('工作台 / 创作')
   })
 
-  it('opens on media, expands the official account, and selects create', async () => {
+  it('opens on the first level-1 entry and selects its first page', async () => {
     const api = memoryApi()
     const view = mount(<Studio t={translate('zh')} api={api} width={COMPACT_MIN_PX} />)
     roots.push(view.root)
@@ -206,17 +221,15 @@ describe('studio shell', () => {
     const desk = view.host.querySelector('.dsh-matrix-studio-desk')
     expect(catalog!.compareDocumentPosition(desk!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     const path = view.host.querySelector('[data-path]')
-    expect(path?.getAttribute('data-path')).toBe('自媒体 / 公众号 / 创作')
-    expect([...view.host.querySelectorAll('.dsh-matrix-studio-tree > li')].map(node => node.getAttribute('data-node'))).toContain('media')
+    expect(path?.getAttribute('data-path')).toBe('工作台 / 创作')
+    expect([...view.host.querySelectorAll('.dsh-matrix-studio-tree > li')].map(node => node.getAttribute('data-node'))).toEqual(['office', 'media', 'stock'])
+    const office = view.host.querySelector('[data-node="office"]') as HTMLElement
     const media = view.host.querySelector('[data-node="media"]') as HTMLElement
-    const channel = view.host.querySelector('[data-node="wx"]') as HTMLElement
-    const xhs = view.host.querySelector('[data-node="xhs"]') as HTMLElement
-    expect(media.getAttribute('aria-expanded')).toBe('true')
-    expect(channel.getAttribute('aria-expanded')).toBe('true')
-    expect(channel.querySelector('[data-channel="wx"]')?.getAttribute('aria-current')).toBe('true')
-    expect(xhs.getAttribute('aria-expanded')).toBe('false')
-    const leaves = [...view.host.querySelectorAll('[data-page-tab]')]
-    expect(leaves.map(leaf => leaf.getAttribute('data-page-tab'))).toEqual(['config', 'create', 'sources', 'board'])
+    expect(office.getAttribute('aria-expanded')).toBe('true')
+    expect(media.getAttribute('aria-expanded')).toBe('false')
+    expect(view.host.querySelector('[data-node="wx"]')).toBeNull()
+    const leaves = [...office.querySelectorAll('[data-page-tab]')]
+    expect(leaves.map(leaf => leaf.getAttribute('data-page-tab'))).toEqual(['create'])
     expect(view.host.querySelector('[data-page-tab="create"]')?.getAttribute('aria-current')).toBe('true')
     expect(view.host.querySelector('[data-page="create"]')).toBeTruthy()
   })
@@ -229,6 +242,7 @@ describe('studio shell', () => {
     const view = mount(<Studio t={translate('zh')} api={api} width={COMPACT_MIN_PX} />)
     roots.push(view.root)
     await flush()
+    await expandMedia(view.host)
     await click(buttonNamed(view.host, '小红书'))
     const row = view.host.querySelector('[data-work-id="work1"]') as HTMLButtonElement
     await click(row)
@@ -249,6 +263,7 @@ describe('studio shell', () => {
     const view = mount(<Studio t={translate('zh')} api={api} width={COMPACT_MIN_PX} />)
     roots.push(view.root)
     await flush()
+    await expandMedia(view.host)
     await click(buttonNamed(view.host, '小红书'))
     await click(view.host.querySelector('[data-work-id="work1"]') as HTMLButtonElement)
     expect(draftTitle(view.host)).toBe('先量水槽')
@@ -269,6 +284,7 @@ describe('studio shell', () => {
     const view = mount(<Studio t={translate('zh')} api={api} width={COMPACT_MIN_PX} />)
     roots.push(view.root)
     await flush()
+    await expandMedia(view.host)
     await click(buttonNamed(view.host, '小红书'))
     const card = view.host.querySelector('[data-status-card="待确认"]') as HTMLButtonElement
     expect(card.textContent).toContain('1')
@@ -292,9 +308,9 @@ describe('studio shell', () => {
     expect(catalog).toBeTruthy()
     expect(desk).toBeTruthy()
     expect(catalog!.compareDocumentPosition(desk!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    expect(view.host.querySelector('[data-path]')?.getAttribute('data-path')).toBe('自媒体 / 公众号 / 创作')
-    expect(buttonNamed(view.host, '配置')).toBeTruthy()
+    expect(view.host.querySelector('[data-path]')?.getAttribute('data-path')).toBe('工作台 / 创作')
     expect(buttonNamed(view.host, '创作')).toBeTruthy()
+    expect(buttonNamed(view.host, '新建文档')).toBeTruthy()
   })
 
   it('shows the registered stage names under closed domains without a page or new work', async () => {
@@ -344,6 +360,7 @@ describe('studio shell', () => {
     const view = mount(<Studio t={translate('zh')} api={api} width={900} />)
     roots.push(view.root)
     await flush()
+    await openWechat(view.host)
     expect(view.host.querySelector('[data-node="wx"]')?.getAttribute('aria-expanded')).toBe('true')
     expect(view.host.querySelector('[data-node="xhs"]')?.getAttribute('aria-expanded')).toBe('false')
     await click(buttonNamed(view.host, '小红书'))
@@ -378,7 +395,7 @@ describe('studio shell', () => {
       const sum = parts.reduce((total, part) => total + part, 0)
       return /2\s*\*/.test(value) ? sum * 2 : sum
     }
-    await click(buttonNamed(view.host, '工作台'))
+    await openWechat(view.host)
     await click(buttonNamed(view.host, '电商'))
     const domain = pad('[data-node="media"] > [data-level="1"]')
     const channel = pad('[data-node="wx"] > [data-level="2"]')
@@ -414,6 +431,7 @@ describe('studio shell', () => {
     const view = mount(<Studio t={translate('zh')} api={api} width={900} />)
     roots.push(view.root)
     await flush()
+    await openWechat(view.host)
     expect(view.host.querySelector('[data-node="media"]')?.getAttribute('aria-expanded')).toBe('true')
     await click(toggleNamed(view.host, '自媒体'))
     expect(view.host.querySelector('[data-node="media"]')?.getAttribute('aria-expanded')).toBe('false')
@@ -430,13 +448,14 @@ describe('studio shell', () => {
     const view = mount(<Studio t={translate('zh')} api={api} width={900} />)
     roots.push(view.root)
     await flush()
+    await openWechat(view.host)
     expect(view.host.querySelector('[data-node="wx"]')?.getAttribute('aria-expanded')).toBe('true')
     await click(toggleNamed(view.host, '公众号'))
     expect(view.host.querySelector('[data-node="wx"]')?.getAttribute('aria-expanded')).toBe('false')
-    expect(view.host.querySelector('[data-page-tab="create"]')).toBeNull()
+    expect(view.host.querySelector('[data-node="wx"] [data-page-tab="create"]')).toBeNull()
     await click(toggleNamed(view.host, '公众号'))
     expect(view.host.querySelector('[data-node="wx"]')?.getAttribute('aria-expanded')).toBe('true')
-    expect(view.host.querySelector('[data-page-tab="create"]')?.getAttribute('aria-current')).toBe('true')
+    expect(view.host.querySelector('[data-node="wx"] [data-page-tab="create"]')?.getAttribute('aria-current')).toBe('true')
   })
 
   it('collapses the current channel when its name is clicked again', async () => {
@@ -444,6 +463,7 @@ describe('studio shell', () => {
     const view = mount(<Studio t={translate('zh')} api={api} width={900} />)
     roots.push(view.root)
     await flush()
+    await openWechat(view.host)
     expect(view.host.querySelector('[data-node="wx"]')?.getAttribute('aria-expanded')).toBe('true')
     await click(buttonNamed(view.host, '公众号'))
     expect(view.host.querySelector('[data-node="wx"]')?.getAttribute('aria-expanded')).toBe('false')
@@ -468,19 +488,20 @@ describe('studio shell', () => {
     const view = mount(<Studio t={translate('zh')} api={api} width={900} entries={allEntries} />)
     roots.push(view.root)
     await flush()
-    await click(toggleNamed(view.host, '工作台'))
     expect(view.host.querySelector('[data-node="office"]')?.getAttribute('aria-expanded')).toBe('true')
-    // 自媒体 stays expanded, including the open 公众号 branch.
+    await click(toggleNamed(view.host, '自媒体'))
     expect(view.host.querySelector('[data-node="media"]')?.getAttribute('aria-expanded')).toBe('true')
-    expect(view.host.querySelector('[data-node="wx"]')?.getAttribute('aria-expanded')).toBe('true')
+    // 工作台 stays expanded, including 创作.
+    expect(view.host.querySelector('[data-node="office"]')?.getAttribute('aria-expanded')).toBe('true')
+    expect(view.host.querySelector('[data-node="office"] [data-page-tab="create"]')).toBeTruthy()
     await click(toggleNamed(view.host, '电商'))
     expect(view.host.querySelector('[data-node="office"]')?.getAttribute('aria-expanded')).toBe('true')
+    expect(view.host.querySelector('[data-node="media"]')?.getAttribute('aria-expanded')).toBe('true')
     expect(view.host.querySelector('[data-node="commerce"]')?.getAttribute('aria-expanded')).toBe('true')
-    expect(view.host.querySelector('[data-node="office"] [data-page-tab="create"]')).toBeTruthy()
     expect(buttonNamed(view.host, '写文档')).toBeUndefined()
     expect(buttonNamed(view.host, '候选池')).toBeTruthy()
-    // Expanding an empty domain leaves the workspace where it was.
-    expect(view.host.querySelector('[data-path]')?.getAttribute('data-path')).toBe('自媒体 / 公众号 / 创作')
+    // Expanding another domain leaves the workspace where it was.
+    expect(view.host.querySelector('[data-path]')?.getAttribute('data-path')).toBe('工作台 / 创作')
   })
 
   it('clears the selection and the canvas when the work is not on the new channel', async () => {
@@ -490,6 +511,7 @@ describe('studio shell', () => {
     const view = mount(<Studio t={translate('zh')} api={api} width={900} />)
     roots.push(view.root)
     await flush()
+    await expandMedia(view.host)
     await click(buttonNamed(view.host, '小红书'))
     await click(view.host.querySelector('[data-work-id="work1"]') as HTMLButtonElement)
     await click(buttonNamed(view.host, '公众号'))
@@ -510,6 +532,7 @@ describe('studio shell', () => {
     const view = mount(<Studio t={translate('zh')} api={api} width={900} />)
     roots.push(view.root)
     await flush()
+    await expandMedia(view.host)
     await click(buttonNamed(view.host, '公众号'))
     await click(view.host.querySelector('[data-work-id="wx1"]') as HTMLButtonElement)
     expect(view.host.querySelector('[data-page="create"] .dsh-matrix-studio-sheet')?.textContent).toContain('给家里挑洗碗机')
@@ -526,6 +549,7 @@ describe('studio shell', () => {
     const view = mount(<Studio t={translate('en')} api={api} width={900} />)
     roots.push(view.root)
     await flush()
+    await openWechat(view.host)
     expect(view.host.textContent).toContain('Matrix Studio')
     expect(view.host.textContent).toContain('Cannot read work broken')
     await click(buttonNamed(view.host, 'New work'))
@@ -549,6 +573,7 @@ describe('studio shell', () => {
     const view = mount(<Studio t={translate('zh')} api={api} width={900} />)
     roots.push(view.root)
     await flush()
+    await openWechat(view.host)
     await click(buttonNamed(view.host, '新作品'))
     // The work's conversation comes from the Client Session service; the host
     // stores that id instead of minting one it can no longer mint.
@@ -577,6 +602,7 @@ describe('studio shell', () => {
     const view = mount(<StudioMain {...face} />)
     roots.push(view.root)
     await flush()
+    await openWechat(view.host)
     await click(buttonNamed(view.host, '新作品'))
     expect(minted).toHaveBeenCalledTimes(1)
     expect(seen).toEqual(['session-slot-1'])
@@ -589,6 +615,7 @@ describe('studio shell', () => {
     const view = mount(<Studio t={translate('zh')} api={api} width={900} />)
     roots.push(view.root)
     await flush()
+    await openWechat(view.host)
     await click(buttonNamed(view.host, '新作品'))
     expect(base.works.map(work => work.id)).toEqual(['made-1'])
     expect(view.host.querySelector('[data-page="create"] [data-brief]')).toBeTruthy()
@@ -602,6 +629,7 @@ describe('studio shell', () => {
     const view = mount(<Studio t={translate('zh')} api={api} width={900} />)
     roots.push(view.root)
     await flush()
+    await openWechat(view.host)
     await click(buttonNamed(view.host, '配置'))
     expect(view.host.querySelector('[data-page="config"]')).toBeTruthy()
     expect(view.host.querySelector('[data-page="create"]')).toBeNull()
@@ -637,6 +665,7 @@ describe('studio shell', () => {
     const view = mount(<Studio t={translate('zh')} api={api} width={900} />)
     roots.push(view.root)
     await flush()
+    await expandMedia(view.host)
     await click(buttonNamed(view.host, '小红书'))
     await click(view.host.querySelector('[data-work-id="work1"]') as HTMLButtonElement)
     await click(view.host.querySelector('[data-page="create"] [data-action="edit"]') as HTMLButtonElement)
@@ -680,9 +709,10 @@ describe('studio shell', () => {
     const first = mount(<Studio t={translate('zh')} api={api} width={900} entries={allEntries} />)
     roots.push(first.root)
     await flush()
+    await openWechat(first.host)
     await click(buttonNamed(first.host, '小红书'))
     await click(first.host.querySelector('[data-status-card="创作中"]') as HTMLButtonElement)
-    await click(toggleNamed(first.host, '工作台'))
+    await click(toggleNamed(first.host, '电商'))
     await click(first.host.querySelector('[data-work-id="xhs1"]') as HTMLButtonElement)
     expect(first.host.querySelector('[data-page="create"] .dsh-matrix-studio-block')?.textContent).toBe('原文')
     await act(async () => { first.root.unmount() })
@@ -696,7 +726,7 @@ describe('studio shell', () => {
     expect(again.host.querySelector('[data-node="wx"]')?.getAttribute('aria-expanded')).toBe('true')
     expect(again.host.querySelector('[data-node="xhs"]')?.getAttribute('aria-expanded')).toBe('true')
     expect(again.host.querySelector('[data-node="office"]')?.getAttribute('aria-expanded')).toBe('true')
-    expect(again.host.querySelector('[data-node="commerce"]')?.getAttribute('aria-expanded')).toBe('false')
+    expect(again.host.querySelector('[data-node="commerce"]')?.getAttribute('aria-expanded')).toBe('true')
     expect(again.host.querySelector('[data-page="create"] .dsh-matrix-studio-block')?.textContent).toBe('原文')
     await click(again.host.querySelector('[data-action="back-to-works"]') as HTMLButtonElement)
     expect([...again.host.querySelectorAll('[data-work-id]')].map(node => node.getAttribute('data-work-id'))).toEqual(['xhs1'])
@@ -704,13 +734,14 @@ describe('studio shell', () => {
     expect(again.host.querySelector('[data-work-id="xhs1"]')?.getAttribute('aria-current')).toBe('true')
   })
 
-  it('returns to the official account when the saved view cannot be read', async () => {
+  it('returns to the first level-1 entry when the saved view cannot be read', async () => {
     studioStorage().setItem(STUDIO_VIEW_KEY, '{')
     const broken = mount(<Studio t={translate('zh')} api={memoryApi()} width={900} />)
     roots.push(broken.root)
     await flush()
-    expect(broken.host.querySelector('[data-path]')?.getAttribute('data-path')).toBe('自媒体 / 公众号 / 创作')
-    expect(broken.host.querySelector('[data-node="wx"]')?.getAttribute('aria-expanded')).toBe('true')
+    expect(broken.host.querySelector('[data-path]')?.getAttribute('data-path')).toBe('工作台 / 创作')
+    expect(broken.host.querySelector('[data-node="office"]')?.getAttribute('aria-expanded')).toBe('true')
+    expect(broken.host.querySelector('[data-page-tab="create"]')?.getAttribute('aria-current')).toBe('true')
     await act(async () => { broken.root.unmount() })
     roots.pop()
 
@@ -725,9 +756,10 @@ describe('studio shell', () => {
     const invalid = mount(<Studio t={translate('zh')} api={memoryApi()} width={900} />)
     roots.push(invalid.root)
     await flush()
-    expect(invalid.host.querySelector('[data-path]')?.getAttribute('data-path')).toBe('自媒体 / 公众号 / 创作')
-    expect(invalid.host.querySelector('[data-node="wx"]')?.getAttribute('aria-expanded')).toBe('true')
-    expect(invalid.host.querySelector('[data-node="xhs"]')?.getAttribute('aria-expanded')).toBe('false')
+    expect(invalid.host.querySelector('[data-path]')?.getAttribute('data-path')).toBe('工作台 / 创作')
+    expect(invalid.host.querySelector('[data-node="office"]')?.getAttribute('aria-expanded')).toBe('true')
+    expect(invalid.host.querySelector('[data-node="wx"]')).toBeNull()
+    expect(invalid.host.querySelector('[data-node="xhs"]')).toBeNull()
   })
 
   it('opens the official account when the saved domain is hidden', async () => {

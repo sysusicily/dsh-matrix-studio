@@ -9,6 +9,12 @@ function block(text: string, revision = 1, id = 'a'): DocBlock {
 }
 const start: DocDocument = { workId: 'doc', schemaVersion: 1, format: 'html', lang: 'zh', epoch: 1,
   revision: 1, updatedAt: '', blocks: [block('A'), block('B', 1, 'b')] }
+function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>(res => { resolve = res })
+  return { promise, resolve }
+}
+
 function receipt(text: string, revision: number) {
   const blocks = [block(text, revision), block('remote', 2, 'b')]
   return { status: 'accepted' as const, document: { ...start, revision, blocks }, blocks, revision }
@@ -17,7 +23,7 @@ function receipt(text: string, revision: number) {
 it('debounces typing and merges later input with unrelated changes from another window', async () => {
   vi.useFakeTimers()
   try {
-    const first = Promise.withResolvers<ReturnType<typeof receipt>>()
+    const first = deferred<ReturnType<typeof receipt>>()
     const save = vi.fn().mockReturnValueOnce(first.promise).mockResolvedValueOnce(receipt('ABC', 4))
     const draft = new DocDraft(start, { saveDocBlocks: save } as unknown as StudioApi, vi.fn())
     draft.change([block('AB'), start.blocks[1]])

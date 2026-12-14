@@ -70,7 +70,7 @@ describe('createMirrorPort', () => {
   })
 
   it('sends one text turn with the given request id', async () => {
-    const prompt = vi.fn(async () => ({ ok: true }))
+    const prompt = vi.fn(async (_content: unknown, _mode: string, _signal?: AbortSignal, _requestId?: string) => ({ ok: true }))
     const port = createMirrorPort(sessions({ prompt }))
     await port?.prompt('s1', '再短一点', 'req-1')
     expect(prompt).toHaveBeenCalledOnce()

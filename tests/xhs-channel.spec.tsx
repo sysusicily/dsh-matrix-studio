@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { StudioApi } from '../src/shell/api.ts'
 import { zh, type StudioKey } from '../src/shell/locales.ts'
 import { Studio } from '../src/shell/Studio.tsx'
-import { studioStorage } from '../src/shell/view-state.ts'
+import { studioStorage, writeStudioView } from '../src/shell/view-state.ts'
 import type { AdapterOutcome } from '../src/shared/adapter.ts'
 import { acceptPatch } from '../src/shared/patch.ts'
 import { createBlock, createPatch, newWork, withEvidence, type Work } from '../src/shared/work.ts'
@@ -37,7 +37,7 @@ function memoryApi(
   callAdapter: StudioApi['callAdapter'],
 ): StudioApi & { works: Work[] } {
   const works = initial.map(work => structuredClone(work))
-  return {
+  const api = {
     works,
     async listWorks() {
       return { works: works.map(work => structuredClone(work)), errors: [] }
@@ -81,7 +81,8 @@ function memoryApi(
       return { prose: '', patches: [createPatch('p1', 1, '先看水槽。')] }
     },
     callAdapter,
-  }
+  } satisfies Partial<StudioApi> & { works: Work[] }
+  return api as unknown as StudioApi & { works: Work[] }
 }
 
 function mount(node: React.ReactNode): { host: HTMLDivElement; root: Root } {
@@ -126,6 +127,13 @@ describe('xiaohongshu channel pages', () => {
   const roots: Root[] = []
   beforeEach(() => {
     studioStorage().clear()
+    writeStudioView({
+      space: { domain: 'media', channel: 'wx', page: 'create' },
+      openDomains: ['media'],
+      openChannels: ['wx'],
+      lastPage: {},
+      canvasOpen: false,
+    })
   })
   afterEach(() => {
     vi.useRealTimers()

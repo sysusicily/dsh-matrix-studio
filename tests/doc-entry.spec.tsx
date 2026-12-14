@@ -59,8 +59,11 @@ async function mount(works: Work[] = [], listWorks = vi.fn(async () => ({ works,
   await act(async () => {
     root!.render(<StudioMain t={(key: StudioKey) => zh[key]} {...api as unknown as StudioApi} />)
   })
-  await click('工作台')
-  await click('创作')
+  const create = document.querySelector('[data-channel="doc"][data-page-tab="create"]')
+  if (create?.getAttribute('aria-current') !== 'true') {
+    if (document.querySelector('[data-node="office"]')?.getAttribute('aria-expanded') !== 'true') await click('工作台')
+    await click('创作')
+  }
   return api
 }
 

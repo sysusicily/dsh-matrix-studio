@@ -359,8 +359,8 @@ describe('official account roster', () => {
     const ctx = new Context()
     new MemorySessions(ctx)
     const remote = apply(ctx, { profileDir: profile })
-    await expect(remote.createWork('wx')).rejects.toThrow(/invalid account/)
-    const work = await remote.createWork('wx', created.accountId)
+    await expect(remote.createWork('wx', '', '')).rejects.toThrow(/invalid account/)
+    const work = await remote.createWork('wx', created.accountId ?? '', '')
     expect(work.accountId).toBe(created.accountId)
   })
 

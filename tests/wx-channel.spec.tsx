@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { StudioApi } from '../src/shell/api.ts'
 import { zh, type StudioKey } from '../src/shell/locales.ts'
 import { Studio } from '../src/shell/Studio.tsx'
-import { studioStorage } from '../src/shell/view-state.ts'
+import { studioStorage, writeStudioView } from '../src/shell/view-state.ts'
 import { WX_CONFIG_KEY } from '../src/shell/wx-config-state.ts'
 import type { AdapterOutcome } from '../src/shared/adapter.ts'
 import { acceptPatch } from '../src/shared/patch.ts'
@@ -39,7 +39,7 @@ function memoryApi(
 ): StudioApi & { works: Work[]; calls: string[] } {
   const works = initial.map(work => structuredClone(work))
   const calls: string[] = []
-  return {
+  const api = {
     works,
     calls,
     async listWorks() {
@@ -87,7 +87,8 @@ function memoryApi(
       calls.push(`${channel}:${method}:${input}`)
       return callAdapter(channel, method, input)
     },
-  }
+  } satisfies Partial<StudioApi> & { works: Work[]; calls: string[] }
+  return api as unknown as StudioApi & { works: Work[]; calls: string[] }
 }
 
 function mount(node: React.ReactNode): { host: HTMLDivElement; root: Root } {
@@ -131,6 +132,13 @@ describe('wechat channel pages', () => {
   const roots: Root[] = []
   beforeEach(() => {
     studioStorage().clear()
+    writeStudioView({
+      space: { domain: 'media', channel: 'wx', page: 'create' },
+      openDomains: ['media'],
+      openChannels: ['wx'],
+      lastPage: {},
+      canvasOpen: false,
+    })
   })
   afterEach(() => {
     for (const root of roots) act(() => { root.unmount() })

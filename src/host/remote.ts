@@ -11,8 +11,8 @@ import type { AcceptOutcome, Selection, TurnResult } from '../shared/patch.js'
 import { WorkStoreError, assertSessionId, createWorkId, newWork, withAccount, withBlocks, withBrief, withSession, withSources, withStatus, type BriefInput, type Evidence, type Patch, type Work, type WorkList } from '../shared/work.js'
 import { markdownToBlocks } from '../shared/markdown-blocks.js'
 import type { AdoptOutcome, VersionSummary, VersionView } from '../shared/version.js'
-import type { MaterialOutcome, MaterialRequest } from '../shared/material.js'
-import { MaterialService, defaultHas, defaultPut, defaultRun, defaultTencentGet, defaultTencentPost } from './materials/service.js'
+import type { MaterialRequest } from '../shared/material.js'
+import { MaterialService, defaultHas, defaultPut, defaultRun, defaultTencentGet, defaultTencentPost, type MaterialServiceOutcome } from './materials/service.js'
 import { listMaterials, removeMaterials, storeMaterial } from './materials/store.js'
 import type { MaterialSnapshot } from '../shared/material.js'
 import { recognizeLink } from './materials/registry.js'
@@ -463,7 +463,7 @@ export class StudioRemote extends TypertRemoteService {
    * A failure writes nothing, so the work never points at a missing snapshot.
    */
   @Remote
-  async addMaterial(workId: string, request: MaterialRequest): Promise<MaterialOutcome> {
+  async addMaterial(workId: string, request: MaterialRequest): Promise<MaterialServiceOutcome> {
     return this.materials().add(workId, request)
   }
 

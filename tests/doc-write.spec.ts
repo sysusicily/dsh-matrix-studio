@@ -169,6 +169,7 @@ describe('the conversation writes into the document', () => {
     const again = await remote.writeDocBodies(work.id, 'op-same', 1, bodies, true)
     expect(once.status).toBe('accepted')
     expect(again.status).toBe('unchanged')
+    if (again.status !== 'unchanged') throw new Error('expected unchanged')
     expect(again.revision).toBe((await remote.readDoc(work.id)).revision)
     expect(text(await remote.readDoc(work.id)).match(/只说一次/g)).toHaveLength(1)
   })

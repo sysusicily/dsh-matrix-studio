@@ -34,7 +34,7 @@ function memoryApi(
   const works = initial.map(item => structuredClone(item))
   const calls: string[] = []
   const creates: Array<{ channel: string; accountId: string | undefined }> = []
-  return {
+  const api = {
     calls,
     creates,
     async listWorks() {
@@ -62,7 +62,8 @@ function memoryApi(
       calls.push(`${_channel}:${method}:${input}`)
       return typeof outcome === 'function' ? await outcome(method, input) : outcome
     },
-  }
+  } satisfies Partial<StudioApi> & { calls: string[]; creates: Array<{ channel: string; accountId: string | undefined }> }
+  return api as unknown as StudioApi & { calls: string[]; creates: Array<{ channel: string; accountId: string | undefined }> }
 }
 
 function mount(node: React.ReactNode): { host: HTMLDivElement; root: Root } {
@@ -84,7 +85,16 @@ function buttonNamed(host: ParentNode, name: string): HTMLButtonElement | undefi
 
 describe('official account switcher', () => {
   const roots: Root[] = []
-  beforeEach(() => { studioStorage().clear() })
+  beforeEach(() => {
+    studioStorage().clear()
+    writeStudioView({
+      space: { domain: 'media', channel: 'wx', page: 'create' },
+      openDomains: ['media'],
+      openChannels: ['wx'],
+      lastPage: {},
+      canvasOpen: false,
+    })
+  })
   afterEach(() => {
     for (const root of roots) act(() => { root.unmount() })
     roots.length = 0

@@ -1,9 +1,9 @@
 /**
  * Catalog and workspace the studio last showed.
  * The first visit opens the first level-1 entry this build still shows.
- * When that entry is 自媒体, the page is 公众号 / 创作. A later visit,
- * including a refresh, reads this record back. A record that cannot be read,
- * or one whose domain is hidden in this build, uses that same landing.
+ * 工作台 lands on 创作. When that entry is 自媒体, the page is 公众号 / 创作.
+ * A later visit, including a refresh, reads this record back. A record that
+ * cannot be read, or one whose domain is hidden in this build, uses that same landing.
  */
 import { type ChannelId, type DomainId, type PageId } from '../shared/domain.js';
 import { type WorkStatus } from '../shared/work.js';
@@ -34,7 +34,8 @@ export interface StudioView {
     /** Official account selected in the header. Shared by config, create, and the board. */
     wxAccountId?: string;
 }
-export declare function defaultStudioView(): StudioView;
+/** First visit, and any record that cannot be used: the first level-1 entry still shown. */
+export declare function defaultStudioView(entries?: ModuleEntries): StudioView;
 export declare function readStudioView(entries?: ModuleEntries): StudioView;
 export declare function writeStudioView(view: StudioView): void;
 /**

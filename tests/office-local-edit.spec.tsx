@@ -9,7 +9,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { apply } from '../src/host/index.ts'
 import { createDocToolDefinition, DocProposalError } from '../src/host/doc-tool.ts'
-import { DOC_CONTEXT_MARKER, docId, leafText, leaves, type Body, type DocDocument } from '../src/shared/doc.ts'
+import { DOC_CONTEXT_MARKER, docId, leafText, leaves, type Anchor, type Body, type DocDocument } from '../src/shared/doc.ts'
 import {
   loadSentQuotes, mergeSentQuotes, recoverSentQuotesFromEntries, saveSentQuotes,
   type SentQuoteRecord,
@@ -587,7 +587,7 @@ describe('office HTML manual text edit', () => {
     const host = document.createElement('div')
     document.body.append(host)
     const root = createRoot(host)
-    const onManualEdit = vi.fn(async () => {})
+    const onManualEdit = vi.fn(async (_anchor: Anchor, _text: string) => {})
     const onAppend = vi.fn()
     const bodies = parseHtml('<div class="card"><h3>标题文字</h3><p>正文可以改</p></div>')
     const doc: DocDocument = {

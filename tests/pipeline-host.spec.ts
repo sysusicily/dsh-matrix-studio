@@ -31,7 +31,7 @@ async function seeded(): Promise<{ dir: string; remote: ReturnType<typeof apply>
   const created = await remote.callAdapter('wx', 'startLogin', JSON.stringify({
     op: 'create', label: '品牌主号', appId: 'wx1234abcd', appSecret: 'secret-value',
   }))
-  const work = await remote.createWork('wx', created.accountId ?? '')
+  const work = await remote.createWork('wx', created.accountId ?? '', '')
   return { dir, remote, workId: work.id }
 }
 
@@ -39,7 +39,7 @@ describe('deleting a work', () => {
   it('removes its material snapshots and version directory', async () => {
     const { dir, remote, workId } = await seeded()
     await remote.addMaterial(workId, { kind: 'pasted', text: '一段素材' })
-    await remote.adoptVersion(workId, '# 标题\n\n正文。')
+    await remote.adoptVersion(workId, '# 标题\n\n正文。', '')
     const root = join(dir, 'dsh-matrix-studio')
     expect(await readdir(join(root, 'materials'))).toContain(workId)
     expect(await readdir(join(root, 'versions'))).toContain(workId)
@@ -52,7 +52,7 @@ describe('deleting a work', () => {
 
   it('keeps another work untouched', async () => {
     const { dir, remote, workId } = await seeded()
-    const other = await remote.createWork('wx', (await remote.listWorks()).works[0]?.accountId ?? '')
+    const other = await remote.createWork('wx', (await remote.listWorks()).works[0]?.accountId ?? '', '')
     await remote.addMaterial(workId, { kind: 'pasted', text: '甲的素材' })
     await remote.addMaterial(other.id, { kind: 'pasted', text: '乙的素材' })
     await remote.deleteWork(workId)
@@ -65,9 +65,9 @@ describe('copying a delivered work', () => {
     const { dir, remote, workId } = await seeded()
     await remote.saveBrief(workId, { topic: '春季上新' })
     await remote.addMaterial(workId, { kind: 'pasted', text: '面料说明' })
-    await remote.adoptVersion(workId, '# 标题\n\n正文。')
+    await remote.adoptVersion(workId, '# 标题\n\n正文。', '')
 
-    const copy = await remote.copyWork(workId)
+    const copy = await remote.copyWork(workId, '')
     expect(copy.id).not.toBe(workId)
     expect(copy.status).toBe('创作中')
     expect(copy.receipt).toBeUndefined()
@@ -89,7 +89,7 @@ describe('copying a delivered work', () => {
       status: '已交付',
       blocks: [createBlock('t', 'title', '标题'), createBlock('p', 'paragraph', '正文。')],
     })
-    const copy = await remote.copyWork(workId)
+    const copy = await remote.copyWork(workId, '')
     expect(copy.receipt).toBeUndefined()
     expect(copy.status).toBe('创作中')
   })
@@ -98,8 +98,8 @@ describe('copying a delivered work', () => {
 describe('reading one version', () => {
   it('returns the stored blocks without touching the work', async () => {
     const { dir, remote, workId } = await seeded()
-    await remote.adoptVersion(workId, '# 第一版\n\n第一段。')
-    await remote.adoptVersion(workId, '# 第二版\n\n第二段。')
+    await remote.adoptVersion(workId, '# 第一版\n\n第一段。', '')
+    await remote.adoptVersion(workId, '# 第二版\n\n第二段。', '')
     const view = await remote.getVersion(workId, 1)
     expect(view.n).toBe(1)
     expect(view.blocks.some(block => block.text === '第一段。')).toBe(true)
@@ -133,7 +133,7 @@ describe('the Office kit reaches the material service', () => {
     const created = await remote.callAdapter('wx', 'startLogin', JSON.stringify({
       op: 'create', label: '品牌主号', appId: 'wx1234abcd', appSecret: 'secret-value',
     }))
-    const work = await remote.createWork('wx', created.accountId ?? '')
+    const work = await remote.createWork('wx', created.accountId ?? '', '')
     const outcome = await remote.addMaterial(work.id, { kind: 'local-doc', path: source })
     expect(outcome).toMatchObject({ ok: true })
     if (!outcome.ok) return
@@ -158,13 +158,13 @@ describe('the cached tool report', () => {  it('is empty before the first detect
 describe('the version a delivery points at', () => {
   it('survives pruning past the retention bound', async () => {
     const { dir, remote, workId } = await seeded()
-    await remote.adoptVersion(workId, '# 第一版\n\n第一段。')
+    await remote.adoptVersion(workId, '# 第一版\n\n第一段。', '')
     const works = join(dir, 'dsh-matrix-studio', 'works')
     const stored = await readWork(works, workId)
     // Pretend v1 was delivered, then push the work past the retention bound.
     await saveWork(works, { ...withReceiptVersion(stored, 'draft-1', 1), status: '待确认' })
     for (let round = 0; round < 25; round += 1) {
-      await remote.adoptVersion(workId, `# 第 ${round + 2} 版\n\n第 ${round + 2} 段。`)
+      await remote.adoptVersion(workId, `# 第 ${round + 2} 版\n\n第 ${round + 2} 段。`, '')
     }
     const listed = await listVersions(versionsDirectory(dir), workId)
     // Twenty newest plus the pinned delivered version.

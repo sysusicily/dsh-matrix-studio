@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { StudioApi } from '../src/shell/api.ts'
 import { zh, type StudioKey } from '../src/shell/locales.ts'
 import { Studio } from '../src/shell/Studio.tsx'
-import { studioStorage } from '../src/shell/view-state.ts'
+import { studioStorage, writeStudioView } from '../src/shell/view-state.ts'
 import type { AdapterOutcome } from '../src/shared/adapter.ts'
 import { acceptPatch } from '../src/shared/patch.ts'
 import {
@@ -48,7 +48,7 @@ function workWithBody(): Work {
 function memoryApi(initial: Work[]): StudioApi & { works: Work[]; briefs: BriefInput[] } {
   const works = initial.map(work => structuredClone(work))
   const briefs: BriefInput[] = []
-  return {
+  const api = {
     works,
     briefs,
     async listWorks() {
@@ -101,7 +101,8 @@ function memoryApi(initial: Work[]): StudioApi & { works: Work[]; briefs: BriefI
     async callAdapter(): Promise<AdapterOutcome> {
       return { status: 'ready', loggedIn: true, reason: 'ok' }
     },
-  }
+  } satisfies Partial<StudioApi> & { works: Work[]; briefs: BriefInput[] }
+  return api as unknown as StudioApi & { works: Work[]; briefs: BriefInput[] }
 }
 
 function mount(node: React.ReactNode): { host: HTMLDivElement; root: Root } {
@@ -141,7 +142,17 @@ function buttonNamed(host: ParentNode, name: string): HTMLButtonElement | undefi
 
 describe('topic card inside the studio', () => {
   const roots: Root[] = []
-  beforeEach(() => { studioStorage().clear(); document.body.innerHTML = '' })
+  beforeEach(() => {
+    studioStorage().clear()
+    document.body.innerHTML = ''
+    writeStudioView({
+      space: { domain: 'media', channel: 'wx', page: 'create' },
+      openDomains: ['media'],
+      openChannels: ['wx'],
+      lastPage: {},
+      canvasOpen: false,
+    })
+  })
   afterEach(() => {
     for (const root of roots.splice(0)) act(() => { root.unmount() })
     document.body.innerHTML = ''

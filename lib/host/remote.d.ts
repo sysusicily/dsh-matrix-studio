@@ -9,7 +9,8 @@ import type { AdapterOutcome } from '../shared/adapter.js';
 import type { AcceptOutcome, Selection, TurnResult } from '../shared/patch.js';
 import { type BriefInput, type Evidence, type Patch, type Work, type WorkList } from '../shared/work.js';
 import type { AdoptOutcome, VersionSummary, VersionView } from '../shared/version.js';
-import type { MaterialOutcome, MaterialRequest } from '../shared/material.js';
+import type { MaterialRequest } from '../shared/material.js';
+import { type MaterialServiceOutcome } from './materials/service.js';
 import type { MaterialSnapshot } from '../shared/material.js';
 import type { ToolStatusReport } from '../shared/tool-status.js';
 import { type OfficeSettings, type TencentParserInput, type WpsAuthView } from '../shared/office.js';
@@ -117,7 +118,7 @@ export declare class StudioRemote extends TypertRemoteService {
      * Fetch one material, store its snapshot, and attach the reference.
      * A failure writes nothing, so the work never points at a missing snapshot.
      */
-    addMaterial(workId: string, request: MaterialRequest): Promise<MaterialOutcome>;
+    addMaterial(workId: string, request: MaterialRequest): Promise<MaterialServiceOutcome>;
     /** Drop one source reference and its snapshot. Blocks stay as stored. */
     removeMaterial(workId: string, materialId: string): Promise<Work>;
     /**

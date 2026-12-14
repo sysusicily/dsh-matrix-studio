@@ -1,9 +1,9 @@
 /**
  * Catalog and workspace the studio last showed.
  * The first visit opens the first level-1 entry this build still shows.
- * When that entry is 自媒体, the page is 公众号 / 创作. A later visit,
- * including a refresh, reads this record back. A record that cannot be read,
- * or one whose domain is hidden in this build, uses that same landing.
+ * 工作台 lands on 创作. When that entry is 自媒体, the page is 公众号 / 创作.
+ * A later visit, including a refresh, reads this record back. A record that
+ * cannot be read, or one whose domain is hidden in this build, uses that same landing.
  */
 import { pagesFor, type ChannelId, type DomainId, type PageId } from '../shared/domain.js'
 import { domains } from '../modules/index.js'
@@ -58,7 +58,14 @@ export interface StudioView {
 
 const WORK_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,80}$/
 
-export function defaultStudioView(): StudioView {
+/** First visit, and any record that cannot be used: the first level-1 entry still shown. */
+export function defaultStudioView(entries: ModuleEntries = moduleEntries): StudioView {
+  const first = visibleDomainIds(DOMAIN_ORDER, entries)[0]
+  if (first === undefined || first === 'media') return mediaLanding()
+  return closedLanding(first)
+}
+
+function mediaLanding(): StudioView {
   return {
     space: { domain: 'media', channel: 'wx', page: 'create' },
     openDomains: ['media'],
@@ -71,10 +78,10 @@ export function defaultStudioView(): StudioView {
 export function readStudioView(entries: ModuleEntries = moduleEntries): StudioView {
   try {
     const text = studioStorage().getItem(STUDIO_VIEW_KEY)
-    if (text === null || text.length === 0) return withVisibleDomain(defaultStudioView(), entries)
-    return withVisibleDomain(parseStudioView(JSON.parse(text)) ?? defaultStudioView(), entries)
+    if (text === null || text.length === 0) return withVisibleDomain(defaultStudioView(entries), entries)
+    return withVisibleDomain(parseStudioView(JSON.parse(text)) ?? defaultStudioView(entries), entries)
   } catch {
-    return withVisibleDomain(defaultStudioView(), entries)
+    return withVisibleDomain(defaultStudioView(entries), entries)
   }
 }
 
@@ -86,10 +93,8 @@ export function readStudioView(entries: ModuleEntries = moduleEntries): StudioVi
 function withVisibleDomain(view: StudioView, entries: ModuleEntries): StudioView {
   const visible = visibleDomainIds(DOMAIN_ORDER, entries)
   if (visible.includes(view.space.domain)) return view
-  const first = visible[0]
-  if (first === undefined) return view
-  if (first === 'media') return defaultStudioView()
-  return closedLanding(first)
+  if (visible[0] === undefined) return view
+  return defaultStudioView(entries)
 }
 
 /** Later notice for a domain other than 自媒体. A domain with children starts open. */

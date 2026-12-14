@@ -4,7 +4,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { LiveTalk } from '../src/shell/live-talk.tsx'
 import { zh, type StudioKey } from '../src/shell/locales.ts'
-import type { MirrorPort } from '../src/shell/mirror-port.ts'
+import type { MirrorPort, PromptBlock } from '../src/shell/mirror-port.ts'
 import type { MirrorWindow } from '../src/shell/session-mirror.ts'
 import { createBlock, newWork, withBrief, type Work } from '../src/shared/work.ts'
 
@@ -31,7 +31,7 @@ interface Harness {
   port: MirrorPort
   windows: MirrorWindow
   listeners: Set<() => void>
-  prompts: Array<{ sessionId: string; text: string; requestId: string }>
+  prompts: Array<{ sessionId: string; text: string | readonly PromptBlock[]; requestId: string }>
   cancels: string[]
 }
 
