@@ -105,7 +105,11 @@ it('renders only read/source views, quotes from reading mode, injects selection 
       await submit.mock.results[0].value
     })
     await act(async () => {
-      await vi.waitFor(() => expect(frame().getAttribute('srcdoc')).toContain('西湖，白堤。'))
+      await vi.waitFor(() => {
+        const f = frame()
+        const rendered = f.contentDocument?.body?.innerHTML || f.getAttribute('srcdoc') || ''
+        expect(rendered).toContain('西湖，白堤。')
+      })
     })
     expect((await remote.exportDoc(work.id, 3)).html).toContain('西湖，白堤。')
     expect((await remote.readDoc(work.id)).revision).toBe(3)
@@ -117,7 +121,11 @@ it('renders only read/source views, quotes from reading mode, injects selection 
         await restore.mock.results[index].value
       })
       await act(async () => {
-        await vi.waitFor(() => expect(frame().getAttribute('srcdoc')).toContain(expected))
+        await vi.waitFor(() => {
+          const f = frame()
+          const rendered = f.contentDocument?.body?.innerHTML || f.getAttribute('srcdoc') || ''
+          expect(rendered).toContain(expected)
+        })
       })
       expect((await remote.readDoc(work.id)).revision).toBe(4 + index)
     }

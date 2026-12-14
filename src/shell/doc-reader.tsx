@@ -299,6 +299,175 @@ function prepareReaderHtml(html: string, doc: DocDocument, zh: boolean): string 
   return out
 }
 
+/**
+ * Patch an already-loaded reader iframe document in place so same-document
+ * updates (AI edits, manual edits, undo/redo) never flash a skeleton, reload
+ * the iframe, or jump the scroll position back to the top.
+ *
+ * Returns `false` when the iframe is not yet populated (e.g. initial load or
+ * a DOM environment that does not parse `srcDoc`), so the caller can fall back
+ * to setting `srcDoc`.
+ */
+function syncElementSlot(
+  parent: HTMLElement,
+  selector: string,
+  nextParent: HTMLElement,
+  before: ChildNode | null,
+  idoc: Document,
+): void {
+  const cur = parent.querySelector<HTMLElement>(selector)
+  const next = nextParent.querySelector<HTMLElement>(selector)
+  if (!cur && !next) return
+  if (cur && !next) {
+    cur.remove()
+    return
+  }
+  if (!cur && next) {
+    parent.insertBefore(idoc.importNode(next, true), before)
+    return
+  }
+  if (cur && next && cur.outerHTML !== next.outerHTML) {
+    cur.replaceWith(idoc.importNode(next, true))
+  }
+}
+
+function diffContentChildren(curContent: HTMLElement, nextContent: HTMLElement, idoc: Document): void {
+  const existingByBlock = new Map<string, HTMLElement>()
+  for (const child of Array.from(curContent.children)) {
+    const el = child as HTMLElement
+    const blockId = el.dataset?.block
+    if (blockId && !existingByBlock.has(blockId)) existingByBlock.set(blockId, el)
+  }
+
+  let curNode: ChildNode | null = curContent.firstChild
+  for (const nextChild of Array.from(nextContent.childNodes)) {
+    if (nextChild.nodeType === 1) {
+      const nextEl = nextChild as HTMLElement
+      const blockId = nextEl.dataset?.block
+      if (blockId) {
+        const existing = existingByBlock.get(blockId)
+        if (existing && existing.outerHTML === nextEl.outerHTML) {
+          existingByBlock.delete(blockId)
+          if (existing === curNode) {
+            curNode = curNode.nextSibling
+          } else {
+            curContent.insertBefore(existing, curNode)
+          }
+          continue
+        }
+      }
+      if (curNode && curNode.nodeType === 1 && (curNode as Element).outerHTML === nextEl.outerHTML) {
+        curNode = curNode.nextSibling
+        continue
+      }
+    } else if (curNode && curNode.nodeType === nextChild.nodeType && curNode.textContent === nextChild.textContent) {
+      curNode = curNode.nextSibling
+      continue
+    }
+    curContent.insertBefore(idoc.importNode(nextChild, true), curNode)
+  }
+
+  while (curNode) {
+    const next = curNode.nextSibling
+    curContent.removeChild(curNode)
+    curNode = next
+  }
+}
+
+export function patchIframeDocument(idoc: Document, nextHtml: string): boolean {
+  if (typeof DOMParser === 'undefined' || !idoc.head || !idoc.body) return false
+  const curShell = idoc.querySelector<HTMLElement>('.doc-shell')
+  const curSheet = curShell?.querySelector<HTMLElement>('.doc-sheet')
+  const curContent = curSheet?.querySelector<HTMLElement>('.doc-content')
+  if (!curShell || !curSheet || !curContent) return false
+
+  const parsed = new DOMParser().parseFromString(nextHtml, 'text/html')
+  const nextShell = parsed.querySelector<HTMLElement>('.doc-shell')
+  const nextSheet = nextShell?.querySelector<HTMLElement>('.doc-sheet')
+  const nextContent = nextSheet?.querySelector<HTMLElement>('.doc-content')
+  if (!nextShell || !nextSheet || !nextContent) return false
+
+  // 1. Capture scroll position and topmost visible block anchor before mutating DOM.
+  const win = idoc.defaultView
+  const prevScrollX = win ? win.scrollX : idoc.documentElement.scrollLeft
+  const prevScrollY = win ? win.scrollY : idoc.documentElement.scrollTop
+  let anchorBlockId: string | undefined
+  let anchorTop = 0
+  if (prevScrollY > 4) {
+    for (const el of Array.from(curContent.children) as HTMLElement[]) {
+      const blockId = el.dataset?.block
+      if (!blockId) continue
+      const rect = el.getBoundingClientRect()
+      if (rect.bottom > 8) {
+        anchorBlockId = blockId
+        anchorTop = rect.top
+        break
+      }
+    }
+  }
+
+  // 2. Sync root attributes without disturbing zoom inline style.
+  for (const attr of ['lang', 'data-doc-style', 'data-doc-theme']) {
+    const val = parsed.documentElement.getAttribute(attr)
+    if (val === null) idoc.documentElement.removeAttribute(attr)
+    else if (idoc.documentElement.getAttribute(attr) !== val) idoc.documentElement.setAttribute(attr, val)
+  }
+
+  // 3. Sync <title> and <style> blocks only when changed.
+  if (idoc.title !== parsed.title) idoc.title = parsed.title
+  const curStyles = Array.from(idoc.head.querySelectorAll('style'))
+  const nextStyles = Array.from(parsed.head.querySelectorAll('style'))
+  const stylesUnchanged = curStyles.length === nextStyles.length
+    && curStyles.every((el, idx) => el.textContent === nextStyles[idx]!.textContent)
+  if (!stylesUnchanged) {
+    for (let i = 0; i < nextStyles.length; i++) {
+      const nextText = nextStyles[i]!.textContent ?? ''
+      if (curStyles[i]) {
+        if (curStyles[i]!.textContent !== nextText) curStyles[i]!.textContent = nextText
+      } else {
+        idoc.head.appendChild(idoc.importNode(nextStyles[i]!, true))
+      }
+    }
+    for (let i = nextStyles.length; i < curStyles.length; i++) {
+      curStyles[i]!.remove()
+    }
+  }
+
+  // 4. Patch shell metadata, TOC, and block-diffed content in place.
+  const nextTocAttr = nextShell.getAttribute('data-toc')
+  if (nextTocAttr === null) curShell.removeAttribute('data-toc')
+  else if (curShell.getAttribute('data-toc') !== nextTocAttr) curShell.setAttribute('data-toc', nextTocAttr)
+
+  syncElementSlot(curShell, ':scope > .doc-toc', nextShell, curSheet, idoc)
+  syncElementSlot(curSheet, ':scope > .doc-meta', nextSheet, curSheet.firstChild, idoc)
+  const afterMeta = curSheet.querySelector(':scope > .doc-meta')?.nextSibling ?? curSheet.firstChild
+  syncElementSlot(curSheet, ':scope > .doc-doc-title', nextSheet, afterMeta, idoc)
+  const afterTitle = curSheet.querySelector(':scope > .doc-doc-title')?.nextSibling ?? afterMeta
+  syncElementSlot(curSheet, ':scope > .doc-toc-inline', nextSheet, afterTitle, idoc)
+  diffContentChildren(curContent, nextContent, idoc)
+
+  // 5. Restore viewport position so the reader stays anchored without jumping.
+  if (win && typeof win.scrollTo === 'function') {
+    if (prevScrollY > 4 && anchorBlockId) {
+      const nextAnchor = (Array.from(curContent.children) as HTMLElement[])
+        .find(el => el.dataset?.block === anchorBlockId)
+      if (nextAnchor) {
+        const delta = nextAnchor.getBoundingClientRect().top - anchorTop
+        if (Math.abs(delta) > 0.5) {
+          win.scrollTo(prevScrollX, Math.max(0, win.scrollY + delta))
+        } else if (Math.abs(win.scrollY - prevScrollY) > 0.5) {
+          win.scrollTo(prevScrollX, prevScrollY)
+        }
+      } else {
+        win.scrollTo(prevScrollX, prevScrollY)
+      }
+    } else if (Math.abs(win.scrollY - prevScrollY) > 0.5 || Math.abs(win.scrollX - prevScrollX) > 0.5) {
+      win.scrollTo(prevScrollX, prevScrollY)
+    }
+  }
+  return true
+}
+
 function hoverLabel(el: HTMLElement, zh: boolean): string {
   const tag = el.nodeName.toLowerCase()
   if (tag === 'img') return zh ? '图片' : 'Image'
@@ -367,6 +536,11 @@ export const DocReader = React.forwardRef<DocReaderHandle, Props>(function DocRe
   const quotingRef = useRef(false)
   const editingRef = useRef(false)
   const barPos = useRef<{ top: number; left: number }>()
+  const loadedWorkIdRef = useRef<string | undefined>(undefined)
+  const stateRef = useRef(state)
+  const bindFrameRef = useRef<() => void>(() => {})
+  const pendingScrollRef = useRef<{ x: number; y: number } | undefined>(undefined)
+  stateRef.current = state
   docRef.current = doc
   rangesRef.current = ranges
   imagesRef.current = images
@@ -462,18 +636,54 @@ export const DocReader = React.forwardRef<DocReaderHandle, Props>(function DocRe
 
   useEffect(() => {
     let alive = true
-    setState('loading')
-    setBar(undefined)
-    setSameLevel(false)
-    setTextEdit(undefined)
-    setSavingEdit(false)
-    editingRef.current = false
-    setPickedImage(undefined)
-    setPickedBlock(undefined)
-    setPickedTable(undefined)
+    const sameWork = loadedWorkIdRef.current === doc.workId
+      && stateRef.current !== 'loading'
+      && stateRef.current !== 'error'
+    if (!sameWork) {
+      setState('loading')
+      setBar(undefined)
+      setSameLevel(false)
+      setTextEdit(undefined)
+      setSavingEdit(false)
+      editingRef.current = false
+      setPickedImage(undefined)
+      setPickedBlock(undefined)
+      setPickedTable(undefined)
+    }
     void documentHtml(api, doc, title, { annotate: true }).then(
-      html => { if (alive) setState(prepareReaderHtml(html, doc, zh)) },
-      () => { if (alive) setState('error') },
+      html => {
+        if (!alive) return
+        const nextHtml = prepareReaderHtml(html, doc, zh)
+        if (sameWork) {
+          bookmarkRef.current = undefined
+          setBar(undefined)
+          setSameLevel(false)
+          setTextEdit(undefined)
+          setSavingEdit(false)
+          editingRef.current = false
+          setPickedImage(undefined)
+          setPickedBlock(undefined)
+          setPickedTable(undefined)
+          const idoc = frameDoc()
+          if (idoc && patchIframeDocument(idoc, nextHtml)) {
+            bindFrameRef.current()
+            return
+          }
+          // Fallback to srcDoc reload when the iframe DOM isn't ready yet,
+          // preserving the current scroll offset across the reload.
+          const win = idoc?.defaultView
+          if (win && (win.scrollX > 0 || win.scrollY > 0)) {
+            pendingScrollRef.current = { x: win.scrollX, y: win.scrollY }
+          }
+        }
+        loadedWorkIdRef.current = doc.workId
+        setState(nextHtml)
+      },
+      () => {
+        if (!alive) return
+        loadedWorkIdRef.current = undefined
+        setState('error')
+      },
     )
     return () => { alive = false }
   }, [api, doc, title, zh])
@@ -624,6 +834,7 @@ export const DocReader = React.forwardRef<DocReaderHandle, Props>(function DocRe
       onLayoutIssueRef.current(probeReaderLayout(root, zh))
     }
   }, [syncHighlights, zoom, zh])
+  bindFrameRef.current = bindFrame
 
   useEffect(() => {
     const idoc = frameDoc()
@@ -652,6 +863,11 @@ export const DocReader = React.forwardRef<DocReaderHandle, Props>(function DocRe
       const idoc = frameDoc()
       if (!idoc) return
       bindFrame()
+      if (pendingScrollRef.current && idoc.defaultView && typeof idoc.defaultView.scrollTo === 'function') {
+        const { x, y } = pendingScrollRef.current
+        pendingScrollRef.current = undefined
+        idoc.defaultView.scrollTo(x, y)
+      }
       const onPointerUp = () => updateSelection()
       const onSelectionChange = () => updateSelection()
       const onKeyDown = (event: KeyboardEvent) => {

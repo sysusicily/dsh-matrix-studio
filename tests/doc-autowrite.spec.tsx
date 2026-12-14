@@ -81,7 +81,8 @@ it('writes a plain answer into a blank document without asking for review', asyn
     await act(async () => {
       await vi.waitFor(() => {
         const frame = host.querySelector<HTMLIFrameElement>('iframe.ms-doc-reader-frame')
-        expect(frame?.getAttribute('srcdoc')).toContain('从北山街出发')
+        const rendered = frame?.contentDocument?.body?.innerHTML || frame?.getAttribute('srcdoc') || ''
+        expect(rendered).toContain('从北山街出发')
       })
     })
     expect(entries).toHaveLength(3)
