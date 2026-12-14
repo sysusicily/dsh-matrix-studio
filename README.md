@@ -1,122 +1,176 @@
-# 矩阵工坊
+# 矩阵工坊 (Matrix Studio)
 
-`dsh-matrix-studio` 是 deepseek-harness 的插件。左侧栏点「矩阵工坊」，在中栏打开一块工作台：作品和改这篇的对话放在一起。作品按领域存在当前 profile 里，换一场会话还能接着改同一篇。
+<p align="center">
+  <strong>面向 <a href="https://www.deepseek.com/download/">DeepSeek Harness</a> 的本地优先 AI 内容创作与文档协同工作台插件</strong>
+</p>
 
-电商和股票显示为稍后开放。目前可以用的是自媒体和工作台。
+<p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache--2.0-blue.svg" alt="License: Apache-2.0"></a>
+  <img src="https://img.shields.io/badge/Node.js-%5E24.22.3%20%7C%7C%20%3E%3D26.13.1-339933?logo=node.js&logoColor=white" alt="Node.js">
+  <img src="https://img.shields.io/badge/pnpm-%3E%3D11-F69220?logo=pnpm&logoColor=white" alt="pnpm">
+  <img src="https://img.shields.io/badge/dsh-%3E%3D0.2.2--rc.5%20%3C0.3.0-4D6BFE" alt="DeepSeek Harness">
+  <img src="https://img.shields.io/badge/TypeScript-5.8-3178C6?logo=typescript&logoColor=white" alt="TypeScript">
+</p>
 
-## 功能
+---
 
-**自媒体 · 公众号。** 从一句「写什么」做到可以交出去的稿。把本地文件、图片、粘贴的正文，或飞书、腾讯文档、金山文档的链接放进同一篇；和模型来回改，采用满意的一版；用手机框预览最终排版，再写入该号的草稿箱。发表仍在公众号后台完成。一个 profile 可以配多个公众号，名称、密钥和草稿设置跟账号走。数据看板看近 7 天的阅读和关注（截止到昨天）。
+**矩阵工坊 (`dsh-matrix-studio`)** 是 [DeepSeek Harness](https://www.deepseek.com/download/) 的中栏工作台插件。它将「作品资产」与「AI 协作对话」置于同一视图中：作品按领域持久化保存在当前 Profile 下，独立于单次会话存在——即使切换或新建会话，仍可围绕同一篇作品持续迭代、回溯版本并完成多渠道交付。
 
-**自媒体 · 小红书。** 在配置页登录账号，在创作页写笔记。交付时把内容填进发布页，由你确认后再提交。
+## 核心特性
 
-**工作台 · 写文档。** 目前只做 HTML。可以直接在页面上打字、插图，也可以把选中的文字或图片发给对话，让模型只改这一处。写完可以看源码、恢复以前的版本，或导出一份独立 HTML。Word、PPT 的在线编辑尚未开放。金山文档、飞书文档、腾讯文档不作为文档格式，只作为公众号创作时的素材读入。
+### 工作台 · 写文档（HTML）
 
-## 使用场景
+- **对话式创作与排版**：通过自然语言快速生成结构清晰、视觉完整的 HTML 文档，支持封面、卡片、数据指标、提示框、表格、自定义 CSS 与内联 SVG。
+- **所见即所得的精准局部修改**：在右侧阅读视图中直接框选文字、点击图片、表格（支持单元格 / 行 / 列 / 整表粒度）或任意视觉区块并「添加到对话」，模型仅对引用目标执行局部替换，**非调整区由系统物理锁定，绝不误改或丢失**。
+- **无跳动就地更新**：局部改写、人工编辑与撤销/重做均在阅读视图内进行块级 DOM 增量更新，保留未改动节点与当前滚动锚点，不闪烁、不跳回顶部。
+- **人工直改与版本回溯**：支持在页面上直接修改文字、托管与替换图片、查看源码、随时撤销/重做或恢复历史版本，并可导出独立的单文件 HTML。
 
-- 一周要发几篇公众号：材料散在 Word、相册和在线文档里，收进同一篇改到满意，预览后写入草稿箱。
-- 同时管几个号：每个号分开配置。已经进草稿箱的稿子要再改，就复制成一篇新作品，原稿不动。
-- 写一份要反复改的说明或手册：自己打字，或选中一段、一张图让对话改写，满意后导出 HTML。
-- 发一条小红书：写好笔记并登录账号，把正文填到发布页，自己再点提交。
+## 模块状态
+
+| 领域 | 渠道 / 能力 | 状态 | 说明 |
+| --- | --- | --- | --- |
+| **工作台 (Office)** | HTML 文档协同编辑 | ✅ 已开放 | 支持起草、局部引用改写、人工编辑、版本历史、独立 HTML 导出 |
+| **工作台 (Office)** | Word / PPT 在线编辑 | 🚧 规划中 | 尚未开放 |
+| **自媒体 (Media)** | 微信公众号 / 小红书 | 🚧 规划中 | 尚未开放，规划支持多账号管理、素材汇入、排版预览与草稿交付 |
+| **股票 (Stock)** | — | 🚧 规划中 | 已登记模块入口，功能稍后开放 |
+| **电商 (Commerce)** | — | 🚧 规划中 | 已登记模块入口，功能稍后开放 |
+
+## 典型使用场景
+
+- **长文档与图文方案精修**：撰写方案、手册、产品介绍或汇报文档时，先由 AI 生成美观的 HTML 排版，再直接人工微调细节，或选中某一段落、表格列、卡片、配图交给 AI 定点优化，满意后导出独立 HTML 分享或打印。
+- **多轮迭代与版本回溯**：作品独立于单次会话保存在本地 Profile 下，可随时切换会话继续打磨同一篇文档，并按版本历史自由撤销、重做或恢复任意历史快照。
 
 ## 环境要求
 
-| 项 | 要求 |
+| 依赖项 | 版本要求 |
 | --- | --- |
-| Node.js | `^24.22.3`（24.22.3 起的 24.x），或 `>=26.13.1` |
-| pnpm | `>=11`（本仓库使用 `11.28.5`） |
-| 宿主 dsh | `>=0.2.2-rc.5 <0.3.0` |
+| **DeepSeek Harness (`dsh`)** | `>=0.2.2-rc.5 <0.3.0` |
+| **Node.js** | `^24.22.3`（24.x）或 `>=26.13.1` |
+| **pnpm** | `>=11`（本仓库锁定 `11.28.5`） |
 
-## 编译打包
+## 快速安装
 
-在本仓库执行：
+### 第一步：安装 DeepSeek Harness
 
-```bash
-pnpm install
-pnpm run build    # 生成 lib/
-pnpm pack         # 生成 dsh-matrix-studio-<version>.tgz
-```
+前往官网下载页 <https://www.deepseek.com/download/> 获取对应平台的官方安装包（请确认下载域名为 `download.deepseek.com`）：
 
-`pnpm pack` 会先再编译一次。安装方拿到的是编好的包，不必在本仓库执行 build。
-
-## 安装
-
-### 1. 先装 DeepSeek Harness
-
-打开官网下载页 <https://www.deepseek.com/download/>，选自己的系统：
-
-| 系统 | 安装包 | 要求 |
+| 平台 | 安装包 | 系统要求 |
 | --- | --- | --- |
-| macOS | `dsh-latest-macos-arm64.dmg` | Apple 芯片，macOS 13 或更高 |
-| Windows | `dsh-latest-windows-x64.exe` | 64 位 |
+| **macOS** | `dsh-latest-macos-arm64.dmg` | Apple Silicon，macOS 13 及以上 |
+| **Windows** | `dsh-latest-windows-x64.exe` | 64 位 Windows |
 
-macOS 打开 DMG，把应用拖进「应用程序」再启动；Windows 运行 EXE，按向导装完后从开始菜单打开。安装包域名是 `download.deepseek.com`，从别处下的「汉化版」「绿色版」不要用。
+首次启动按引导配置 DeepSeek API 密钥（也可稍后在 **设置 → 模型** 中填写）并选择工作区。
 
-首次启动会让你填 DeepSeek API 密钥（也可以点「稍后配置」，之后在 **设置 → 模型** 里填）。选一个工作区之后就能用了。
+> 如果倾向命令行/Web 方式，在 Node.js 24+ 环境下执行 `npx @deepseek-ai/dsh web` 即可启动同款工作台。
 
-不想装桌面端、要用命令行版本，装 Node.js 24 以上后执行 `npx @deepseek-ai/dsh web`，打开的地址同样是本插件的工作台。
+### 第二步：安装矩阵工坊插件
 
-### 2. 装本插件
+#### 方式 A：通过图形界面安装（推荐）
 
-在 Harness 左侧栏点 **插件** → 右上 **添加插件**，把本仓库地址粘进输入框：
+1. 在 DeepSeek Harness 左侧栏点击 **插件** → 右上角 **添加插件**。
+2. 输入本仓库地址：
+   ```text
+   https://github.com/sysusicily/dsh-matrix-studio
+   ```
+3. 点击 **安装**，等待下载与装载完成。
+4. 安装成功后，左侧栏会出现 **矩阵工坊** 入口，点击即可打开中栏工作台。
 
-```text
-https://github.com/sysusicily/dsh-matrix-studio
-```
+> 安装源保持默认的 **npm 官方源** 即可。GitHub 地址与 `.tgz` 直链由本机直接访问 GitHub；如遇 GitHub 网络不通，可直接输入包名 `dsh-matrix-studio`。
 
-点 **安装**，等它下载并装载完成。装好后左侧栏出现 **矩阵工坊**，点开就是中栏的工作台，不需要先开一场会话。
+#### 方式 B：通过命令行安装
 
-> 安装源保持默认的 **npm 官方源** 即可。GitHub 地址和 `.tgz` 直链不经过安装源，由本机直接访问 GitHub，网络不通时改填包名 `dsh-matrix-studio`。
-
-插件是本地以你的权限运行的，装之前确认来源可信。
-
-### 3. 也可以走命令行
-
-用 `dsh plugin add` 装进指定 profile。已安装全局 `dsh` 时：
+已安装全局 `dsh` 时（Web 默认 profile 为 `web`，Desktop 固定为 `desktop`；安装 Desktop 插件前请先完全退出桌面端）：
 
 ```bash
+# 从 npm 安装
 dsh plugin --profile <profile> add dsh-matrix-studio
-# 或直接从 GitHub 装
+
+# 从 GitHub 仓库安装
 dsh plugin --profile <profile> add github:sysusicily/dsh-matrix-studio
-```
 
-也可以装本地目录或打好的包：
-
-```bash
+# 从本地源码目录或打包产物安装
 dsh plugin --profile <profile> add /path/to/dsh-matrix-studio
 dsh plugin --profile <profile> add ./dsh-matrix-studio-<version>.tgz
 ```
 
-只有宿主源码、没有全局 `dsh` 时，在宿主根目录执行：
+如在宿主源码仓库内运行（无全局 `dsh`）：
 
 ```bash
 pnpm dsh plugin --profile <profile> add /path/to/dsh-matrix-studio
 ```
 
-Web 常用 profile 是 `web`，Desktop 固定是 `desktop`。Desktop 正在运行时先完全退出，装完再打开。左侧栏出现「矩阵工坊」即安装成功。
+## 卸载与数据目录
 
-## 卸载
+卸载插件前请先退出正在运行的 Desktop 应用（Web 端卸载后刷新页面即可）：
 
 ```bash
 dsh plugin --profile <profile> remove dsh-matrix-studio
-```
-
-只有宿主源码时，在宿主根目录执行：
-
-```bash
+# 或在宿主源码根目录执行：
 pnpm dsh plugin --profile <profile> remove dsh-matrix-studio
 ```
 
-应用正在运行时先退出再卸。卸完后 Web 刷新页面，Desktop 重新打开。
-
-已保存的作品仍在：
+卸载插件**不会**自动删除已保存的作品与本地数据。数据默认保存在：
 
 ```text
 $DSH_HOME/profiles/<profile>/dsh-matrix-studio/
 ```
 
-要连作品一起清掉，手动删除这个目录。
+如需彻底清除所有作品与配置，请手动删除该目录。
 
-## 协议
+> **安全提示**：DeepSeek Harness 插件在本地以当前用户权限运行，安装任何第三方插件前请确认代码来源可信。
 
-[Apache-2.0](LICENSE)
+## 项目架构
+
+本插件采用清晰的四层模块化架构，严格分离宿主侧（Node.js）与客户端壳（React / Browser）边界：
+
+```text
+dsh-matrix-studio/
+├── modules.config.ts           # 一级目录入口显示开关（与 src/shell/modules.config.ts 保持同步）
+├── src/
+│   ├── shared/                 # 跨端共享的数据模型、契约与纯函数（领域、作品、补丁、HTML 清洗与渲染）
+│   ├── modules/                # 领域模块登记与渠道适配器实现
+│   │   ├── office/             # 工作台领域及文档渠道 (channels/doc)
+│   │   ├── media/              # 多媒体运营领域及渠道 (channels/wx, channels/xhs)
+│   │   ├── stock/              # 股票领域登记
+│   │   ├── commerce/           # 电商领域登记
+│   │   └── index.ts            # 领域模块汇总
+│   ├── host/                   # 宿主端服务：作品存储、工具注册、版本事务、素材与渠道调度
+│   └── shell/                  # 前端工作台 UI：目录、文档阅读器、对话桥接、预览与配置页
+├── locale/                     # 国际化文案
+├── tests/                      # Vitest 单元与集成测试（Node + happy-dom）
+├── lib/                        # 编译输出目录（主入口 lib/host/index.js，前端包 lib/client/index.js）
+└── docs/                       # 产品与技术设计文档
+```
+
+详细模块扩展规范请参阅 [AGENT.md](AGENT.md)。
+
+## 本地开发与构建
+
+```bash
+# 1. 安装依赖
+pnpm install
+
+# 2. 编译宿主代码与前端产物（输出至 lib/）
+pnpm run build
+
+# 3. 运行全量测试套件
+pnpm test
+
+# 4. 构建并校验 lib/ 产物一致性
+pnpm run check:lib
+
+# 5. 打包为可分发的 .tgz 文件（会自动触发 build）
+pnpm pack
+```
+
+## 贡献指南
+
+欢迎通过 Issue 与 Pull Request 参与改进：
+
+1. Fork 本仓库并从主分支创建特性分支。
+2. 修改代码后，请确保新增或更新对应测试用例，并运行 `pnpm test` 与 `pnpm run build` 保证测试与构建全部通过。
+3. 涉及目录入口开关或模块扩展时，请遵循 [AGENT.md](AGENT.md) 中的架构约定。
+
+## 开源协议
+
+本项目基于 [Apache-2.0](LICENSE) 协议开源。
