@@ -695,8 +695,8 @@ export const DocReader = React.forwardRef<DocReaderHandle, Props>(function DocRe
     const cBox = container.getBoundingClientRect()
     const fBox = frame.getBoundingClientRect()
     if (rect.width === 0 && rect.height === 0) { setBar(undefined); return }
-    const rawTop = fBox.top - cBox.top + rect.top - 42
-    const top = Math.max(8, Math.min(cBox.height - 44, rawTop < 8 ? fBox.top - cBox.top + rect.bottom + 8 : rawTop))
+    const rawTop = fBox.top - cBox.top + rect.top - 50
+    const top = Math.max(8, Math.min(cBox.height - 52, rawTop < 8 ? fBox.top - cBox.top + rect.bottom + 8 : rawTop))
     const half = Math.min(170, Math.max(8, cBox.width / 2))
     const center = fBox.left - cBox.left + rect.left + rect.width / 2
     const left = Math.max(half, Math.min(Math.max(half, cBox.width - half), center))
@@ -1133,6 +1133,11 @@ export const DocReader = React.forwardRef<DocReaderHandle, Props>(function DocRe
       </div>
     )
   }
+  const showEdit = Boolean(sameLevel && onManualEdit && !pickedTable && !pickedBlock && !pickedImage)
+  const showScopes = Boolean(pickedTable)
+  const showParent = Boolean(pickedBlock && pickedBlock.parents.length > 0)
+  const showInner = Boolean(pickedBlock && pickedBlock.history.length > 0)
+  const showAside = showEdit || showScopes || showParent || showInner
   return (
     <div className="ms-doc-reader" data-reader="ready" ref={containerRef}>
       {notice && <div className="ms-doc-reader-note" role="status">
@@ -1182,6 +1187,7 @@ export const DocReader = React.forwardRef<DocReaderHandle, Props>(function DocRe
       {bar && !textEdit && (onAppend || onManualEdit) && <div className="ms-doc-reader-bar" role="group" aria-label={t('选区操作', 'Selection')} style={bar}>
         {onAppend && <button
           type="button"
+          className="ms-doc-reader-bar-add"
           onMouseDown={e => { e.preventDefault(); e.stopPropagation(); void quoteCurrent() }}
           onClick={e => { if (e.detail === 0) void quoteCurrent() }}
         >
@@ -1191,7 +1197,8 @@ export const DocReader = React.forwardRef<DocReaderHandle, Props>(function DocRe
               ? objectButtonLabel(pickedBlock.kind, zh)
               : t('添加到对话', 'Add to chat')}
         </button>}
-        {sameLevel && onManualEdit && !pickedTable && !pickedBlock && !pickedImage && (
+        {onAppend && showAside && <span className="ms-doc-reader-bar-rule" aria-hidden="true" />}
+        {showEdit && (
           <button
             type="button"
             className="ms-doc-reader-bar-edit"
@@ -1202,13 +1209,15 @@ export const DocReader = React.forwardRef<DocReaderHandle, Props>(function DocRe
             {t('人工修改', 'Edit text')}
           </button>
         )}
-        {pickedTable && (
-          <>
+        {showScopes && pickedTable && (
+          <div className="ms-doc-reader-bar-scopes" role="radiogroup" aria-label={t('表格范围', 'Table scope')}>
             {(['cell', 'row', 'col', 'table'] as const).map(scope => (
               <button
                 key={scope}
                 type="button"
                 className="ms-doc-reader-bar-sub"
+                role="radio"
+                aria-checked={pickedTable.scope === scope}
                 data-active={pickedTable.scope === scope ? 'true' : undefined}
                 onMouseDown={e => {
                   e.preventDefault()
@@ -1222,7 +1231,7 @@ export const DocReader = React.forwardRef<DocReaderHandle, Props>(function DocRe
                       : t('整表', 'Table')}
               </button>
             ))}
-          </>
+          </div>
         )}
         {pickedBlock && pickedBlock.parents.length > 0 && (
           <button
