@@ -31,6 +31,14 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
             work: Work;
             document: DocDocument;
         }>>;
+        'studio/fetchDocHtml'(url: string, signal?: AbortSignal): Promise<RemoteResult<{
+            html: string;
+            title: string;
+        }>>;
+        'studio/importDocWork'(opId: string, title: string, html: string, sessionId: string, signal?: AbortSignal): Promise<RemoteResult<{
+            work: Work;
+            document: DocDocument;
+        }>>;
         'studio/readDoc'(workId: string, signal?: AbortSignal): Promise<RemoteResult<DocDocument>>;
         'studio/saveDocBlocks'(workId: string, edit: DocEdit, signal?: AbortSignal): Promise<RemoteResult<CommitResult>>;
         'studio/saveDocStructure'(workId: string, opId: string, epoch: number, baseDocRevision: number, blocks: DocBlock[], signal?: AbortSignal): Promise<RemoteResult<CommitResult>>;

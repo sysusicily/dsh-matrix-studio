@@ -15,6 +15,7 @@ import {
   replaceTableCol, replaceTableRow, sanitizeFragment, scopeBlockHtmlStyles, spliceTextAsInlineHtml,
   validateBody, validateDocHtml, validateSelection, verifyNonAdjustedPreserved,
 } from '../shared/doc-sanitize.js'
+import { prepareImportedHtml } from '../shared/doc-import.js'
 import { assertWorkId, newWork, parseWork, withSession, withTitle, WorkStoreError, type Work, type WorkFileError } from '../shared/work.js'
 import { DocAssets } from './doc-assets.js'
 
@@ -317,6 +318,48 @@ export class DocStore {
     return this.initialize(sessionId ? withSession(work, sessionId) : work, opId)
   }
 
+  /**
+   * Save an imported HTML page as a new document.
+   * The same `opId` retries the same work. The original file or URL is not kept.
+   */
+  async importDocWork(opId: string, title: string, html: string, sessionId?: string) {
+    check(typeof title === 'string' && typeof html === 'string')
+    if (!channelCreatable('doc')) throw new WorkStoreError('domain-disabled')
+    const bodies = this.importedBodies(html)
+    const id = `doc-${digest(key(opId))}`
+    const work = withTitle(newWork('doc', id), title)
+    const stamp = new Date().toISOString()
+    const from: DocDocument = {
+      schemaVersion: 1, workId: id, format: 'html', lang: 'zh-CN', epoch: 1, revision: 1, updatedAt: stamp,
+      blocks: bodies.map(body => ({ ...body, id: docId(), revision: 1, author: 'import', updatedAt: stamp })),
+    }
+    return this.initialize(sessionId ? withSession(work, sessionId) : work, opId, from, 'import')
+  }
+
+  private importedBodies(html: string): Body[] {
+    let prepared: { html: string }
+    try {
+      prepared = prepareImportedHtml(html)
+    } catch (error) {
+      throw this.importFailure(error)
+    }
+    let bodies: Body[]
+    try {
+      bodies = parseHtml(prepared.html).map(body => validateBody(structuredClone(body)))
+    } catch (error) {
+      throw this.importFailure(error)
+    }
+    if (bodies.length === 0) throw new WorkStoreError('empty')
+    return bodies
+  }
+
+  private importFailure(error: unknown): WorkStoreError {
+    if (error instanceof WorkStoreError) return error
+    const message = error instanceof Error ? error.message : ''
+    if (message === 'too-large' || message === 'empty' || message === 'invalid') return new WorkStoreError(message)
+    return new WorkStoreError('invalid')
+  }
+
   async copyDocWork(id: string, sessionId?: string): Promise<Work> {
     if (!channelCreatable('doc')) throw new WorkStoreError('domain-disabled')
     return this.access(id, async work => {
@@ -327,7 +370,7 @@ export class DocStore {
     })
   }
 
-  private async initialize(work: Work, opId: string, from?: DocDocument) {
+  private async initialize(work: Work, opId: string, from?: DocDocument, origin: 'copy' | 'import' = 'copy') {
     const id = work.id
     const requestHash = digest(JSON.stringify(work))
     return this.exclusive(id, async () => {
@@ -363,7 +406,7 @@ export class DocStore {
         blocks: rebuild(from?.blocks.map(bodyOf) ?? [], author, updatedAt), updatedAt,
       }
       const head: Head = { schemaVersion: 1, workId: id, revision: 0, epoch: 1, history: [], unchanged: [], retired: [], assets: [] }
-      await this.append(work, head, document, { opId, requestHash, revision: 1 }, from ? 'copy' : 'create', author)
+      await this.append(work, head, document, { opId, requestHash, revision: 1 }, from ? origin : 'create', author)
       work.updatedAt = updatedAt
       await atomic(this.workFile(id), JSON.stringify(work))
       await rm(intent, { force: true })

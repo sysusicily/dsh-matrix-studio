@@ -1,5 +1,5 @@
-import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
-import { docId, type DocFormat } from '../shared/doc.js'
+import { useEffect, useLayoutEffect, useRef, useState, type DragEvent, type FormEvent, type ReactNode } from 'react'
+import { DOC_BYTES, docId, fits, type DocFormat } from '../shared/doc.js'
 import { validDocTitle, WORK_TITLE_MAX, type Work } from '../shared/work.js'
 import type { StudioApi } from './api.js'
 import type { WorkControls } from './Studio.js'
@@ -121,6 +121,213 @@ export function NewDocDialog({ t, api, works, onCancel, onCreated }: {
           <button type="button" onClick={onCancel} disabled={busy}>{t('cancelEdit')}</button>
           <button type="submit" className="dsh-matrix-studio-primary" disabled={busy || !valid || !enabled}>
             {t(busy ? 'docCreating' : 'docCreate')}
+          </button>
+        </footer>
+      </form>
+    </dialog>
+  )
+}
+
+function clipTitle(value: string): string {
+  const clean = value.replace(/\p{Cc}/gu, '').trim()
+  const chars = Array.from(new Intl.Segmenter().segment(clean), part => part.segment)
+  return chars.slice(0, WORK_TITLE_MAX).join('')
+}
+
+function fileTitle(name: string): string {
+  return clipTitle(name.replace(/\.[^.]+$/, ''))
+}
+
+function httpUrl(value: string): string | undefined {
+  try {
+    const url = new URL(value.trim())
+    if ((url.protocol !== 'http:' && url.protocol !== 'https:') || url.username || url.password) return
+    return url.toString()
+  } catch {
+    return
+  }
+}
+
+function openFailure(error: unknown): StudioKey {
+  const message = error instanceof Error ? error.message : ''
+  if (message.includes('too-large')) return 'docOpenTooLarge'
+  if (message.includes('network')) return 'docOpenNetwork'
+  if (message.includes('empty')) return 'docOpenEmpty'
+  if (message.includes('invalid')) return 'docOpenNotHtml'
+  return 'docOpenFailed'
+}
+
+function phaseTwoFile(name: string): boolean {
+  const lower = name.toLowerCase()
+  return ['.doc', '.docx', '.ppt', '.pptx'].some(ext => lower.endsWith(ext))
+}
+
+export function OpenDocDialog({ t, api, works, onCancel, onOpened }: {
+  t: Translate; api: StudioApi; works: Work[]; onCancel: () => void; onOpened: (work: Work) => void
+}): ReactNode {
+  const dialog = useRef<HTMLDialogElement>(null)
+  const picker = useRef<HTMLInputElement>(null)
+  const [mode, setMode] = useState<'file' | 'link'>('file')
+  const [file, setFile] = useState<File>()
+  const [over, setOver] = useState(false)
+  const [link, setLink] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [failed, setFailed] = useState<StudioKey>()
+  const sending = useRef(false)
+  const composing = useRef(false)
+  const attempt = useRef<{ key: string; title: string; opId: string; sessionId?: string } | undefined>(undefined)
+  const url = httpUrl(link)
+  const ready = mode === 'file' ? file !== undefined : url !== undefined
+
+  useLayoutEffect(() => {
+    const node = dialog.current!
+    node.showModal()
+    return () => node.close()
+  }, [])
+
+  function chooseFile(next: File | undefined): void {
+    setFailed(undefined)
+    if (next === undefined) {
+      setFile(undefined)
+      return
+    }
+    if (phaseTwoFile(next.name)) {
+      setFile(undefined)
+      setFailed('docOpenType')
+      return
+    }
+    const lower = next.name.toLowerCase()
+    if (!lower.endsWith('.html') && !lower.endsWith('.htm')) {
+      setFile(undefined)
+      setFailed('docOpenNotHtml')
+      return
+    }
+    if (next.size > DOC_BYTES) {
+      setFile(undefined)
+      setFailed('docOpenTooLarge')
+      return
+    }
+    setFile(next)
+  }
+
+  async function submit(event: FormEvent): Promise<void> {
+    event.preventDefault()
+    if (sending.current || composing.current || !ready) return
+    sending.current = true
+    setBusy(true)
+    setFailed(undefined)
+    try {
+      let html: string
+      let baseTitle: string
+      let sourceKey: string
+      if (mode === 'file') {
+        const chosen = file
+        if (chosen === undefined) {
+          sending.current = false
+          setBusy(false)
+          return
+        }
+        html = await chosen.text()
+        if (!fits(html, DOC_BYTES)) throw Error('too-large')
+        baseTitle = fileTitle(chosen.name)
+        sourceKey = `file:${chosen.name}:${chosen.size}:${chosen.lastModified}`
+      } else {
+        if (url === undefined) {
+          sending.current = false
+          setBusy(false)
+          return
+        }
+        const fetched = await api.fetchDocHtml(url)
+        html = fetched.html
+        baseTitle = fetched.title
+        sourceKey = `link:${url}`
+      }
+      const name = uniqueTitle(clipTitle(baseTitle) || t('docUntitled'), works)
+      if (attempt.current?.key !== sourceKey || attempt.current.title !== name) {
+        const sessionId = await api.createSession?.().catch(() => undefined)
+        attempt.current = { key: sourceKey, title: name, opId: docId(), sessionId }
+      }
+      const { opId, sessionId } = attempt.current
+      const { work, document } = await api.importDocWork(opId, name, html, sessionId)
+      onOpened({ ...work, updatedAt: document.updatedAt })
+    } catch (error) {
+      sending.current = false
+      setFailed(openFailure(error))
+      setBusy(false)
+    }
+  }
+
+  return (
+    <dialog className="ms-new-doc" ref={dialog} aria-label={t('docOpen')}
+      onCancel={event => { event.preventDefault(); if (!sending.current) onCancel() }}
+      onKeyDown={event => {
+        if (event.key === 'Enter' && (composing.current || event.nativeEvent.isComposing || event.keyCode === 229)) event.preventDefault()
+        if (event.key === 'Escape' && !event.nativeEvent.isComposing && !sending.current) {
+          event.preventDefault()
+          onCancel()
+        }
+      }}>
+      <form onSubmit={submit}>
+        <h2>{t('docOpen')}</h2>
+        <fieldset>
+          <legend>{t('docOpenSource')}</legend>
+          <div className="ms-doc-formats">
+            <label data-format="html-file" data-active={mode === 'file'}>
+              <input type="radio" name="open-source" checked={mode === 'file'} disabled={busy} onChange={() => setMode('file')} />
+              <span>{t('docOpenFile')}{mode === 'file' && ' ✓'}
+                <small>{t('docOpenFileHint')}</small>
+              </span>
+            </label>
+            <label data-format="html-link" data-active={mode === 'link'}>
+              <input type="radio" name="open-source" checked={mode === 'link'} disabled={busy} onChange={() => setMode('link')} />
+              <span>{t('docOpenLink')}{mode === 'link' && ' ✓'}
+                <small>{t('docOpenLinkHint')}</small>
+              </span>
+            </label>
+            <label data-format="docx">
+              <input type="radio" name="open-source" disabled readOnly />
+              <span>{t('docWord')}<small>{t('wordFormatSoon')}</small></span>
+            </label>
+            <label data-format="pptx">
+              <input type="radio" name="open-source" disabled readOnly />
+              <span>{t('docPpt')}<small>{t('pptFormatSoon')}</small></span>
+            </label>
+          </div>
+        </fieldset>
+        {mode === 'file' ? (
+          <div className="ms-open-file-slot"
+            onDragEnter={event => { event.preventDefault(); if (!busy) setOver(true) }}
+            onDragOver={event => { event.preventDefault(); if (!busy) setOver(true) }}
+            onDragLeave={event => { if (!event.currentTarget.contains(event.relatedTarget as Node)) setOver(false) }}
+            onDrop={(event: DragEvent<HTMLDivElement>) => {
+              event.preventDefault()
+              setOver(false)
+              if (!busy) chooseFile(event.dataTransfer.files[0])
+            }}>
+            <input hidden type="file" accept=".html,.htm,text/html" ref={picker} aria-label={t('docOpenChoose')}
+              onChange={event => { chooseFile(event.target.files?.[0]); event.target.value = '' }} />
+            <button type="button" className="ms-open-file" data-chosen={file ? 'true' : 'false'} data-over={over ? 'true' : 'false'}
+              disabled={busy} onClick={() => picker.current?.click()}>
+              <span className="ms-open-file-mark" aria-hidden="true"><Glyph name="file" size={18} /></span>
+              <span className="ms-open-file-copy">
+                <strong title={file?.name}>{file?.name ?? t('docOpenChoose')}</strong>
+                <small>{file ? t('docHtml') : t('docOpenDrop')}</small>
+              </span>
+              {file ? <span className="ms-open-file-action">{t('docOpenReplace')}</span> : null}
+            </button>
+          </div>
+        ) : (
+          <label>{t('docOpenLink')}
+            <input value={link} disabled={busy} placeholder={t('docOpenLinkPlaceholder')} inputMode="url"
+              onChange={event => { setLink(event.target.value); setFailed(undefined) }}
+              onCompositionStart={() => { composing.current = true }} onCompositionEnd={() => { composing.current = false }} />
+          </label>
+        )}
+        {failed !== undefined && <p role="alert">{t(failed)}</p>}
+        <footer>
+          <button type="button" onClick={onCancel} disabled={busy}>{t('cancelEdit')}</button>
+          <button type="submit" className="dsh-matrix-studio-primary" disabled={busy || !ready}>
+            {t(busy ? 'docOpening' : 'docOpenAction')}
           </button>
         </footer>
       </form>
@@ -252,6 +459,30 @@ const styles = `
 .ms-new-doc::backdrop { background:rgb(0 0 0 / .35) }
 .ms-new-doc form { display:grid; padding:22px 22px 0; gap:16px }
 .ms-new-doc input:not([type=radio]) { display:block; width:100%; margin-top:6px }
+.ms-new-doc input[type=file] { display:none }
+.ms-open-file-slot { min-width:0 }
+.dsh-matrix-studio button.ms-open-file {
+  display:flex; align-items:center; justify-content:flex-start; gap:12px;
+  width:100%; min-height:68px; padding:12px 14px; text-align:left;
+  border:1px dashed var(--ms-card-line-strong, var(--ms-line)); border-radius:12px;
+  background:var(--ms-surface, color-mix(in srgb, var(--dsw-alias-label-primary) 3%, transparent));
+  font-weight:500;
+}
+.dsh-matrix-studio button.ms-open-file[data-chosen=true] {
+  border-style:solid; background:var(--dsw-alias-bg-base);
+}
+.dsh-matrix-studio button.ms-open-file[data-over=true],
+.dsh-matrix-studio button.ms-open-file:hover:not(:disabled) {
+  border-color:var(--dsw-alias-link); border-style:solid; background:var(--ms-accent-soft);
+}
+.ms-open-file-mark {
+  display:grid; place-items:center; flex:none; width:36px; height:36px; border-radius:10px;
+  color:var(--dsw-alias-link); background:var(--ms-accent-soft);
+}
+.ms-open-file-copy { display:flex; flex-direction:column; gap:2px; min-width:0; flex:1 }
+.ms-open-file-copy strong { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:620 }
+.ms-open-file-copy small { font-size:12px; color:var(--dsw-alias-label-secondary) }
+.ms-open-file-action { flex:none; color:var(--dsw-alias-link); font-size:13px; font-weight:620 }
 .ms-new-doc fieldset { margin:0; padding:0; border:0; min-width:0 }
 .ms-doc-formats { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; margin-top:6px }
 .ms-doc-formats label { display:flex; align-items:center; gap:8px; padding:12px 8px; border:1px solid var(--ms-line); border-radius:10px }

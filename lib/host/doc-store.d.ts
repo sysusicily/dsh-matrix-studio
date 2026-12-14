@@ -31,6 +31,16 @@ export declare class DocStore {
         work: Work;
         document: DocDocument;
     }>;
+    /**
+     * Save an imported HTML page as a new document.
+     * The same `opId` retries the same work. The original file or URL is not kept.
+     */
+    importDocWork(opId: string, title: string, html: string, sessionId?: string): Promise<{
+        work: Work;
+        document: DocDocument;
+    }>;
+    private importedBodies;
+    private importFailure;
     copyDocWork(id: string, sessionId?: string): Promise<Work>;
     private initialize;
     recover(): Promise<WorkFileError[]>;

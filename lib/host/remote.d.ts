@@ -39,6 +39,16 @@ export declare class StudioRemote extends TypertRemoteService {
         work: Work;
         document: DocDocument;
     }>;
+    /** Download an HTML page. The shell imports the returned markup as a new work. */
+    fetchDocHtml(url: string): Promise<{
+        html: string;
+        title: string;
+    }>;
+    /** Save HTML the shell already holds — a local file, or a page just fetched — as a new document. */
+    importDocWork(opId: string, title: string, html: string, sessionId: string): Promise<{
+        work: Work;
+        document: DocDocument;
+    }>;
     readDoc(workId: string): Promise<DocDocument>;
     saveDocBlocks(workId: string, edit: DocEdit): Promise<CommitResult>;
     saveDocStructure(workId: string, opId: string, epoch: number, baseDocRevision: number, blocks: DocBlock[]): Promise<CommitResult>;

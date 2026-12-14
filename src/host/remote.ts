@@ -37,6 +37,7 @@ import type { StyleCertificate, StyleProbeResult } from '../shared/style-certifi
 import { createFetchHttp } from '../modules/media/channels/wx/http.js'
 import { accountDirectoryFor } from './wx-directory.js'
 import { registerPatchTool, tryOpenSession } from './session.js'
+import { fetchHtmlDocument } from './doc-fetch.js'
 import { readWork, saveWork, WorkStore } from './store.js'
 import { DocTransfer } from './doc-transfer.js'
 import { turnFromPayload, unavailableTurn } from './turn.js'
@@ -207,6 +208,18 @@ export class StudioRemote extends TypertRemoteService {
   @Remote
   async createDocWork(opId: string, format: DocFormat, title: string, sessionId: string): Promise<{ work: Work; document: DocDocument }> {
     return this.store.docs.createDocWork(opId, format, title, usableSessionId(sessionId))
+  }
+
+  /** Download an HTML page. The shell imports the returned markup as a new work. */
+  @Remote
+  async fetchDocHtml(url: string): Promise<{ html: string; title: string }> {
+    return fetchHtmlDocument(url)
+  }
+
+  /** Save HTML the shell already holds — a local file, or a page just fetched — as a new document. */
+  @Remote
+  async importDocWork(opId: string, title: string, html: string, sessionId: string): Promise<{ work: Work; document: DocDocument }> {
+    return this.store.docs.importDocWork(opId, title, html, usableSessionId(sessionId))
   }
 
   @Remote

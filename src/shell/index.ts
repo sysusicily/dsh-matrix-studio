@@ -139,6 +139,8 @@ export async function apply(ctx: Context): Promise<void> {
       getDocAsset: (workId, assetId) => unwrap(studioCtx.remote.studio.getDocAsset(workId, assetId)),
       listDocFormats: () => unwrap(studioCtx.remote.studio.listDocFormats()),
       createDocWork: (opId, format, title, sessionId) => unwrap(studioCtx.remote.studio.createDocWork(opId, format, title, sessionId ?? '')),
+      fetchDocHtml: url => unwrap(studioCtx.remote.studio.fetchDocHtml(url)),
+      importDocWork: (opId, title, html, sessionId) => unwrap(studioCtx.remote.studio.importDocWork(opId, title, html, sessionId ?? '')),
       readDoc: (workId) => unwrap(studioCtx.remote.studio.readDoc(workId)),
       saveDocBlocks: (workId, edit) => unwrap(studioCtx.remote.studio.saveDocBlocks(workId, edit)),
       saveDocStructure: (workId, opId, epoch, baseDocRevision, blocks) => unwrap(studioCtx.remote.studio.saveDocStructure(workId, opId, epoch, baseDocRevision, blocks)),

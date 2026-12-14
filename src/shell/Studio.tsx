@@ -19,7 +19,7 @@ import type { ToolStatusReport } from '../shared/tool-status.js'
 import type { StudioApi } from './api.js'
 import { BoardPage } from './board.js'
 import { DocCanvas } from './doc-canvas.js'
-import { DocList, NewDocDialog } from './doc-list.js'
+import { DocList, NewDocDialog, OpenDocDialog } from './doc-list.js'
 import { BriefCard, turnPrompt } from './brief.js'
 import { SourcesPage } from './sources.js'
 import { CreationCanvas, type CoverUpload, type PublishControls } from './canvas.js'
@@ -151,7 +151,7 @@ export function StudioMain(injected: StudioInjected): ReactNode {
       get openPlugins() { return latest.current.openPlugins },
     }),
     [
-      injected.rebindDocSession, injected.listDocFormats, injected.createDocWork, injected.readDoc, injected.saveDocBlocks, injected.saveDocStructure,
+      injected.rebindDocSession, injected.listDocFormats, injected.createDocWork, injected.fetchDocHtml, injected.importDocWork, injected.readDoc, injected.saveDocBlocks, injected.saveDocStructure,
       injected.prepareDocTurn, injected.cancelDocTurn, injected.importDocImage, injected.getDocAsset, injected.getDocThumbnail, injected.prepareDocImages,
       injected.applyDocPatch, injected.adoptDoc, injected.listDocVersions, injected.getDocVersion, injected.restoreDocVersion, injected.exportDoc,
       listWorks, createWork, createSession, ensureSession, addEvidence, saveBrief, adoptVersion, listVersions, getVersion, copyWork,
@@ -194,6 +194,7 @@ export function Studio({ t, api, host, width, entries, renderChat }: StudioProps
   const [loadFailed, setLoadFailed] = useState(false)
   const [reload, setReload] = useState(0)
   const [newDoc, setNewDoc] = useState(false)
+  const [openDoc, setOpenDoc] = useState(false)
   const [freshDocId, setFreshDocId] = useState<string>()
   const [selectedId, setSelectedId] = useState<string | undefined>(restored.selectedId)
   const [notice, setNotice] = useState<string | undefined>(undefined)
@@ -829,6 +830,8 @@ export function Studio({ t, api, host, width, entries, renderChat }: StudioProps
             onBack={closeCanvas}
             onCreate={() => { void create() }}
             createLabel={channel === 'doc' ? t('docNew') : channel === 'wx' && rosterReady && wxAccounts.length === 0 ? t('addAccount') : undefined}
+            onOpen={channel === 'doc' ? () => { setNotice(undefined); setOpenDoc(true) } : undefined}
+            openLabel={channel === 'doc' ? t('docOpen') : undefined}
             createBusy={creating}
             accounts={channel === 'wx' ? wxAccounts : undefined}
             accountId={wxAccountId}
@@ -842,6 +845,15 @@ export function Studio({ t, api, host, width, entries, renderChat }: StudioProps
             <NewDocDialog t={t} api={api} works={visible} onCancel={() => setNewDoc(false)}
               onCreated={work => {
                 setNewDoc(false)
+                setWorks(current => [work, ...current.filter(item => item.id !== work.id)])
+                openCanvas(work.id)
+                setFreshDocId(work.id)
+              }} />
+          ) : null}
+          {channel === 'doc' && openDoc ? (
+            <OpenDocDialog t={t} api={api} works={visible} onCancel={() => setOpenDoc(false)}
+              onOpened={work => {
+                setOpenDoc(false)
                 setWorks(current => [work, ...current.filter(item => item.id !== work.id)])
                 openCanvas(work.id)
                 setFreshDocId(work.id)
@@ -1123,7 +1135,7 @@ function Caret({
 }
 
 function WorkspaceHeader({
-  t, path, page, canvas, enabled, onBack, onCreate, createLabel, createBusy, accounts, accountId, menuOpen, onToggleMenu, onAccount, onAddAccount, offerAdd,
+  t, path, page, canvas, enabled, onBack, onCreate, createLabel, createBusy, onOpen, openLabel, accounts, accountId, menuOpen, onToggleMenu, onAccount, onAddAccount, offerAdd,
 }: {
   t: Translate
   path: string[]
@@ -1134,6 +1146,8 @@ function WorkspaceHeader({
   onCreate: () => void
   createLabel?: string
   createBusy?: boolean
+  onOpen?: () => void
+  openLabel?: string
   accounts?: readonly WxAccountSummary[]
   accountId?: string
   menuOpen: boolean
@@ -1194,17 +1208,25 @@ function WorkspaceHeader({
         </button>
       ) : null}
       {enabled && page === 'create' && !canvas ? (
-        <button
-          type="button"
-          className="dsh-matrix-studio-primary dsh-matrix-studio-head-new"
-          data-action="new-work"
-          disabled={createBusy === true}
-          aria-busy={createBusy === true}
-          onClick={onCreate}
-        >
-          <Glyph name="plus" />
-          {createBusy === true ? t('workCreating') : createLabel ?? t('newWork')}
-        </button>
+        <div className="dsh-matrix-studio-head-actions">
+          {onOpen !== undefined && openLabel !== undefined ? (
+            <button type="button" className="dsh-matrix-studio-head-open" data-action="open-work" onClick={onOpen}>
+              <Glyph name="file" size={14} />
+              {openLabel}
+            </button>
+          ) : null}
+          <button
+            type="button"
+            className="dsh-matrix-studio-primary dsh-matrix-studio-head-new"
+            data-action="new-work"
+            disabled={createBusy === true}
+            aria-busy={createBusy === true}
+            onClick={onCreate}
+          >
+            <Glyph name="plus" />
+            {createBusy === true ? t('workCreating') : createLabel ?? t('newWork')}
+          </button>
+        </div>
       ) : null}
     </header>
   )

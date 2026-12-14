@@ -49,6 +49,10 @@ async function mount(works: Work[] = [], listWorks = vi.fn(async () => ({ works,
     createDocWork: vi.fn(async (_opId, _format, title, sessionId) => ({
       work: { ...newWork('doc', 'new-doc', title), sessionId }, document: { updatedAt: new Date().toISOString() },
     })),
+    fetchDocHtml: vi.fn(async () => ({ html: '<p>链接正文</p>', title: '链接标题' })),
+    importDocWork: vi.fn(async (_opId, title, _html, sessionId) => ({
+      work: { ...newWork('doc', 'opened-doc', title), sessionId }, document: { updatedAt: '2099-03-01T00:00:00Z' },
+    })),
     callAdapter: vi.fn(async () => ({})),
   }
   root = createRoot(document.body.appendChild(document.createElement('div')))
@@ -174,5 +178,55 @@ describe('office document entry', () => {
     expect(api.createSession).toHaveBeenCalledTimes(1)
     expect(api.createDocWork).toHaveBeenCalledWith(expect.any(String), 'html', zh.docUntitled, undefined)
     expect(button('未命名文档 / 返回')).toBeTruthy()
+  })
+
+  it('opens a local HTML file or a page link into a new conversation, and leaves Word for later', async () => {
+    const api = await mount()
+    const actions = document.querySelector('.dsh-matrix-studio-head-actions')!
+    expect(actions.textContent).toContain(zh.docOpen)
+    expect(actions.textContent).toContain(zh.docNew)
+    await click(zh.docOpen)
+    expect(document.querySelectorAll('dialog input[type=radio]:disabled')).toHaveLength(2)
+    expect(document.body.textContent).toContain(zh.wordFormatSoon)
+    expect(document.body.textContent).toContain(zh.pptFormatSoon)
+
+    const picker = document.querySelector<HTMLInputElement>('input[type=file]')!
+    const office = new File(['nope'], '周报.docx', { type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' })
+    await act(async () => {
+      Object.defineProperty(picker, 'files', { configurable: true, value: { 0: office, length: 1, item: () => office } })
+      picker.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(document.querySelector('dialog [role=alert]')?.textContent).toContain(zh.docOpenType)
+    expect(api.createSession).not.toHaveBeenCalled()
+
+    const html = '<!DOCTYPE html><html><head><title>忽略</title><script>bad()</script></head><body><p>正文</p></body></html>'
+    const page = new File([html], '周报.html', { type: 'text/html' })
+    await act(async () => {
+      Object.defineProperty(picker, 'files', { configurable: true, value: { 0: page, length: 1, item: () => page } })
+      picker.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    const slot = document.querySelector('button.ms-open-file')!
+    expect(slot.textContent).toContain('周报.html')
+    expect(slot.textContent).toContain(zh.docOpenReplace)
+    expect(document.querySelector('label[data-format=html-file] small')?.textContent).toBe(zh.docOpenFileHint)
+    api.importDocWork.mockRejectedValueOnce(new Error('retry'))
+    await click(zh.docOpenAction)
+    expect(document.querySelector('dialog [role=alert]')).toBeTruthy()
+    await click(zh.docOpenAction)
+    expect(api.importDocWork.mock.calls[1]).toEqual(api.importDocWork.mock.calls[0])
+    expect(api.importDocWork).toHaveBeenCalledWith(expect.any(String), '周报', html, 'test-session')
+    expect(api.createSession).toHaveBeenCalledTimes(1)
+    expect(api.fetchDocHtml).not.toHaveBeenCalled()
+    expect(button('周报 / 返回').dataset.focus).toBe('true')
+    await click('周报 / 返回')
+
+    await click(zh.docOpen)
+    const link = document.querySelector<HTMLInputElement>('label[data-format=html-link] input')!
+    await act(async () => { link.click() })
+    await input('dialog input:not([type=radio]):not([type=file])', 'https://example.com/notes.html')
+    await click(zh.docOpenAction)
+    expect(api.fetchDocHtml).toHaveBeenCalledWith('https://example.com/notes.html')
+    expect(api.importDocWork).toHaveBeenLastCalledWith(expect.any(String), '链接标题', '<p>链接正文</p>', 'test-session')
+    expect(button('链接标题 / 返回')).toBeTruthy()
   })
 })

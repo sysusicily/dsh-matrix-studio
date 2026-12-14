@@ -16,6 +16,10 @@ export interface StudioApi {
   getDocAsset(workId: string, assetId: string): Promise<DocAsset>
   listDocFormats(): Promise<{ id: DocFormat; available: boolean; disabledReasonKey: string }[]>
   createDocWork(opId: string, format: DocFormat, title: string, sessionId?: string): Promise<{ work: Work; document: DocDocument }>
+  /** Fetch one http(s) HTML page. The shell then imports `html` as a new work. */
+  fetchDocHtml(url: string): Promise<{ html: string; title: string }>
+  /** Save a local HTML file, or a page just fetched, as a new document bound to a new conversation. */
+  importDocWork(opId: string, title: string, html: string, sessionId?: string): Promise<{ work: Work; document: DocDocument }>
   readDoc(workId: string): Promise<DocDocument>
   saveDocBlocks(workId: string, edit: DocEdit): Promise<CommitResult>
   saveDocStructure(workId: string, opId: string, epoch: number, baseDocRevision: number, blocks: DocBlock[]): Promise<CommitResult>

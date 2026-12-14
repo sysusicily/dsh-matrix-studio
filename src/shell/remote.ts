@@ -36,6 +36,8 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
     'studio/getDocAsset'(workId: string, assetId: string, signal?: AbortSignal): Promise<RemoteResult<DocAsset>>
     'studio/listDocFormats'(signal?: AbortSignal): Promise<RemoteResult<{ id: DocFormat; available: boolean; disabledReasonKey: string }[]>>
     'studio/createDocWork'(opId: string, format: DocFormat, title: string, sessionId: string, signal?: AbortSignal): Promise<RemoteResult<{ work: Work; document: DocDocument }>>
+    'studio/fetchDocHtml'(url: string, signal?: AbortSignal): Promise<RemoteResult<{ html: string; title: string }>>
+    'studio/importDocWork'(opId: string, title: string, html: string, sessionId: string, signal?: AbortSignal): Promise<RemoteResult<{ work: Work; document: DocDocument }>>
     'studio/readDoc'(workId: string, signal?: AbortSignal): Promise<RemoteResult<DocDocument>>
     'studio/saveDocBlocks'(workId: string, edit: DocEdit, signal?: AbortSignal): Promise<RemoteResult<CommitResult>>
     'studio/saveDocStructure'(workId: string, opId: string, epoch: number, baseDocRevision: number, blocks: DocBlock[], signal?: AbortSignal): Promise<RemoteResult<CommitResult>>
@@ -274,6 +276,31 @@ export const studioRemote: TypertRemoteContribution = {
       { name: 'opId', wire: 'opId', source: 'json', codec: stringCodec },
       { name: 'format', wire: 'format', source: 'json', codec: stringCodec },
       { name: 'title', wire: 'title', source: 'json', codec: stringCodec },
+      { name: 'sessionId', wire: 'sessionId', source: 'json', codec: stringCodec },
+    ],
+    cancellation: { parameter: 'signal' },
+    result: identity('dsh-matrix-studio#createDocWorkResult'),
+  }, {
+    id: 'dsh-matrix-studio#studio/fetchDocHtml',
+    service: 'studio',
+    namespace: 'studio',
+    method: 'fetchDocHtml',
+    invocation: { kind: 'direct' },
+    parameters: [
+      { name: 'url', wire: 'url', source: 'json', codec: stringCodec },
+    ],
+    cancellation: { parameter: 'signal' },
+    result: identity('dsh-matrix-studio#fetchDocHtmlResult'),
+  }, {
+    id: 'dsh-matrix-studio#studio/importDocWork',
+    service: 'studio',
+    namespace: 'studio',
+    method: 'importDocWork',
+    invocation: { kind: 'direct' },
+    parameters: [
+      { name: 'opId', wire: 'opId', source: 'json', codec: stringCodec },
+      { name: 'title', wire: 'title', source: 'json', codec: stringCodec },
+      { name: 'html', wire: 'html', source: 'json', codec: stringCodec },
       { name: 'sessionId', wire: 'sessionId', source: 'json', codec: stringCodec },
     ],
     cancellation: { parameter: 'signal' },
