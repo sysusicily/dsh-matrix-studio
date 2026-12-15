@@ -5,8 +5,8 @@
  * Turn an entry on, then run the existing build, to show it again.
  */
 export declare const moduleEntries: {
-    readonly media: true;
-    readonly stock: true;
+    readonly media: false;
+    readonly stock: false;
     readonly office: true;
     readonly commerce: false;
 };

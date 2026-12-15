@@ -5,8 +5,8 @@
  * Turn an entry on, then run the existing build, to show it again.
  */
 export const moduleEntries = {
-  media: true,
-  stock: true,
+  media: false,
+  stock: false,
   office: true,
   commerce: false,
 } as const
