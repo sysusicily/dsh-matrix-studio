@@ -1,6 +1,10 @@
 # 矩阵工坊 (Matrix Studio)
 
 <p align="center">
+  <strong>中文</strong> · <a href="./README.en.md">English</a>
+</p>
+
+<p align="center">
   <strong>面向 <a href="https://www.deepseek.com/download/">DeepSeek Harness</a> 的本地优先 AI 内容创作与文档协同工作台插件</strong>
 </p>
 
