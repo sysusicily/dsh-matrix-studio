@@ -10,6 +10,7 @@ import { apply } from '../src/host/index.ts'
 import { parseHtml } from '../src/shared/doc-sanitize.ts'
 import { registerChat } from '../src/shell/doc-chat-bridge.ts'
 import { DocCanvas } from '../src/shell/doc-canvas.tsx'
+import { documentHtml } from '../src/shell/doc-reader.tsx'
 import { selectRange } from '../src/shell/doc-selection.ts'
 import type { StudioApi } from '../src/shell/api.ts'
 import type { MirrorEntry } from '../src/shell/session-mirror.ts'
@@ -467,6 +468,66 @@ it('clears chat context by minting and rebinding a new session while preserving 
     expect(JSON.stringify(await remote.readDoc(work.id))).toContain('保留的正文')
   } finally {
     confirmSpy.mockRestore()
+    act(() => root.unmount())
+    container.remove()
+    await rm(profileDir, { recursive: true, force: true })
+  }
+})
+
+it('defaults to isolated interactive preview for imported script HTML, keeps sandbox without allow-same-origin, and preserves full HTML in source and browser open', async () => {
+  const profileDir = await mkdtemp(join(tmpdir(), 'doc-canvas-interactive-'))
+  const container = document.createElement('div')
+  document.body.append(container)
+  const root = createRoot(container)
+  try {
+    const ctx = new Context()
+    const remote = apply(ctx, { profileDir })
+    const interactiveHtml = `<!DOCTYPE html><html><head><title>箱算</title></head><body>`
+      + `<div id="price">—</div><div id="err" hidden>错误</div>`
+      + `<script>document.getElementById('price').textContent='¥6.05'</script></body></html>`
+    const { work, document: importedDoc } = await remote.importDocWork('open-interactive-ui', '箱算', interactiveHtml, 'session-int')
+    const api = Object.assign(remote, {
+      mirror: {
+        exists: () => true, retain: () => () => {}, prompt: vi.fn(async () => {}),
+        window: () => ({ entries: [], revision: 0, hasMore: false }),
+        subscribe: () => () => {},
+      },
+    }) as unknown as StudioApi
+    const read = vi.spyOn(api, 'readDoc')
+    await act(async () => {
+      root.render(<DocCanvas api={api} work={work} onBack={vi.fn()} onWork={vi.fn()} autoFocus={false} zh
+        renderChat={() => <div data-chat="native" />} />)
+    })
+    await act(async () => { await read.mock.results[0].value })
+
+    const tabButtons = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="tab"]'))
+    expect(tabButtons.map(el => el.textContent)).toEqual(['交互预览', '阅读', '源码'])
+    expect(tabButtons[0]?.getAttribute('aria-selected')).toBe('true')
+
+    const interactiveFrame = container.querySelector<HTMLIFrameElement>('[data-reader="interactive"] iframe.ms-doc-reader-frame')
+    expect(interactiveFrame).toBeTruthy()
+    const sandbox = interactiveFrame!.getAttribute('sandbox') ?? ''
+    expect(sandbox).toContain('allow-scripts')
+    expect(sandbox).not.toContain('allow-same-origin')
+    const srcDoc = interactiveFrame!.getAttribute('srcdoc') ?? ''
+    expect(srcDoc).toContain("document.getElementById('price').textContent='¥6.05'")
+    expect(srcDoc).toContain('ms-doc-zoom')
+
+    // Switch to Source tab and verify full raw HTML with script is displayed.
+    await act(async () => { tabButtons[2]!.click() })
+    expect(container.querySelector('.ms-doc-source')?.textContent).toBe(interactiveHtml)
+
+    // Switch to Read tab and verify scriptless reader frame stays sandboxed without allow-scripts.
+    await act(async () => { tabButtons[1]!.click() })
+    const readerFrame = container.querySelector<HTMLIFrameElement>('[data-reader="ready"] iframe.ms-doc-reader-frame')
+    expect(readerFrame).toBeTruthy()
+    expect(readerFrame!.getAttribute('sandbox') ?? '').not.toContain('allow-scripts')
+    expect(readerFrame!.getAttribute('sandbox') ?? '').toContain('allow-same-origin')
+
+    // Browser open / copy gets full interactive HTML; annotated reader path gets static HTML.
+    expect(await documentHtml(api, importedDoc, work.title)).toBe(interactiveHtml)
+    expect(await documentHtml(api, importedDoc, work.title, { annotate: true })).not.toContain('<script>')
+  } finally {
     act(() => root.unmount())
     container.remove()
     await rm(profileDir, { recursive: true, force: true })

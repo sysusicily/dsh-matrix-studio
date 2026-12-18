@@ -8,7 +8,7 @@ import { lastTurnScope, latestWrite, type LatestWrite } from './chat-proposals.j
 import { chatFor } from './doc-chat-bridge.js'
 import { selectionContext, selectionTurn } from './doc-context.js'
 import { committed, DocDraft } from './doc-draft.js'
-import { DocReader, documentHtml, openDocument, type DocReaderHandle, type LayoutIssue } from './doc-reader.js'
+import { DocInteractivePreview, DocReader, documentHtml, openDocument, type DocReaderHandle, type LayoutIssue } from './doc-reader.js'
 import {
   extractUserMessageMeta, inferAnchorKind, loadSentQuotes, mergeSentQuotes, quoteItemsOf, quoteKindMeta,
   recoverSentQuotesFromEntries, saveSentQuotes, SentQuotesOverlay,
@@ -146,7 +146,7 @@ function Workspace({ api, work, onBack, onWork, zh, beforeLeave, renderChat }: P
   const [attempt, retry] = useReducer(n => n + 1, 0)
   const [notice, setNotice] = useState('')
   const [view, setView] = useState(readDocView)
-  const [pane, setPane] = useState<'read' | 'source'>('read')
+  const [pane, setPane] = useState<'interactive' | 'read' | 'source'>('read')
   const [pickMode, setPickMode] = useState(false)
   const [layoutIssues, setLayoutIssues] = useState<LayoutIssue[]>([])
   const [title, setTitle] = useState<string>()
@@ -257,11 +257,18 @@ function Workspace({ api, work, onBack, onWork, zh, beforeLeave, renderChat }: P
     let alive = true
     setNotice('')
     api.readDoc(id).then(doc => {
-      if (alive) setDraft(new DocDraft(doc, api, redraw))
+      if (alive) {
+        setDraft(new DocDraft(doc, api, redraw))
+        if (doc.rawHtml !== undefined) setPane('interactive')
+      }
     }, err => { if (alive) fail(err) })
     return () => { alive = false }
   }, [api, id, attempt, fail])
   live.current = draft
+  const hasInteractive = draft?.current.rawHtml !== undefined
+  useEffect(() => {
+    if (!hasInteractive && pane === 'interactive') setPane('read')
+  }, [hasInteractive, pane])
   useEffect(() => { writeDocView(view) }, [view])
   useEffect(() => {
     if (draft === undefined) return
@@ -1053,8 +1060,9 @@ function Workspace({ api, work, onBack, onWork, zh, beforeLeave, renderChat }: P
       </div>
       <div className="ms-doc-head-tools">
         <div className="ms-doc-views" role="tablist" aria-label={t('视图', 'View')}>
+          {hasInteractive && <button role="tab" aria-selected={pane === 'interactive'} onClick={() => { setPickMode(false); setPane('interactive') }}>{t('交互预览', 'Interactive')}</button>}
           <button role="tab" aria-selected={pane === 'read'} onClick={() => setPane('read')}>{t('阅读', 'Read')}</button>
-          <button role="tab" aria-selected={pane === 'source'} onClick={() => setPane('source')}>{t('源码', 'Source')}</button>
+          <button role="tab" aria-selected={pane === 'source'} onClick={() => { setPickMode(false); setPane('source') }}>{t('源码', 'Source')}</button>
         </div>
         {pane === 'read' && (
           <button
@@ -1266,7 +1274,12 @@ function Workspace({ api, work, onBack, onWork, zh, beforeLeave, renderChat }: P
                 })}
         </aside>}
         {pane === 'source' && <Source doc={doc} title={work.title} zh={zh} />}
-        <div className="ms-doc-paper-pane" style={{ display: pane === 'source' ? 'none' : 'flex' }}>
+        {doc.rawHtml !== undefined && (
+          <div className="ms-doc-paper-pane" style={{ display: pane === 'interactive' ? 'flex' : 'none' }}>
+            <DocInteractivePreview html={doc.rawHtml} title={work.title} zh={zh} zoom={view.zoom} />
+          </div>
+        )}
+        <div className="ms-doc-paper-pane" style={{ display: pane === 'read' ? 'flex' : 'none' }}>
           <DocReader ref={reader} api={api} doc={doc} title={work.title} zh={zh} zoom={view.zoom}
             pickMode={pickMode} onPickModeChange={setPickMode} onLayoutIssue={setLayoutIssues}
             ranges={refs?.ranges ?? ranges} images={refs?.images ?? images} onAppend={append}
@@ -1296,6 +1309,9 @@ function Workspace({ api, work, onBack, onWork, zh, beforeLeave, renderChat }: P
 }
 
 function Source({ doc, title, zh }: { doc: DocDocument; title: string; zh: boolean }) {
+  if (doc.rawHtml !== undefined) {
+    return <pre className="ms-doc-source">{doc.rawHtml}</pre>
+  }
   try {
     const html = renderDocument(doc, title, key => `blob:managed/${key}.webp`)
     return <pre className="ms-doc-source">{html.replaceAll('<img src="blob:managed/', '<img src="../assets/')}</pre>

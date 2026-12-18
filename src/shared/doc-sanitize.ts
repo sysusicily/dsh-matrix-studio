@@ -656,7 +656,7 @@ const richBlock = new Set(('style svg dl dt dd figure figcaption details summary
  * design vocabulary in `doc-theme.ts`: it picks a component the stylesheet
  * already draws, never a rule the author wrote.
  */
-const globalAttrs = new Set('lang dir title role aria-label aria-hidden'.split(' '))
+const globalAttrs = new Set('lang dir title role aria-label aria-hidden hidden'.split(' '))
 const tagAttrs = new Map<string, Set<string>>([
   ['a', new Set('href rel target hreflang type'.split(' '))],
   ['ol', new Set('start reversed type'.split(' '))],

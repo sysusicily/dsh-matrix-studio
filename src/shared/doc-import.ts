@@ -42,6 +42,11 @@ function clipTitle(value: string): string {
   return chars.slice(0, WORK_TITLE_MAX).join('')
 }
 
+/** Whether an HTML source includes executable `<script>` tags. */
+export function hasInteractiveScript(raw: string): boolean {
+  return typeof raw === 'string' && /<\s*script(?:\s[^>]*)?>/i.test(raw)
+}
+
 /** Read a title and a storable fragment out of a local file or a fetched page. */
 export function prepareImportedHtml(raw: string): PreparedHtml {
   if (typeof raw !== 'string') throw Error('invalid')

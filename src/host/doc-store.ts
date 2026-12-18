@@ -6,7 +6,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { channelCreatable } from '../modules/index.js'
 import { docFormats } from '../modules/office/channels/doc/adapters.js'
 import {
-  docId, isDocId, parseProposal, selectionTargets, type Body, type CommitResult, type DocAsset, type DocAuthor,
+  DOC_BYTES, docId, fits, isDocId, parseProposal, selectionTargets, type Body, type CommitResult, type DocAsset, type DocAuthor,
   type DocBlock, type DocDocument, type DocEdit, type DocFormat, type DocVersion,
   type Proposal, type ReplaceEdit, type TurnContext,
 } from '../shared/doc.js'
@@ -15,7 +15,7 @@ import {
   replaceTableCol, replaceTableRow, sanitizeFragment, scopeBlockHtmlStyles, spliceTextAsInlineHtml,
   validateBody, validateDocHtml, validateSelection, verifyNonAdjustedPreserved,
 } from '../shared/doc-sanitize.js'
-import { prepareImportedHtml } from '../shared/doc-import.js'
+import { hasInteractiveScript, prepareImportedHtml } from '../shared/doc-import.js'
 import { assertWorkId, newWork, parseWork, withSession, withTitle, WorkStoreError, type Work, type WorkFileError } from '../shared/work.js'
 import { DocAssets } from './doc-assets.js'
 
@@ -113,7 +113,7 @@ type Head = {
 }
 type Snapshot = DocVersion & Operation & {
   schemaVersion: 1; workId: string; epoch: number; parent: string | null
-  blocks: DocBlock[]; order?: string[]
+  blocks: DocBlock[]; order?: string[]; rawHtml?: string | null
 }
 type Turn = { context?: TurnContext; expires: number }
 type Change = (doc: DocDocument, work: Work, head: Head) => Promise<DocBlock[]> | DocBlock[]
@@ -232,6 +232,7 @@ export class DocStore {
     while (first > 0 && !head.history[first].full) first--
     check(revision - first <= 20, 'io-error')
     let blocks: DocBlock[] = []
+    let rawHtml: string | undefined
     for (let i = first; i < revision; i++) {
       const item = head.history[i]
       const text = await readFile(`${this.version(work.id, item)}.json`, 'utf8')
@@ -247,12 +248,19 @@ export class DocStore {
           check(b, 'io-error')
           return b
         })
-      } else blocks = data.blocks
+        if (data.rawHtml === null) rawHtml = undefined
+        else if (data.rawHtml !== undefined) rawHtml = data.rawHtml
+      } else {
+        blocks = data.blocks
+        rawHtml = data.rawHtml ?? undefined
+      }
     }
     validateBlocks(blocks)
+    if (rawHtml !== undefined) check(typeof rawHtml === 'string' && fits(rawHtml, DOC_BYTES), 'io-error')
     const doc: DocDocument = {
       schemaVersion: 1, workId: work.id, format: 'html', lang: 'zh-CN',
       revision, epoch: entry.epoch, updatedAt: entry.updatedAt, blocks,
+      ...(rawHtml !== undefined && { rawHtml }),
     }
     const html = `${this.version(work.id, entry)}.html`
     if (!await exists(html)) await atomic(html, await this.project(doc, work.title))
@@ -260,6 +268,7 @@ export class DocStore {
   }
 
   private async project(doc: DocDocument, title: string, embed = false) {
+    if (doc.rawHtml !== undefined) return doc.rawHtml
     const urls = new Map<string, string>()
     const assets = this.assets(doc.workId)
     for (const assetId of extractManagedAssets(doc.blocks)) {
@@ -280,10 +289,16 @@ export class DocStore {
     const full = !old || doc.epoch !== old.epoch || (doc.revision - 1) % 20 === 0
     const prior = new Map(old?.blocks.map(b => [b.id, b]))
     const summary = { ...op, author, source, updatedAt: doc.updatedAt, epoch: doc.epoch }
+    const rawHtmlField = full
+      ? (doc.rawHtml !== undefined ? { rawHtml: doc.rawHtml } : {})
+      : doc.rawHtml === old?.rawHtml
+        ? {}
+        : { rawHtml: doc.rawHtml ?? null }
     const data: Snapshot = {
       ...summary, schemaVersion: 1, workId: work.id, parent: head.history.at(-1)?.hash ?? null,
       blocks: full ? doc.blocks : doc.blocks.filter(b => prior.get(b.id) !== b),
       ...(!full && { order: doc.blocks.map(b => b.id) }),
+      ...rawHtmlField,
     }
     const text = JSON.stringify(data)
     const hash = digest(text)
@@ -329,9 +344,11 @@ export class DocStore {
     const id = `doc-${digest(key(opId))}`
     const work = withTitle(newWork('doc', id), title)
     const stamp = new Date().toISOString()
+    const rawHtml = hasInteractiveScript(html) ? html.replace(/^\uFEFF/, '') : undefined
     const from: DocDocument = {
       schemaVersion: 1, workId: id, format: 'html', lang: 'zh-CN', epoch: 1, revision: 1, updatedAt: stamp,
       blocks: bodies.map(body => ({ ...body, id: docId(), revision: 1, author: 'import', updatedAt: stamp })),
+      ...(rawHtml !== undefined && { rawHtml }),
     }
     return this.initialize(sessionId ? withSession(work, sessionId) : work, opId, from, 'import')
   }
@@ -404,6 +421,7 @@ export class DocStore {
       const document: DocDocument = {
         schemaVersion: 1, workId: id, format: 'html', lang: 'zh-CN', epoch: 1, revision: 1,
         blocks: rebuild(from?.blocks.map(bodyOf) ?? [], author, updatedAt), updatedAt,
+        ...(from?.rawHtml !== undefined && { rawHtml: from.rawHtml }),
       }
       const head: Head = { schemaVersion: 1, workId: id, revision: 0, epoch: 1, history: [], unchanged: [], retired: [], assets: [] }
       await this.append(work, head, document, { opId, requestHash, revision: 1 }, from ? origin : 'create', author)
@@ -511,7 +529,7 @@ export class DocStore {
     source: string,
     payload: unknown,
     change: Change,
-    options: { requestId?: string; author?: DocAuthor; reset?: boolean } = {},
+    options: { requestId?: string; author?: DocAuthor; reset?: boolean; rawHtml?: () => string | undefined } = {},
   ): Promise<CommitResult> {
     const { requestId } = options
     // An answer is written from a conversation window that always holds the
@@ -540,9 +558,11 @@ export class DocStore {
         // every anchor held against the old words is void. A localized write keeps
         // the epoch, which is what lets a stale suggestion stay comparable.
         const reset = options.reset === true || source === 'restore' || source === 'document'
-        const same = reset
+        const blocksSame = reset
           ? isDeepStrictEqual(blocks.map(content), old.blocks.map(content))
           : isDeepStrictEqual(blocks, old.blocks)
+        const nextRawHtml = options.rawHtml ? options.rawHtml() : undefined
+        const same = options.rawHtml ? (blocksSame && nextRawHtml === old.rawHtml) : blocksSame
         const revision = same ? old.revision : old.revision + 1
         const op = { opId, requestHash, revision }
         let document = old
@@ -550,7 +570,15 @@ export class DocStore {
           head.unchanged.push(op)
           await this.publish(head)
         } else {
-          document = { ...old, revision, blocks, epoch: reset ? old.epoch + 1 : old.epoch, updatedAt: new Date().toISOString() }
+          const { rawHtml: _dropped, ...baseDoc } = old
+          document = {
+            ...baseDoc,
+            revision,
+            blocks,
+            epoch: reset ? old.epoch + 1 : old.epoch,
+            updatedAt: new Date().toISOString(),
+            ...(nextRawHtml !== undefined && { rawHtml: nextRawHtml }),
+          }
           const author = options.author ?? (requestId ? 'agent' : 'human')
           await this.append(work, head, document, op, source, author, old)
           await this.touch(work, document)
@@ -614,11 +642,13 @@ export class DocStore {
   }
 
   async restoreDocVersion(id: string, n: number, baseDocRevision: number, opId: string) {
+    let restoredRawHtml: string | undefined
     return this.commit(id, opId, 'restore', [n, baseDocRevision], async (doc, work, head) => {
       base(doc, doc.epoch, baseDocRevision)
       const saved = await this.snapshot(work, head, n)
+      restoredRawHtml = saved.rawHtml
       return rebuild(saved.blocks.map(bodyOf), 'human', new Date().toISOString())
-    })
+    }, { rawHtml: () => restoredRawHtml })
   }
 
   private consume(requestId: string) {

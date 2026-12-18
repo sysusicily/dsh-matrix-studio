@@ -9,7 +9,7 @@
  * text container (one paragraph, heading, cell, or inline-only box) can also
  * be rewritten by hand.
  */
-import React from 'react';
+import React, { type ReactNode } from 'react';
 import { type Anchor, type DocDocument, type ImageRef } from '../shared/doc.js';
 import type { StudioApi } from './api.js';
 import type { QuoteKind } from './doc-sent-quotes.js';
@@ -42,6 +42,20 @@ interface Props {
 export declare function documentHtml(api: StudioApi, doc: DocDocument, title: string, options?: {
     annotate?: boolean;
 }): Promise<string>;
+export declare function prepareInteractiveHtml(rawHtml: string): string;
+/**
+ * Isolated interactive preview for imported HTML pages that rely on `<script>`.
+ *
+ * Security boundary: `allow-scripts` is NEVER combined with `allow-same-origin`,
+ * so scripts execute inside a unique opaque origin and cannot access the host
+ * shell DOM, cookies, storage, or same-origin APIs.
+ */
+export declare function DocInteractivePreview({ html, title, zh, zoom, }: {
+    html: string;
+    title: string;
+    zh: boolean;
+    zoom?: number;
+}): ReactNode;
 /**
  * Open the page in a browser tab, the way an editor's “Open in browser” does.
  * The blob URL is kept alive long enough for the new tab to load it.

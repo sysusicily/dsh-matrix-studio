@@ -72,6 +72,12 @@ export interface DocDocument {
     epoch: number;
     blocks: DocBlock[];
     updatedAt: string;
+    /**
+     * Preserved original HTML when an imported page relies on `<script>` for
+     * rendering or interactivity. Shown only in an isolated `sandbox="allow-scripts"`
+     * preview (never with `allow-same-origin`) and preserved on export / browser open.
+     */
+    rawHtml?: string;
 }
 export type TableScope = 'cell' | 'row' | 'col' | 'table';
 export interface ElementLocator {

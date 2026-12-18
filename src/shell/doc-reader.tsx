@@ -9,7 +9,7 @@
  * text container (one paragraph, heading, cell, or inline-only box) can also
  * be rewritten by hand.
  */
-import React, { useCallback, useEffect, useImperativeHandle, useRef, useState, type ReactNode } from 'react'
+import React, { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type ReactNode } from 'react'
 import { docId, type Anchor, type DocDocument, type ElementLocator, type ImageRef, type TableScope } from '../shared/doc.js'
 import { extractManagedAssets, renderDocument } from '../shared/doc-sanitize.js'
 import type { StudioApi } from './api.js'
@@ -226,11 +226,75 @@ export async function documentHtml(
   title: string,
   options?: { annotate?: boolean },
 ): Promise<string> {
+  if (doc.rawHtml !== undefined && !options?.annotate) return doc.rawHtml
   const urls = new Map<string, string>()
   for (const assetId of extractManagedAssets(doc.blocks)) {
     urls.set(assetId, await api.getDocThumbnail(doc.workId, assetId).catch(() => ''))
   }
   return renderDocument(doc, title, id => urls.get(id) ?? '', options)
+}
+
+/**
+ * Minimal preview-only bootstrap injected into isolated `sandbox="allow-scripts"`
+ * interactive HTML previews:
+ * - Provides an in-memory `localStorage` / `sessionStorage` fallback when the
+ *   opaque sandbox origin denies Storage access.
+ * - Applies zoom updates sent from the parent shell via `postMessage` without
+ *   reloading the iframe and resetting user inputs.
+ */
+const INTERACTIVE_PREVIEW_SHIM = `<script>(function(){try{window.localStorage}catch(e){var m=function(){var s=Object.create(null);return{getItem:function(k){return Object.prototype.hasOwnProperty.call(s,k)?s[k]:null},setItem:function(k,v){s[String(k)]=String(v)},removeItem:function(k){delete s[k]},clear:function(){s=Object.create(null)},key:function(i){return Object.keys(s)[i]||null},get length(){return Object.keys(s).length}}};try{Object.defineProperty(window,'localStorage',{value:m(),configurable:true})}catch(_){}try{Object.defineProperty(window,'sessionStorage',{value:m(),configurable:true})}catch(_){}}window.addEventListener('message',function(e){if(e.source===window.parent&&e.data&&e.data.type==='ms-doc-zoom'&&typeof e.data.zoom==='number'){document.documentElement.style.zoom=e.data.zoom===100?'':e.data.zoom+'%'}})})();</script>`
+
+export function prepareInteractiveHtml(rawHtml: string): string {
+  if (/<head(?:\s[^>]*)?>/i.test(rawHtml)) {
+    return rawHtml.replace(/<head(?:\s[^>]*)?>/i, match => `${match}${INTERACTIVE_PREVIEW_SHIM}`)
+  }
+  if (/<html(?:\s[^>]*)?>/i.test(rawHtml)) {
+    return rawHtml.replace(/<html(?:\s[^>]*)?>/i, match => `${match}<head>${INTERACTIVE_PREVIEW_SHIM}</head>`)
+  }
+  return `${INTERACTIVE_PREVIEW_SHIM}${rawHtml}`
+}
+
+/**
+ * Isolated interactive preview for imported HTML pages that rely on `<script>`.
+ *
+ * Security boundary: `allow-scripts` is NEVER combined with `allow-same-origin`,
+ * so scripts execute inside a unique opaque origin and cannot access the host
+ * shell DOM, cookies, storage, or same-origin APIs.
+ */
+export function DocInteractivePreview({
+  html,
+  title,
+  zh,
+  zoom = 100,
+}: {
+  html: string
+  title: string
+  zh: boolean
+  zoom?: number
+}): ReactNode {
+  const frameRef = useRef<HTMLIFrameElement>(null)
+  const srcDoc = useMemo(() => prepareInteractiveHtml(html), [html])
+  const syncZoom = useCallback(() => {
+    try {
+      frameRef.current?.contentWindow?.postMessage({ type: 'ms-doc-zoom', zoom }, '*')
+    } catch { /* Opaque frame not ready yet. */ }
+  }, [zoom])
+  useEffect(() => {
+    syncZoom()
+  }, [syncZoom])
+  return (
+    <div className="ms-doc-reader" data-reader="interactive">
+      <iframe
+        ref={frameRef}
+        className="ms-doc-reader-frame"
+        title={zh ? `交互预览 · ${title}` : `Interactive preview · ${title}`}
+        srcDoc={srcDoc}
+        sandbox="allow-scripts allow-forms allow-modals allow-downloads allow-popups allow-popups-to-escape-sandbox"
+        referrerPolicy="no-referrer"
+        onLoad={syncZoom}
+      />
+    </div>
+  )
 }
 
 /**

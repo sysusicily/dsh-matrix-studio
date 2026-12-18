@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { fetchHtmlDocument } from '../src/host/doc-fetch.ts'
 import { WorkStore } from '../src/host/store.ts'
 import { DOC_BYTES, leafText, leaves } from '../src/shared/doc.ts'
-import { prepareImportedHtml } from '../src/shared/doc-import.ts'
+import { hasInteractiveScript, prepareImportedHtml } from '../src/shared/doc-import.ts'
 
 const page = `<!DOCTYPE html><html><head><title> 周报 </title><link rel="stylesheet" href="https://evil.test/a.css"><style>p{color:red}</style><script>bad()</script></head><body><h1>标题</h1><p>正文<img src="https://evil.test/a.png" alt="图"></p><script>nope()</script></body></html>`
 
@@ -74,5 +74,47 @@ describe('import a document work', () => {
     expect(again.document).toEqual(opened.document)
     await expect(docs.importDocWork('open-1', '另一篇', page, 'session-open')).rejects.toThrow('invalid')
     await expect(docs.importDocWork('open-2', '空', '<html><body></body></html>')).rejects.toThrow('empty')
+  })
+
+  it('preserves rawHtml and hidden attributes for interactive HTML pages, clears rawHtml on edit, and restores on version rollback', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'studio-import-interactive-'))
+    roots.push(root)
+    const docs = new WorkStore(join(root, 'works')).docs
+    const interactive = `<!DOCTYPE html><html><head><title>核价器</title></head><body>`
+      + `<div id="price">—</div><div id="err" hidden>错误提示</div>`
+      + `<script>document.getElementById('price').textContent='¥6.05'</script></body></html>`
+    expect(hasInteractiveScript(interactive)).toBe(true)
+    expect(hasInteractiveScript('<p>纯静态</p>')).toBe(false)
+
+    const opened = await docs.importDocWork('open-interactive', '核价器', interactive, 'session-int')
+    expect(opened.document.rawHtml).toBe(interactive)
+    expect(JSON.stringify(opened.document.blocks)).toContain('hidden')
+
+    const reloaded = await docs.readDoc(opened.work.id)
+    expect(reloaded.rawHtml).toBe(interactive)
+
+    const exported = await docs.exportDoc(opened.work.id, 1)
+    expect(exported.html).toBe(interactive)
+
+    const copied = await docs.copyDocWork(opened.work.id, 'session-copy')
+    expect((await docs.readDoc(copied.id)).rawHtml).toBe(interactive)
+
+    const firstBlock = reloaded.blocks[0]!
+    const edited = await docs.saveDocBlocks(opened.work.id, {
+      opId: 'edit-1',
+      epoch: reloaded.epoch,
+      baseDocRevision: reloaded.revision,
+      changes: [{ blockId: firstBlock.id, baseRevision: firstBlock.revision, body: { kind: 'paragraph', leaf: { id: 'leaf-1', runs: [{ text: '手动改写', marks: [] }] } } }],
+    })
+    expect(edited.status).toBe('accepted')
+    const afterEdit = await docs.readDoc(opened.work.id)
+    expect(afterEdit.rawHtml).toBeUndefined()
+    expect((await docs.exportDoc(opened.work.id, afterEdit.revision)).html).not.toContain('<script>')
+
+    const restored = await docs.restoreDocVersion(opened.work.id, 1, afterEdit.revision, 'restore-1')
+    expect(restored.status).toBe('accepted')
+    const afterRestore = await docs.readDoc(opened.work.id)
+    expect(afterRestore.rawHtml).toBe(interactive)
+    expect((await docs.exportDoc(opened.work.id, afterRestore.revision)).html).toBe(interactive)
   })
 })
