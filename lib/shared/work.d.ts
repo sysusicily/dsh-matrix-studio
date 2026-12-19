@@ -87,6 +87,8 @@ export interface Work {
     title: string;
     /** Last edit reported by the document store; never inferred from the session. */
     updatedAt?: string;
+    /** Document format for `channel: 'doc'` works (`'html'` when omitted on older files). */
+    docFormat?: 'html' | 'docx' | 'pptx';
     blocks: Block[];
     evidence: Evidence[];
     /**
@@ -168,6 +170,8 @@ export declare function withTitle(work: Work, title: string): Work;
 export declare function createPatch(blockId: string, baseRevision: number, replacement: string): Patch;
 /** Record which official account owns the work. Block text and revision stay as they were. */
 export declare function withAccount(work: Work, accountId: string): Work;
+/** Record the document format on a `doc` work (`'html'` | `'docx'` | `'pptx'`). */
+export declare function withDocFormat(work: Work, docFormat: 'html' | 'docx' | 'pptx'): Work;
 /** Record the harness session id. Block text, revision, and evidence stay as they were. */
 export declare function withSession(work: Work, sessionId: string): Work;
 /**

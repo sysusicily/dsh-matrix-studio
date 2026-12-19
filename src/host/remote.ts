@@ -43,9 +43,20 @@ import { DocTransfer } from './doc-transfer.js'
 import { turnFromPayload, unavailableTurn } from './turn.js'
 import { installDocContext } from './doc-context.js'
 
-/** The Office kit as this plugin uses it: convert one document to text or CSV. */
+/** The Office kit as this plugin uses it: matches `@deepseek-ai/dsh-office-kit` `OfficeKit` structurally. */
+interface OfficeKitSourceLike {
+  readonly key: string
+  readonly version: string
+  readonly bytes?: number
+  read(signal: AbortSignal, maxBytes: number): Promise<{ readonly bytes: Uint8Array; readonly version: string }>
+}
+
 interface OfficeKitLike {
-  convertTo(input: { path: string; format: string; sheet?: string }): Promise<{ path: string }>
+  convertTo(input:
+    | { path: string; format: string; sheet?: string }
+    | { extension: string; format: string; sheet?: string; source: OfficeKitSourceLike; output: { owner: string; name: string } },
+  ): Promise<{ path: string }>
+  convert?(input: { extension: string; priority: 'foreground' | 'background'; source: OfficeKitSourceLike }): Promise<{ pdf: Uint8Array; missingFonts?: string[] }>
 }
 
 /**
@@ -222,6 +233,90 @@ export class StudioRemote extends TypertRemoteService {
     return this.store.docs.importDocWork(opId, title, html, usableSessionId(sessionId))
   }
 
+  /** Upload a base64 chunk of a local `.docx`/`.doc` file before calling `importDocxWork`. */
+  @Remote
+  async uploadDocFileChunk(handle: string, chunk: string): Promise<string> {
+    return this.transfers.uploadFile(handle, chunk)
+  }
+
+  /** Import an uploaded `.docx` (or `.doc` upgraded via `ctx.officeKit`) as a new Word document work. */
+  @Remote
+  async importDocxWork(opId: string, title: string, uploadHandle: string, ext: string, sessionId: string): Promise<{ work: Work; document: DocDocument }> {
+    const rawBytes = this.transfers.takeFile(uploadHandle)
+    const lowerExt = typeof ext === 'string' ? ext.trim().toLowerCase() : '.docx'
+    if (lowerExt === '.doc') {
+      const officeKit = this.ctx.get('officeKit', false) as OfficeKitLike | undefined
+      if (!officeKit || typeof officeKit.convertTo !== 'function') {
+        throw new WorkStoreError('doc-requires-officekit')
+      }
+      const { readFile } = await import('node:fs/promises')
+      const version = `import-${opId}-${rawBytes.length}`
+      const converted = await officeKit.convertTo({
+        extension: 'doc',
+        format: 'docx',
+        source: {
+          key: `matrix-studio:import:${opId}`,
+          version,
+          bytes: rawBytes.length,
+          read: async (_signal, maxBytes) => {
+            if (rawBytes.length > maxBytes) throw new Error('input-too-large')
+            return { bytes: rawBytes, version }
+          },
+        },
+        output: { owner: 'matrix-studio-import', name: 'upgraded.docx' },
+      })
+      const upgraded = new Uint8Array(await readFile(converted.path))
+      return await this.store.docs.importDocxWork(opId, title, upgraded, usableSessionId(sessionId))
+    }
+    return this.store.docs.importDocxWork(opId, title, rawBytes, usableSessionId(sessionId))
+  }
+
+  /** Optional paginated PDF preview for a Word work via host `ctx.officeKit`. */
+  @Remote
+  async renderDocxPdf(workId: string, revision: number): Promise<{ available: boolean; pdfBase64?: string; missingFonts?: string[] }> {
+    const officeKit = this.ctx.get('officeKit', false) as OfficeKitLike | undefined
+    if (!officeKit || (typeof officeKit.convert !== 'function' && typeof officeKit.convertTo !== 'function')) {
+      return { available: false }
+    }
+    const { bytes } = await this.store.docs.readDocxBytes(workId, revision)
+    const version = `rev-${revision}-${bytes.length}`
+    const source: OfficeKitSourceLike = {
+      key: `matrix-studio:docx:${workId}`,
+      version,
+      bytes: bytes.length,
+      read: async (_signal, maxBytes) => {
+        if (bytes.length > maxBytes) throw new Error('input-too-large')
+        return { bytes, version }
+      },
+    }
+    try {
+      if (typeof officeKit.convert === 'function') {
+        const res = await officeKit.convert({ extension: 'docx', priority: 'foreground', source })
+        if (res.pdf instanceof Uint8Array && res.pdf.length > 0) {
+          return {
+            available: true,
+            pdfBase64: Buffer.from(res.pdf).toString('base64'),
+            ...(res.missingFonts?.length ? { missingFonts: res.missingFonts } : {}),
+          }
+        }
+      }
+      if (typeof officeKit.convertTo === 'function') {
+        const { readFile } = await import('node:fs/promises')
+        const out = await officeKit.convertTo({
+          extension: 'docx',
+          format: 'pdf',
+          source,
+          output: { owner: `matrix-studio:${workId}`, name: `v${revision}.pdf` },
+        })
+        const pdf = await readFile(out.path)
+        return { available: true, pdfBase64: Buffer.from(pdf).toString('base64') }
+      }
+      return { available: false }
+    } catch {
+      return { available: false }
+    }
+  }
+
   @Remote
   async readDoc(workId: string): Promise<DocDocument> {
     return this.store.docs.readDoc(workId)
@@ -319,7 +414,7 @@ export class StudioRemote extends TypertRemoteService {
   }
 
   @Remote
-  async exportDoc(workId: string, revision: number): Promise<{ filename: string; html: string }> {
+  async exportDoc(workId: string, revision: number): Promise<{ filename: string; html: string; mime?: string; base64?: string }> {
     return this.store.docs.exportDoc(workId, revision)
   }
 

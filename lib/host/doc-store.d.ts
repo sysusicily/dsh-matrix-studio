@@ -1,4 +1,5 @@
 import { type Body, type CommitResult, type DocAsset, type DocBlock, type DocDocument, type DocEdit, type DocFormat, type DocVersion, type Proposal, type TurnContext } from '../shared/doc.js';
+import { type DocxProposal } from '../shared/docx-proposal.js';
 import { type Work, type WorkFileError } from '../shared/work.js';
 export declare class DocStore {
     private readonly worksDir;
@@ -32,6 +33,15 @@ export declare class DocStore {
         document: DocDocument;
     }>;
     /**
+     * Import an existing `.docx` binary package as a new Word document work.
+     * Ensures every paragraph carries a unique `w14:paraId` and persists the
+     * canonical `.docx` bytes alongside its projected block index.
+     */
+    importDocxWork(opId: string, title: string, rawBytes: Uint8Array, sessionId?: string): Promise<{
+        work: Work;
+        document: DocDocument;
+    }>;
+    /**
      * Save an imported HTML page as a new document.
      * The same `opId` retries the same work. The original file or URL is not kept.
      */
@@ -51,15 +61,36 @@ export declare class DocStore {
     private touch;
     listDocVersions(id: string, cursor?: number): Promise<DocVersion[]>;
     getDocVersion(id: string, revision: number): Promise<DocDocument>;
+    readDocxBytes(id: string, revision?: number): Promise<{
+        bytes: Uint8Array;
+        revision: number;
+        title: string;
+    }>;
     exportDoc(id: string, revision: number): Promise<{
         filename: string;
         html: string;
+        mime?: string;
+        base64?: string;
     }>;
     private commit;
     saveDocBlocks(id: string, edit: DocEdit): Promise<CommitResult>;
     saveDocStructure(id: string, opId: string, epoch: number, revision: number, input: DocBlock[]): Promise<CommitResult>;
     private discardStaged;
     restoreDocVersion(id: string, n: number, baseDocRevision: number, opId: string): Promise<CommitResult>;
+    /**
+     * Unified surgical OOXML commit for `matrix_studio_edit_docx`.
+     * Executes replace/insert/delete/style/document directly on the `.docx` XML DOM,
+     * runs all 5 pre-commit OOXML integrity gates, and commits atomically (`author: 'agent'`).
+     */
+    applyDocxToolEdit(input: DocxProposal, sessionId?: string): Promise<{
+        ok: true;
+        workId: string;
+        revision: number;
+    } | {
+        ok: false;
+        reason: string;
+        code: string;
+    }>;
     private consume;
     private invalidate;
     private validateTurn;

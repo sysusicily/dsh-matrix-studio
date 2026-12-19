@@ -33,10 +33,17 @@ interface Props {
   renderChat?: (owner: { workId: string; sessionId: string; zh: boolean }) => ReactNode
 }
 
-function download({ filename, html }: { filename: string; html: string }) {
+function download({ filename, html, mime, base64 }: { filename: string; html: string; mime?: string; base64?: string }) {
   const link = document.createElement('a')
   link.download = filename
-  link.href = URL.createObjectURL(new Blob([html], { type: 'text/html;charset=utf-8' }))
+  if (base64) {
+    const raw = atob(base64)
+    const bytes = new Uint8Array(raw.length)
+    for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i)
+    link.href = URL.createObjectURL(new Blob([bytes], { type: mime ?? 'application/octet-stream' }))
+  } else {
+    link.href = URL.createObjectURL(new Blob([html], { type: mime ?? 'text/html;charset=utf-8' }))
+  }
   link.click()
   setTimeout(() => URL.revokeObjectURL(link.href), 30000)
 }
@@ -146,7 +153,8 @@ function Workspace({ api, work, onBack, onWork, zh, beforeLeave, renderChat }: P
   const [attempt, retry] = useReducer(n => n + 1, 0)
   const [notice, setNotice] = useState('')
   const [view, setView] = useState(readDocView)
-  const [pane, setPane] = useState<'interactive' | 'read' | 'source'>('read')
+  const [pane, setPane] = useState<'interactive' | 'read' | 'source' | 'paged'>('read')
+  const [pdfPreview, setPdfPreview] = useState<{ revision: number; status: 'loading' | 'ready' | 'unavailable'; url?: string; missingFonts?: string[] }>()
   const [pickMode, setPickMode] = useState(false)
   const [layoutIssues, setLayoutIssues] = useState<LayoutIssue[]>([])
   const [runtimeError, setRuntimeError] = useState('')
@@ -457,22 +465,32 @@ function Workspace({ api, work, onBack, onWork, zh, beforeLeave, renderChat }: P
       await review(proposal, current)
     }
 
+    const syncFromStore = async () => {
+      const latest = await api.readDoc(id)
+      const liveDraft = live.current
+      if (liveDraft && latest.revision !== liveDraft.current.revision) {
+        liveDraft.remember(latest)
+        liveDraft.reset(latest)
+        setRanges([])
+        setImages([])
+        setContext(undefined)
+        setPatch(undefined)
+        setPending(undefined)
+        if (liveDraft.undo.length) setUndoAt(latest.revision)
+        return true
+      }
+      return false
+    }
+
     const write = async (found: LatestWrite, opId: string, current: DocDocument) => {
+      if (found.kind === 'applied') {
+        await syncFromStore()
+        return
+      }
       if (found.kind === 'proposal') {
         if (found.applied === true) {
           // The host tool already validated and committed this edit atomically in DocStore.
-          const latest = await api.readDoc(id)
-          const liveDraft = live.current
-          if (liveDraft && latest.revision !== liveDraft.current.revision) {
-            liveDraft.remember(latest)
-            liveDraft.reset(latest)
-            setRanges([])
-            setImages([])
-            setContext(undefined)
-            setPatch(undefined)
-            setPending(undefined)
-            if (liveDraft.undo.length) setUndoAt(latest.revision)
-          }
+          await syncFromStore()
           return
         }
         if ('mode' in found.proposal) {
@@ -587,6 +605,12 @@ function Workspace({ api, work, onBack, onWork, zh, beforeLeave, renderChat }: P
         commit(await api.writeDocBodies(id, opId, current.revision, bodies, true))
         return
       }
+      // Always check whether the host already updated the document during this turn
+      // (e.g. via `matrix_studio_edit_docx` or another tool) before treating prose as a draft.
+      if (await syncFromStore()) return
+      // Word (.docx) documents are updated directly via `matrix_studio_edit_docx`;
+      // never show a manual "写入正文" confirmation banner for the closing summary prose.
+      if (current.format === 'docx') return
       // Prose is the ambiguous case: a question and a draft read the same. So it
       // is written on its own only where there is nothing to overwrite — the
       // first draft into an empty document. Anything else is one click away,
@@ -651,6 +675,30 @@ function Workspace({ api, work, onBack, onWork, zh, beforeLeave, renderChat }: P
           })
         }
       }
+      // Immediately sync live tool commits (e.g. `matrix_studio_edit_docx` / `matrix_studio_edit_doc`)
+      // as soon as their `tool/result` arrives, without waiting for `turn/end`.
+      if (!current.dirty) {
+        let highestAppliedRev = current.current.revision
+        for (let i = entries.length - 1; i >= 0; i--) {
+          const ev = entries[i]?.event
+          if (!ev || ev.type !== 'tool/result') continue
+          if (ev.sessionId !== undefined && ev.sessionId !== sessionId) continue
+          const data = ev.data as { meta?: { applied?: unknown; revision?: unknown; workId?: unknown } } | undefined
+          const meta = data?.meta
+          if (meta?.applied === true && typeof meta.revision === 'number' && meta.revision > highestAppliedRev
+            && (meta.workId === undefined || meta.workId === id)) {
+            highestAppliedRev = meta.revision
+            break
+          }
+        }
+        if (highestAppliedRev > current.current.revision) {
+          const liveKey = `live-applied:${highestAppliedRev}`
+          if (!seenWrites.current.has(liveKey)) {
+            seenWrites.current.add(liveKey)
+            void syncFromStore().catch(fail)
+          }
+        }
+      }
       const found = latestWrite(entries, sessionId)
       if (found === undefined || seenWrites.current.has(found.key)) return
       // A dirty document means the user is typing: writing under them would move
@@ -671,13 +719,21 @@ function Workspace({ api, work, onBack, onWork, zh, beforeLeave, renderChat }: P
       // A turn that only asked about a picture was told to answer, not to write.
       if (turnScope === 'ask') return
       const opId = `ans_${found.key.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 120)}`
+      if (found.kind === 'applied') {
+        void write(found, opId, current.current).catch(fail)
+        return
+      }
       if (turnScope === 'ranges' && found.kind === 'answer') {
-        // The user pointed at a passage; the model answered in prose instead of
-        // naming the range to replace. There is no range to patch, so the words
-        // are offered rather than written.
-        offerAnswer(found.text, opId,
-          t('这条回答没有指明要改哪一段。可以放进正文，或选中文字再说一次。',
-            'That answer did not name a passage. Keep it in the document, or select the text and ask again.'))
+        // First check if the host already committed an update during this turn
+        // (e.g. via `matrix_studio_edit_docx` or `matrix_studio_edit_doc`). If so,
+        // refresh silently with no confirmation banner; the prose is just a summary.
+        void (async () => {
+          if (await syncFromStore()) return
+          if (current.current.format === 'docx') return
+          offerAnswer(found.text, opId,
+            t('这条回答没有指明要改哪一段。可以放进正文，或选中文字再说一次。',
+              'That answer did not name a passage. Keep it in the document, or select the text and ask again.'))
+        })().catch(fail)
         return
       }
       if (turnScope === 'ranges' && found.kind === 'proposal' && !found.applied && 'kind' in found.proposal && found.proposal.kind === 'document') {
@@ -1070,15 +1126,43 @@ function Workspace({ api, work, onBack, onWork, zh, beforeLeave, renderChat }: P
               if (title.trim() && title.trim() !== work.title) void api.renameWork(id, title.trim()).then(onWork, fail)
               setTitle(undefined)
             }} />}
-        <span className="ms-doc-format">HTML</span>
+        <span className="ms-doc-format" data-format={doc.format}>{doc.format === 'docx' ? 'DOCX' : 'HTML'}</span>
         <span className="ms-doc-status" role="status" data-dirty={draft.dirty ? 'true' : 'false'}>{draft.error ? t('未保存', 'Unsaved') : draft.dirty
           ? t('正在保存…', 'Saving…') : t('已保存', 'Saved')}</span>
       </div>
       <div className="ms-doc-head-tools">
         <div className="ms-doc-views" role="tablist" aria-label={t('视图', 'View')}>
-          {hasInteractive && <button role="tab" aria-selected={pane === 'interactive'} onClick={() => setPane('interactive')}>{t('交互预览', 'Interactive')}</button>}
-          <button role="tab" aria-selected={pane === 'read'} onClick={() => setPane('read')}>{t('阅读', 'Read')}</button>
-          <button role="tab" aria-selected={pane === 'source'} onClick={() => { setPickMode(false); setPane('source') }}>{t('源码', 'Source')}</button>
+          {doc.format === 'docx' ? <>
+            <button role="tab" aria-selected={pane === 'read'} onClick={() => setPane('read')}>{t('协作阅读', 'Read')}</button>
+            <button role="tab" aria-selected={pane === 'paged'} onClick={() => {
+              setPickMode(false)
+              setPane('paged')
+              if (pdfPreview?.revision === doc.revision && pdfPreview.status !== 'loading') return
+              if (!api.renderDocxPdf) {
+                setPdfPreview({ revision: doc.revision, status: 'unavailable' })
+                return
+              }
+              setPdfPreview({ revision: doc.revision, status: 'loading' })
+              void api.renderDocxPdf(id, doc.revision).then(res => {
+                if (!res.available || !res.pdfBase64) {
+                  setPdfPreview({ revision: doc.revision, status: 'unavailable' })
+                  return
+                }
+                const raw = atob(res.pdfBase64)
+                const bytes = new Uint8Array(raw.length)
+                for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i)
+                const url = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }))
+                setPdfPreview(prev => {
+                  if (prev?.url) URL.revokeObjectURL(prev.url)
+                  return { revision: doc.revision, status: 'ready', url, missingFonts: res.missingFonts }
+                })
+              }, () => setPdfPreview({ revision: doc.revision, status: 'unavailable' }))
+            }}>{t('分页预览', 'Pages')}</button>
+          </> : <>
+            {hasInteractive && <button role="tab" aria-selected={pane === 'interactive'} onClick={() => setPane('interactive')}>{t('交互预览', 'Interactive')}</button>}
+            <button role="tab" aria-selected={pane === 'read'} onClick={() => setPane('read')}>{t('阅读', 'Read')}</button>
+            <button role="tab" aria-selected={pane === 'source'} onClick={() => { setPickMode(false); setPane('source') }}>{t('源码', 'Source')}</button>
+          </>}
         </div>
         {(pane === 'read' || pane === 'interactive') && (
           <button
@@ -1103,10 +1187,12 @@ function Workspace({ api, work, onBack, onWork, zh, beforeLeave, renderChat }: P
             <button type="button" disabled={busy || !draft.redo.length} title={t('重做', 'Redo')} aria-label={t('重做', 'Redo')} onClick={() => void restore('redo')}>↷</button>
           </span>
         </>}
-        <button className="ms-doc-open" disabled={busy} onClick={() => void openBrowser()}
-          title={t('在浏览器中打开这一页', 'Open this page in a browser')}>
-          <span aria-hidden="true">↗</span><span className="ms-doc-open-label">{t('在浏览器打开', 'Open in browser')}</span>
-        </button>
+        {doc.format !== 'docx' && (
+          <button className="ms-doc-open" disabled={busy} onClick={() => void openBrowser()}
+            title={t('在浏览器中打开这一页', 'Open this page in a browser')}>
+            <span aria-hidden="true">↗</span><span className="ms-doc-open-label">{t('在浏览器打开', 'Open in browser')}</span>
+          </button>
+        )}
         <button className="ms-doc-history" disabled={busy} onClick={() => void run(() => loadVersions())} title={t('版本历史', 'Version history')}>
           v{doc.revision}
         </button>
@@ -1319,7 +1405,25 @@ function Workspace({ api, work, onBack, onWork, zh, beforeLeave, renderChat }: P
                     {' → '}{t('建议', 'Proposed')} <ins>{edit.replacementText || t('删除', 'Delete')}</ins></p>
                 })}
         </aside>}
-        {pane === 'source' && <Source doc={doc} title={work.title} zh={zh} />}
+        {pane === 'source' && doc.format !== 'docx' && <Source doc={doc} title={work.title} zh={zh} />}
+        {pane === 'paged' && doc.format === 'docx' && (
+          <div className="ms-doc-paper-pane" style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: 12 }}>
+            {pdfPreview?.missingFonts && pdfPreview.missingFonts.length > 0 && (
+              <div className="ms-doc-note" role="status">
+                {t(`以下字体未安装已自动替换：${pdfPreview.missingFonts.join('、')}（导出 .docx 原字体设置不变）`, `Missing fonts substituted: ${pdfPreview.missingFonts.join(', ')} (original .docx fonts preserved on export)`)}
+              </div>
+            )}
+            {pdfPreview?.status === 'loading' && <p role="status">{t('正在通过宿主引擎渲染分页预览…', 'Rendering paginated preview…')}</p>}
+            {pdfPreview?.status === 'unavailable' && (
+              <div className="ms-doc-note" role="status">
+                {t('当前环境未启用分页渲染引擎（officeKit），请使用「协作阅读」进行编辑或直接导出 .docx 查看真实分页。', 'Paginated PDF preview is unavailable without officeKit. Continue editing in Read view or export .docx.')}
+              </div>
+            )}
+            {pdfPreview?.status === 'ready' && pdfPreview.url && (
+              <iframe title={t('Word 分页预览', 'Word paginated preview')} src={pdfPreview.url} style={{ flex: 1, width: '100%', border: 0, borderRadius: 8 }} />
+            )}
+          </div>
+        )}
         {doc.rawHtml !== undefined && (
           <div className="ms-doc-paper-pane" style={{ display: pane === 'interactive' ? 'flex' : 'none' }}>
             <DocInteractivePreview

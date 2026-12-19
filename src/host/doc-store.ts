@@ -7,10 +7,11 @@ import { Script } from 'node:vm'
 import { channelCreatable } from '../modules/index.js'
 import { docFormats } from '../modules/office/channels/doc/adapters.js'
 import {
-  DOC_BYTES, docId, fits, isDocId, parseProposal, selectionTargets, type Body, type CommitResult, type DocAsset, type DocAuthor,
+  DOC_BYTES, docId, fits, isDocId, leafText, parseProposal, selectionTargets, type Body, type CommitResult, type DocAsset, type DocAuthor,
   type DocBlock, type DocDocument, type DocEdit, type DocFormat, type DocVersion,
   type Proposal, type ReplaceEdit, type TurnContext,
 } from '../shared/doc.js'
+import { parseDocxProposalResult, type DocxProposal } from '../shared/docx-proposal.js'
 import {
   applyRanges, extractManagedAssets, leaves, parseHtml, renderDocument, replaceImageByPath, replaceSubtreeByPath,
   replaceTableCol, replaceTableRow, sanitizeFragment, scopeBlockHtmlStyles, spliceTextAsInlineHtml,
@@ -18,8 +19,15 @@ import {
 } from '../shared/doc-sanitize.js'
 import { hasInteractiveScript, prepareImportedHtml } from '../shared/doc-import.js'
 import { inspectRawHtmlSlice } from '../shared/doc-raw.js'
-import { assertWorkId, newWork, parseWork, withSession, withTitle, WorkStoreError, type Work, type WorkFileError } from '../shared/work.js'
+import { assertWorkId, newWork, parseWork, withDocFormat, withSession, withTitle, WorkStoreError, type Work, type WorkFileError } from '../shared/work.js'
 import { DocAssets } from './doc-assets.js'
+import { createBlankDocx, DOCX_MIME, newParaId } from './docx/docx-template.js'
+import {
+  applyStyleToParagraph, applyStyleToTableCells, DocxError, ensureParaIds, findParagraphById, findTableById, insertBlocksInBody,
+  parseXmlStrict, replaceBodyWithBlocks, replaceImageInParagraph, replaceParagraphText, serializeXml,
+  spliceParagraphText, unpackDocx, updateTableCells, validateAndPackDocx,
+} from './docx/docx-ooxml.js'
+import { projectDocx } from './docx/docx-project.js'
 
 type Failure = Extract<CommitResult, { ids: string[] }>['status']
 class FailureError extends WorkStoreError {
@@ -60,7 +68,7 @@ async function exists(file: string) {
   }
 }
 
-async function atomic(file: string, data: string) {
+async function atomic(file: string, data: string | Uint8Array) {
   const dir = dirname(file)
   await mkdir(dir, { recursive: true })
   const tmp = join(dir, `.${randomUUID()}.tmp`)
@@ -110,7 +118,7 @@ async function locked<T>(path: string, run: () => Promise<T>): Promise<T> {
 type Operation = { opId: string; requestHash: string; revision: number }
 type Entry = DocVersion & Operation & { epoch: number; hash: string; full: boolean }
 type Head = {
-  schemaVersion: 1; workId: string; revision: number; epoch: number
+  schemaVersion: 1; workId: string; format?: DocFormat; revision: number; epoch: number
   history: Entry[]; unchanged: Operation[]; retired: [string, number][]; assets: string[]
 }
 type Snapshot = DocVersion & Operation & {
@@ -335,13 +343,16 @@ export class DocStore {
     }
     validateBlocks(blocks)
     if (rawHtml !== undefined) check(typeof rawHtml === 'string' && fits(rawHtml, DOC_BYTES), 'io-error')
+    const format: DocFormat = head.format ?? 'html'
     const doc: DocDocument = {
-      schemaVersion: 1, workId: work.id, format: 'html', lang: 'zh-CN',
+      schemaVersion: 1, workId: work.id, format, lang: 'zh-CN',
       revision, epoch: entry.epoch, updatedAt: entry.updatedAt, blocks,
       ...(rawHtml !== undefined && { rawHtml }),
     }
-    const html = `${this.version(work.id, entry)}.html`
-    if (!await exists(html)) await atomic(html, await this.project(doc, work.title))
+    if (format === 'html') {
+      const html = `${this.version(work.id, entry)}.html`
+      if (!await exists(html)) await atomic(html, await this.project(doc, work.title))
+    }
     return doc
   }
 
@@ -361,10 +372,20 @@ export class DocStore {
     return embed ? html : html.replace(/<img([^>]*?) src="blob:managed\/([a-f0-9]{64})\.webp"/g, '<img$1 src="../assets/$2.webp"')
   }
 
-  private async append(work: Work, head: Head, doc: DocDocument, op: Operation, source: string, author: DocAuthor, old?: DocDocument) {
+  private async append(
+    work: Work,
+    head: Head,
+    doc: DocDocument,
+    op: Operation,
+    source: string,
+    author: DocAuthor,
+    old?: DocDocument,
+    docxBytes?: Uint8Array,
+  ) {
     validateBlocks(doc.blocks)
-    const html = await this.project(doc, work.title)
-    const full = !old || doc.epoch !== old.epoch || (doc.revision - 1) % 20 === 0
+    const isDocx = doc.format === 'docx'
+    const html = isDocx ? undefined : await this.project(doc, work.title)
+    const full = isDocx || !old || doc.epoch !== old.epoch || (doc.revision - 1) % 20 === 0
     const prior = new Map(old?.blocks.map(b => [b.id, b]))
     const summary = { ...op, author, source, updatedAt: doc.updatedAt, epoch: doc.epoch }
     const rawHtmlField = full
@@ -382,8 +403,14 @@ export class DocStore {
     const hash = digest(text)
     const file = this.version(work.id, op)
     await atomic(`${file}.json`, text)
-    await atomic(`${file}.html`, html)
-    check(digest(await readFile(`${file}.json`, 'utf8')) === hash && await readFile(`${file}.html`, 'utf8') === html, 'io-error')
+    if (isDocx) {
+      check(docxBytes instanceof Uint8Array && docxBytes.length > 0, 'io-error')
+      await atomic(`${file}.docx`, docxBytes)
+      check(digest(await readFile(`${file}.json`, 'utf8')) === hash && await exists(`${file}.docx`), 'io-error')
+    } else {
+      await atomic(`${file}.html`, html!)
+      check(digest(await readFile(`${file}.json`, 'utf8')) === hash && await readFile(`${file}.html`, 'utf8') === html, 'io-error')
+    }
     head.history.push({ ...summary, full, hash })
     const assets = new Set(head.assets)
     for (const assetId of extractManagedAssets(doc.blocks)) assets.add(assetId)
@@ -404,11 +431,58 @@ export class DocStore {
   }
 
   async createDocWork(opId: string, format: DocFormat, title: string, sessionId?: string) {
-    check(format === 'html' && typeof title === 'string')
+    check((format === 'html' || format === 'docx') && typeof title === 'string')
     if (!channelCreatable('doc')) throw new WorkStoreError('domain-disabled')
     const id = `doc-${digest(key(opId))}`
-    const work = withTitle(newWork('doc', id), title)
+    const baseWork = withTitle(newWork('doc', id), title)
+    const work = format === 'docx' ? withDocFormat(baseWork, 'docx') : baseWork
+    if (format === 'docx') {
+      const bytes = createBlankDocx()
+      const stamp = new Date().toISOString()
+      const blocks = await projectDocx(bytes, { author: 'human', updatedAt: stamp })
+      const from: DocDocument = {
+        schemaVersion: 1, workId: id, format: 'docx', lang: 'zh-CN', epoch: 1, revision: 1, updatedAt: stamp, blocks,
+      }
+      return this.initialize(sessionId ? withSession(work, sessionId) : work, opId, from, 'create', bytes)
+    }
     return this.initialize(sessionId ? withSession(work, sessionId) : work, opId)
+  }
+
+  /**
+   * Import an existing `.docx` binary package as a new Word document work.
+   * Ensures every paragraph carries a unique `w14:paraId` and persists the
+   * canonical `.docx` bytes alongside its projected block index.
+   */
+  async importDocxWork(opId: string, title: string, rawBytes: Uint8Array, sessionId?: string) {
+    check(typeof title === 'string' && rawBytes instanceof Uint8Array)
+    if (!channelCreatable('doc')) throw new WorkStoreError('domain-disabled')
+    let normalized: Uint8Array
+    try {
+      const parts = unpackDocx(rawBytes)
+      const xmlDoc = parseXmlStrict(new TextDecoder().decode(parts['word/document.xml']), 'word/document.xml')
+      ensureParaIds(xmlDoc)
+      parts['word/document.xml'] = new TextEncoder().encode(serializeXml(xmlDoc))
+      normalized = validateAndPackDocx(parts)
+    } catch (error) {
+      if (error instanceof DocxError) throw new WorkStoreError(error.code === 'too-large' ? 'too-large' : 'invalid')
+      throw new WorkStoreError('invalid')
+    }
+    const id = `doc-${digest(key(opId))}`
+    const work = withDocFormat(withTitle(newWork('doc', id), title), 'docx')
+    const stamp = new Date().toISOString()
+    const assets = this.assets(id)
+    const blocks = await projectDocx(normalized, {
+      author: 'import',
+      updatedAt: stamp,
+      registerImage: async (bytes, mime) => {
+        const dataUrl = `data:${mime};base64,${Buffer.from(bytes).toString('base64')}`
+        return (await assets.import(dataUrl)).assetId
+      },
+    })
+    const from: DocDocument = {
+      schemaVersion: 1, workId: id, format: 'docx', lang: 'zh-CN', epoch: 1, revision: 1, updatedAt: stamp, blocks,
+    }
+    return this.initialize(sessionId ? withSession(work, sessionId) : work, opId, from, 'import', normalized)
   }
 
   /**
@@ -459,13 +533,24 @@ export class DocStore {
     if (!channelCreatable('doc')) throw new WorkStoreError('domain-disabled')
     return this.access(id, async work => {
       check(!sessionId || sessionId !== work.sessionId)
-      const doc = await this.snapshot(work, await this.head(id))
-      const copy = newWork('doc', undefined, work.title)
-      return (await this.initialize(sessionId ? withSession(copy, sessionId) : copy, docId(), doc)).work
+      const head = await this.head(id)
+      const doc = await this.snapshot(work, head)
+      const baseCopy = newWork('doc', undefined, work.title)
+      const copy = doc.format === 'docx' ? withDocFormat(baseCopy, 'docx') : baseCopy
+      const docxBytes = doc.format === 'docx'
+        ? await readFile(`${this.version(id, head.history[head.revision - 1]!)}.docx`)
+        : undefined
+      return (await this.initialize(sessionId ? withSession(copy, sessionId) : copy, docId(), doc, 'copy', docxBytes)).work
     })
   }
 
-  private async initialize(work: Work, opId: string, from?: DocDocument, origin: 'copy' | 'import' = 'copy') {
+  private async initialize(
+    work: Work,
+    opId: string,
+    from?: DocDocument,
+    origin: 'create' | 'copy' | 'import' = 'copy',
+    docxBytes?: Uint8Array,
+  ) {
     const id = work.id
     const requestHash = digest(JSON.stringify(work))
     return this.exclusive(id, async () => {
@@ -488,21 +573,28 @@ export class DocStore {
       check(!await exists(this.workFile(id)), 'io-error')
       if (await exists(intent)) check(await readFile(intent, 'utf8') === JSON.stringify(work))
       await atomic(intent, JSON.stringify(work))
-      if (from) {
+      if (from && from.workId !== id) {
         const assets = this.assets(from.workId)
         const target = this.assets(id)
         const ids = new Set(from.blocks.flatMap(b => b.kind === 'image' ? [b.assetId] : []))
         for (const assetId of ids) await assets.copyTo(assetId, target)
       }
       const updatedAt = new Date().toISOString()
-      const author = from ? 'import' : 'human'
+      const format: DocFormat = from?.format ?? work.docFormat ?? 'html'
+      const author = from && origin !== 'create' ? 'import' : 'human'
+      const blocks = format === 'docx' && from
+        ? from.blocks
+        : rebuild(from?.blocks.map(bodyOf) ?? [], author, updatedAt)
       const document: DocDocument = {
-        schemaVersion: 1, workId: id, format: 'html', lang: 'zh-CN', epoch: 1, revision: 1,
-        blocks: rebuild(from?.blocks.map(bodyOf) ?? [], author, updatedAt), updatedAt,
+        schemaVersion: 1, workId: id, format, lang: 'zh-CN', epoch: 1, revision: 1,
+        blocks, updatedAt,
         ...(from?.rawHtml !== undefined && { rawHtml: from.rawHtml }),
       }
-      const head: Head = { schemaVersion: 1, workId: id, revision: 0, epoch: 1, history: [], unchanged: [], retired: [], assets: [] }
-      await this.append(work, head, document, { opId, requestHash, revision: 1 }, from ? origin : 'create', author)
+      const head: Head = {
+        schemaVersion: 1, workId: id, ...(format !== 'html' && { format }),
+        revision: 0, epoch: 1, history: [], unchanged: [], retired: [], assets: [],
+      }
+      await this.append(work, head, document, { opId, requestHash, revision: 1 }, from ? origin : 'create', author, undefined, docxBytes)
       work.updatedAt = updatedAt
       await atomic(this.workFile(id), JSON.stringify(work))
       await rm(intent, { force: true })
@@ -593,10 +685,34 @@ export class DocStore {
     return this.access(id, async work => this.snapshot(work, await this.head(id), revision))
   }
 
-  async exportDoc(id: string, revision: number) {
+  async readDocxBytes(id: string, revision?: number): Promise<{ bytes: Uint8Array; revision: number; title: string }> {
     return this.access(id, async work => {
-      const doc = await this.snapshot(work, await this.head(id), revision)
+      const head = await this.head(id)
+      check(head.format === 'docx', 'invalid')
+      const targetRev = revision ?? head.revision
+      check(positive(targetRev) && targetRev <= head.revision, 'missing')
+      const entry = head.history[targetRev - 1]!
+      const bytes = await readFile(`${this.version(work.id, entry)}.docx`)
+      return { bytes: new Uint8Array(bytes), revision: targetRev, title: work.title }
+    })
+  }
+
+  async exportDoc(id: string, revision: number): Promise<{ filename: string; html: string; mime?: string; base64?: string }> {
+    return this.access(id, async work => {
+      const head = await this.head(id)
       const name = work.title.replace(/[\\/:*?"<>|\p{Cc}]/gu, '').trim().replace(/^\.+|\.+$/g, '')
+      if (head.format === 'docx') {
+        check(positive(revision) && revision <= head.revision, 'missing')
+        const entry = head.history[revision - 1]!
+        const bytes = await readFile(`${this.version(work.id, entry)}.docx`)
+        return {
+          filename: `${name || '未命名文档'}.docx`,
+          html: '',
+          mime: DOCX_MIME,
+          base64: Buffer.from(bytes).toString('base64'),
+        }
+      }
+      const doc = await this.snapshot(work, head, revision)
       return { filename: `${name || '未命名文档'}.html`, html: await this.project(doc, work.title, true) }
     })
   }
@@ -607,7 +723,7 @@ export class DocStore {
     source: string,
     payload: unknown,
     change: Change,
-    options: { requestId?: string; author?: DocAuthor; reset?: boolean; rawHtml?: () => string | undefined } = {},
+    options: { requestId?: string; author?: DocAuthor; reset?: boolean; rawHtml?: () => string | undefined; docxBytes?: () => Uint8Array | undefined } = {},
   ): Promise<CommitResult> {
     const { requestId } = options
     // An answer is written from a conversation window that always holds the
@@ -640,7 +756,10 @@ export class DocStore {
           ? isDeepStrictEqual(blocks.map(content), old.blocks.map(content))
           : isDeepStrictEqual(blocks, old.blocks)
         const nextRawHtml = options.rawHtml ? options.rawHtml() : undefined
-        const same = options.rawHtml ? (blocksSame && nextRawHtml === old.rawHtml) : blocksSame
+        const nextDocx = options.docxBytes ? options.docxBytes() : undefined
+        const same = nextDocx !== undefined
+          ? false
+          : (options.rawHtml ? (blocksSame && nextRawHtml === old.rawHtml) : blocksSame)
         const revision = same ? old.revision : old.revision + 1
         const op = { opId, requestHash, revision }
         let document = old
@@ -658,7 +777,7 @@ export class DocStore {
             ...(nextRawHtml !== undefined && { rawHtml: nextRawHtml }),
           }
           const author = options.author ?? (requestId ? 'agent' : 'human')
-          await this.append(work, head, document, op, source, author, old)
+          await this.append(work, head, document, op, source, author, old, nextDocx)
           await this.touch(work, document)
           if (reset) this.invalidate(id)
         }
@@ -673,10 +792,51 @@ export class DocStore {
 
   async saveDocBlocks(id: string, edit: DocEdit) {
     const input = structuredClone(edit)
-    const result = await this.commit(id, input?.opId, 'edit', input, doc => {
+    let nextDocxBytes: Uint8Array | undefined
+    const result = await this.commit(id, input?.opId, 'edit', input, async (doc, work, head) => {
       base(doc, input.epoch, input.baseDocRevision, false)
+      if (doc.format === 'docx') {
+        const entry = head.history[head.revision - 1]!
+        const rawBytes = new Uint8Array(await readFile(`${this.version(work.id, entry)}.docx`))
+        const parts = unpackDocx(rawBytes)
+        const xmlDoc = parseXmlStrict(new TextDecoder().decode(parts['word/document.xml']), 'word/document.xml')
+        ensureParaIds(xmlDoc)
+        const oldById = new Map(doc.blocks.map(b => [b.id, b]))
+        for (const change of input.changes) {
+          const oldBlock = oldById.get(change.blockId)
+          check(oldBlock, 'missing', [change.blockId])
+          check(oldBlock.revision === change.baseRevision, 'stale', [change.blockId])
+          check(oldBlock.kind !== 'opaque', 'invalid', [change.blockId])
+          const clean = validateBody(change.body)
+          const oldLeaves = leaves(oldBlock)
+          const newLeaves = leaves(clean)
+          const oldLeafMap = new Map(oldLeaves.map(l => [l.id, leafText(l)]))
+          for (const nl of newLeaves) {
+            const oldTxt = oldLeafMap.get(nl.id)
+            const newTxt = leafText(nl)
+            if (oldTxt !== undefined && oldTxt !== newTxt) {
+              const paraId = nl.id.replace(/-L$/, '')
+              const para = findParagraphById(xmlDoc, paraId)
+              check(para, 'missing', [change.blockId])
+              // Compute minimal diff slice so untouched runs keep their exact <w:rPr>
+              let prefix = 0
+              const minLen = Math.min(oldTxt.length, newTxt.length)
+              while (prefix < minLen && oldTxt[prefix] === newTxt[prefix]) prefix++
+              let suffix = 0
+              while (suffix < minLen - prefix && oldTxt[oldTxt.length - 1 - suffix] === newTxt[newTxt.length - 1 - suffix]) suffix++
+              const start = prefix
+              const end = oldTxt.length - suffix
+              const rep = newTxt.slice(prefix, newTxt.length - suffix)
+              spliceParagraphText(xmlDoc, para, start, end, oldTxt.slice(start, end), rep)
+            }
+          }
+        }
+        parts['word/document.xml'] = new TextEncoder().encode(serializeXml(xmlDoc))
+        nextDocxBytes = validateAndPackDocx(parts)
+        return projectDocx(nextDocxBytes, { author: 'human', updatedAt: new Date().toISOString(), previous: doc.blocks })
+      }
       return editBlocks(doc, input.changes, 'human')
-    })
+    }, { docxBytes: () => nextDocxBytes })
     if ('ids' in result && Array.isArray(input?.changes)) await this.discardStaged(id, input.changes.map(c => c?.body))
     return result
   }
@@ -721,12 +881,259 @@ export class DocStore {
 
   async restoreDocVersion(id: string, n: number, baseDocRevision: number, opId: string) {
     let restoredRawHtml: string | undefined
+    let restoredDocx: Uint8Array | undefined
     return this.commit(id, opId, 'restore', [n, baseDocRevision], async (doc, work, head) => {
       base(doc, doc.epoch, baseDocRevision)
+      if (head.format === 'docx') {
+        check(positive(n) && n <= head.revision, 'missing')
+        const entry = head.history[n - 1]!
+        restoredDocx = new Uint8Array(await readFile(`${this.version(work.id, entry)}.docx`))
+        return projectDocx(restoredDocx, { author: 'human', updatedAt: new Date().toISOString() })
+      }
       const saved = await this.snapshot(work, head, n)
       restoredRawHtml = saved.rawHtml
       return rebuild(saved.blocks.map(bodyOf), 'human', new Date().toISOString())
-    }, { rawHtml: () => restoredRawHtml })
+    }, { rawHtml: () => restoredRawHtml, docxBytes: () => restoredDocx })
+  }
+
+  /**
+   * Unified surgical OOXML commit for `matrix_studio_edit_docx`.
+   * Executes replace/insert/delete/style/document directly on the `.docx` XML DOM,
+   * runs all 5 pre-commit OOXML integrity gates, and commits atomically (`author: 'agent'`).
+   */
+  async applyDocxToolEdit(
+    input: DocxProposal,
+    sessionId?: string,
+  ): Promise<{ ok: true; workId: string; revision: number } | { ok: false; reason: string; code: string }> {
+    const parsedResult = parseDocxProposalResult(structuredClone(input))
+    if (!parsedResult.ok) return { ok: false, code: 'invalid', reason: parsedResult.reason }
+    const proposal = parsedResult.proposal
+    const turn = this.resolveActiveTurn(proposal.requestId, sessionId)
+    if (!turn) {
+      return { ok: false, code: 'no-turn', reason: '未找到当前会话的活跃 Word 编辑上下文，请重新发起编辑或刷新页面。' }
+    }
+    const workId = turn.workId
+    const requestId = turn.requestId
+    const opId = `docx_${requestId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 100)}_${Date.now().toString(36)}`
+    let diagnostic: string | undefined
+    let nextDocxBytes: Uint8Array | undefined
+
+    const loadImageBytes = async (src: string): Promise<{ bytes: Uint8Array; mime: 'image/png' | 'image/jpeg' | 'image/webp'; width: number; height: number; assetId: string }> => {
+      const assets = this.assets(workId)
+      const asset = /^data:image\/(?:png|jpeg|webp);base64,/i.test(src)
+        ? await assets.import(src)
+        : await assets.importFile(src)
+      const url = await assets.url(asset.assetId)
+      const m = /^data:(image\/(?:png|jpeg|webp));base64,(.+)$/i.exec(url)
+      check(m, 'invalid')
+      return {
+        bytes: new Uint8Array(Buffer.from(m[2]!, 'base64')),
+        mime: m[1]!.toLowerCase() as 'image/png' | 'image/jpeg' | 'image/webp',
+        width: asset.width,
+        height: asset.height,
+        assetId: asset.assetId,
+      }
+    }
+
+    const result = await this.commit(workId, opId, 'docx-tool', [requestId, proposal], async (doc, work, head) => {
+      if (doc.format !== 'docx') {
+        diagnostic = '当前文档不是 Word (.docx) 格式，请改用 HTML 文档工具。'
+        throw new FailureError('invalid')
+      }
+      const scope = await this.frozen(work, doc, requestId)
+      if (scope.mode === 'ask') {
+        diagnostic = '本轮对话为只读问答模式，不能修改文档。'
+        throw new FailureError('invalid')
+      }
+
+      const entry = head.history[head.revision - 1]!
+      const currentBytes = new Uint8Array(await readFile(`${this.version(work.id, entry)}.docx`))
+      const parts = unpackDocx(currentBytes)
+      const xmlDoc = parseXmlStrict(new TextDecoder().decode(parts['word/document.xml']), 'word/document.xml')
+      const usedParaIds = ensureParaIds(xmlDoc)
+      let nextDocPrId = 100
+      const buildHelpers = {
+        allocateParaId: () => newParaId(usedParaIds),
+        embedImage: async (imageSrc: string, alt?: string, widthPx?: number, heightPx?: number) => {
+          const img = await loadImageBytes(imageSrc)
+          const { registerImageInPackage } = await import('./docx/docx-ooxml.js')
+          const { rId } = registerImageInPackage(parts, img.bytes, img.mime)
+          const w = widthPx ?? Math.min(540, img.width || 480)
+          const h = heightPx ?? Math.round(w * ((img.height || 300) / (img.width || 480)))
+          return { rId, cx: Math.round(w * 9525), cy: Math.round(h * 9525), alt: alt ?? 'Word 图片', docPrId: nextDocPrId++ }
+        },
+      }
+
+      const resolveNodeForBlock = (blockId: string, leafId?: string) => {
+        if (blockId.startsWith('tbl-')) {
+          const tbl = findTableById(xmlDoc, blockId)
+          if (!tbl) { diagnostic = `未找到目标表格：${blockId}`; throw new FailureError('missing') }
+          return tbl
+        }
+        const paraId = (leafId && leafId !== blockId ? leafId : blockId).replace(/-L$/, '').replace(/^list-/, '')
+        const p = findParagraphById(xmlDoc, paraId)
+        if (!p) { diagnostic = `未找到目标段落：${paraId}`; throw new FailureError('missing') }
+        return p
+      }
+
+      try {
+        if (proposal.mode === 'document') {
+          if (proposal.baseDocRevision !== undefined && proposal.baseDocRevision !== doc.revision) {
+            diagnostic = `文档版本已更新（当前 v${doc.revision}，提案基线 v${proposal.baseDocRevision}），请基于最新版本重试。`
+            throw new FailureError('stale')
+          }
+          await replaceBodyWithBlocks(xmlDoc, proposal.blocks, buildHelpers)
+        } else if (proposal.mode === 'insert') {
+          if (proposal.position === 'end') {
+            await insertBlocksInBody(xmlDoc, 'end', undefined, proposal.blocks, buildHelpers)
+          } else {
+            if (scope.mode !== 'ranges') {
+              diagnostic = '在目标前/后插入需要先选中目标；若要在文末追加请使用 position="end"。'
+              throw new FailureError('invalid')
+            }
+            const targets = selectionTargets(scope.selection)
+            const targetNo = proposal.target ?? (targets.length === 1 ? 1 : undefined)
+            const resolved = targetNo !== undefined ? targets.find(t => t.target === targetNo) : undefined
+            if (!resolved) { diagnostic = `无效的插入目标序号：${String(targetNo)}`; throw new FailureError('invalid') }
+            const blockId = resolved.kind === 'image' ? resolved.image.blockId : resolved.anchor.blockId
+            const leafId = resolved.kind === 'range' ? resolved.anchor.leafId : undefined
+            const node = resolveNodeForBlock(blockId, leafId)
+            await insertBlocksInBody(xmlDoc, proposal.position, node, proposal.blocks, buildHelpers)
+          }
+        } else if (proposal.mode === 'delete') {
+          if (scope.mode !== 'ranges') {
+            diagnostic = '删除目标需要先在文档中选中对应内容。'
+            throw new FailureError('invalid')
+          }
+          const targets = selectionTargets(scope.selection)
+          for (const no of proposal.targets) {
+            const resolved = targets.find(t => t.target === no)
+            if (!resolved) { diagnostic = `无效的删除目标序号：${no}`; throw new FailureError('invalid') }
+            const blockId = resolved.kind === 'image' ? resolved.image.blockId : resolved.anchor.blockId
+            const leafId = resolved.kind === 'range' ? resolved.anchor.leafId : undefined
+            const node = resolveNodeForBlock(blockId, leafId)
+            node.parentNode?.removeChild(node)
+          }
+        } else if (proposal.mode === 'style') {
+          if (scope.mode === 'ranges') {
+            const targets = selectionTargets(scope.selection)
+            const targetNo = proposal.target ?? (targets.length === 1 ? 1 : undefined)
+            const resolved = targetNo !== undefined ? targets.find(t => t.target === targetNo) : undefined
+            if (!resolved || resolved.kind !== 'range') { diagnostic = '仅支持对文字段落或表格目标调整样式。'; throw new FailureError('invalid') }
+            if (resolved.anchor.table) {
+              const tbl = findTableById(xmlDoc, resolved.anchor.blockId)
+              if (!tbl) { diagnostic = '未找到目标表格。'; throw new FailureError('missing') }
+              applyStyleToTableCells(xmlDoc, tbl, resolved.anchor.table.scope, resolved.anchor.table, proposal)
+            } else {
+              const para = resolveNodeForBlock(resolved.anchor.blockId, resolved.anchor.leafId)
+              if (para.localName !== 'p') { diagnostic = '目标不是段落或表格，无法直接应用样式。'; throw new FailureError('invalid') }
+              applyStyleToParagraph(xmlDoc, para, proposal)
+            }
+          } else if (proposal.blockId) {
+            if (proposal.blockId.startsWith('tbl-')) {
+              const tbl = findTableById(xmlDoc, proposal.blockId)
+              if (!tbl) { diagnostic = `未找到目标表格：${proposal.blockId}`; throw new FailureError('missing') }
+              const tblScope = proposal.rowIndex !== undefined ? 'row' : 'table'
+              applyStyleToTableCells(xmlDoc, tbl, tblScope, { rowIndex: proposal.rowIndex }, proposal)
+            } else {
+              const para = resolveNodeForBlock(proposal.blockId)
+              if (para.localName !== 'p') { diagnostic = '目标不是段落或表格，无法直接应用样式。'; throw new FailureError('invalid') }
+              applyStyleToParagraph(xmlDoc, para, proposal)
+            }
+          } else {
+            diagnostic = '调整样式请先在文档中选中目标，或在 mode="style" 中传入 blockId（表格行可附带 rowIndex）。'
+            throw new FailureError('invalid')
+          }
+        } else if (proposal.mode === 'replace') {
+          if (scope.mode !== 'ranges') {
+            diagnostic = '当前没有选中的局部目标，整篇起草请用 mode="document"，文末追加请用 mode="insert", position="end"。'
+            throw new FailureError('invalid')
+          }
+          const targets = selectionTargets(scope.selection)
+          const sorted = [...proposal.edits].sort((a, b) => {
+            const ta = targets.find(t => t.target === (a.target ?? 1))
+            const tb = targets.find(t => t.target === (b.target ?? 1))
+            return (tb?.kind === 'range' ? tb.anchor.start : 0) - (ta?.kind === 'range' ? ta.anchor.start : 0)
+          })
+          for (const edit of sorted) {
+            const targetNo = edit.target ?? (targets.length === 1 ? 1 : undefined)
+            const resolved = targetNo !== undefined ? targets.find(t => t.target === targetNo) : undefined
+            if (!resolved) { diagnostic = `无效的 target 序号：${String(targetNo)}`; throw new FailureError('invalid') }
+            if (resolved.kind === 'image') {
+              const para = resolveNodeForBlock(resolved.image.blockId)
+              if (edit.imageSrc) {
+                const img = await loadImageBytes(edit.imageSrc)
+                replaceImageInParagraph(parts, para, img.bytes, img.mime, { alt: edit.alt, widthPx: Math.min(540, img.width), heightPx: Math.min(400, img.height) })
+              } else if (edit.alt !== undefined) {
+                const docPrs = para.getElementsByTagName('wp:docPr')
+                if (docPrs[0]) docPrs[0].setAttribute('descr', edit.alt)
+              }
+              continue
+            }
+            const anchor = resolved.anchor
+            if (anchor.table && (anchor.table.scope === 'cell' || anchor.table.scope === 'row' || anchor.table.scope === 'col')) {
+              const tbl = findTableById(xmlDoc, anchor.blockId)
+              if (!tbl) { diagnostic = '未找到目标表格。'; throw new FailureError('missing') }
+              const values = edit.cells ?? (edit.text !== undefined ? [edit.text] : undefined)
+              if (!values) { diagnostic = '修改表格行列或单元格请提供 cells 数组或 text。'; throw new FailureError('invalid') }
+              updateTableCells(xmlDoc, tbl, anchor.table.scope, anchor.table, values)
+              continue
+            }
+            if (edit.blocks && edit.blocks.length > 0) {
+              const node = resolveNodeForBlock(anchor.blockId, anchor.leafId)
+              await insertBlocksInBody(xmlDoc, 'before', node, edit.blocks, buildHelpers)
+              node.parentNode?.removeChild(node)
+              continue
+            }
+            if (edit.text !== undefined) {
+              const para = resolveNodeForBlock(anchor.blockId, anchor.leafId)
+              if (para.localName !== 'p') { diagnostic = '目标不是文本段落，请传 blocks 或 cells。'; throw new FailureError('invalid') }
+              if (anchor.start === 0 && anchor.end === anchor.quote.length) {
+                replaceParagraphText(xmlDoc, para, edit.text)
+              } else {
+                spliceParagraphText(xmlDoc, para, anchor.start, anchor.end, anchor.quote, edit.text)
+              }
+              continue
+            }
+            diagnostic = `target ${targetNo} 缺少有效替换内容。`
+            throw new FailureError('invalid')
+          }
+        }
+      } catch (err) {
+        if (err instanceof DocxError) {
+          diagnostic = err.message
+          throw new FailureError(err.code === 'stale' ? 'stale' : err.code === 'too-large' ? 'too-large' : 'invalid')
+        }
+        throw err
+      }
+
+      parts['word/document.xml'] = new TextEncoder().encode(serializeXml(xmlDoc))
+      try {
+        nextDocxBytes = validateAndPackDocx(parts)
+      } catch (err) {
+        diagnostic = err instanceof Error ? err.message : 'OOXML 预校验未通过'
+        throw new FailureError('invalid')
+      }
+      const assets = this.assets(workId)
+      return projectDocx(nextDocxBytes, {
+        author: 'agent',
+        updatedAt: new Date().toISOString(),
+        previous: proposal.mode === 'document' ? undefined : doc.blocks,
+        registerImage: async (bytes, mime) => {
+          const dataUrl = `data:${mime};base64,${Buffer.from(bytes).toString('base64')}`
+          return (await assets.import(dataUrl)).assetId
+        },
+      })
+    }, { requestId, author: 'agent', reset: proposal.mode === 'document', docxBytes: () => nextDocxBytes })
+
+    if (result.status === 'accepted' || result.status === 'unchanged') {
+      return { ok: true, workId, revision: result.revision }
+    }
+    if (diagnostic) return { ok: false, code: result.status, reason: diagnostic }
+    if (result.status === 'stale') {
+      return { ok: false, code: 'stale', reason: '目标段落已被用户修改或版本已过期，请基于最新内容重新提交。' }
+    }
+    return { ok: false, code: result.status, reason: `Word 文档写入失败（${result.status}），请检查参数后重试。` }
   }
 
   private consume(requestId: string) {

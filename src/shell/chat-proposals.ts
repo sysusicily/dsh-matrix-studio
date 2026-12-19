@@ -12,11 +12,12 @@
  * So a closed turn yields exactly one thing to write — the tool proposal when
  * the model called the tool, otherwise the answer's own text.
  */
-import { DOC_TOOL_NAME, fenceProposal, parseProposal, type Proposal } from '../shared/doc.js'
+import { DOC_TOOL_NAME, docToolName, fenceProposal, parseProposal, type Proposal } from '../shared/doc.js'
 import { asRecord, type MirrorEntry } from './session-mirror.js'
 
 /** What one closed turn asked the document to become. */
 export type LatestWrite =
+  | { kind: 'applied'; key: string; revision?: number; workId?: string }
   | { kind: 'proposal'; key: string; proposal: Proposal; applied?: boolean; revision?: number }
   | { kind: 'answer'; key: string; text: string }
 
@@ -35,7 +36,7 @@ function textOf(content: unknown): string {
 }
 
 function isDocToolName(name: unknown): boolean {
-  return name === DOC_TOOL_NAME || name === '提出文档编辑'
+  return name === DOC_TOOL_NAME || name === docToolName('docx') || name === '提出文档编辑'
 }
 
 function callIdOf(data: Record<string, unknown>, message?: Record<string, unknown>): string | undefined {
@@ -53,27 +54,41 @@ function isFailedResult(data: Record<string, unknown>, message?: Record<string, 
     || message?.isError === true
 }
 
-function parseMetaProposal(value: unknown): { proposal: Proposal; applied?: boolean; revision?: number } | null {
+type ParsedResult =
+  | { kind: 'applied'; revision?: number; workId?: string }
+  | { kind: 'proposal'; proposal: Proposal; applied?: boolean; revision?: number }
+
+function parseMetaProposal(value: unknown): ParsedResult | null {
   if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
     const obj = value as Record<string, unknown>
     if (obj.applied === true) {
-      const { applied: _a, revision, workId: _w, ...rest } = obj
+      const { applied: _a, revision, workId, ...rest } = obj
       const parsed = parseProposal(rest)
       if (parsed) {
         return {
+          kind: 'proposal',
           proposal: parsed,
           applied: true,
           ...(typeof revision === 'number' ? { revision } : {}),
         }
       }
+      // Word (`matrix_studio_edit_docx`) or future format tools commit directly in DocStore
+      // and return `{ applied: true, revision, workId }` without HTML proposal shapes.
+      if (typeof revision === 'number' || typeof workId === 'string') {
+        return {
+          kind: 'applied',
+          ...(typeof revision === 'number' ? { revision } : {}),
+          ...(typeof workId === 'string' ? { workId } : {}),
+        }
+      }
     }
   }
   const direct = parseProposal(value)
-  return direct ? { proposal: direct } : null
+  return direct ? { kind: 'proposal', proposal: direct } : null
 }
 
 /** One proposal carried by a tool result, or null when this is not one. */
-function fromResult(event: { data?: unknown }, callNames?: ReadonlyMap<string, string>): { proposal: Proposal; applied?: boolean; revision?: number } | null {
+function fromResult(event: { data?: unknown }, callNames?: ReadonlyMap<string, string>): ParsedResult | null {
   const data = asRecord(event.data)
   if (data === undefined) return null
   const source = asRecord(data.source)
@@ -99,7 +114,7 @@ function fromResult(event: { data?: unknown }, callNames?: ReadonlyMap<string, s
     ?? parseMetaProposal(data.content)
   if (found) return found
   const fenced = fenceProposal(textOf(message?.content)) ?? fenceProposal(textOf(data.content))
-  return fenced ? { proposal: fenced } : null
+  return fenced ? { kind: 'proposal', proposal: fenced } : null
 }
 
 function parseJsonValue(raw: unknown): unknown {
@@ -169,6 +184,7 @@ function lastClosedTurn(entries: readonly MirrorEntry[], sessionId: string): Spa
 export function latestWrite(entries: readonly MirrorEntry[], sessionId: string): LatestWrite | undefined {
   const span = lastClosedTurn(entries, sessionId)
   if (span === undefined) return undefined
+  let applied: { key: string; revision?: number; workId?: string; callId?: string } | undefined
   let proposal: { key: string; proposal: Proposal; callId?: string; applied?: boolean; revision?: number } | undefined
   let answer: { key: string; text: string } | undefined
   const callNames = new Map<string, string>()
@@ -200,18 +216,30 @@ export function latestWrite(entries: readonly MirrorEntry[], sessionId: string):
       const callId = data !== undefined ? callIdOf(data, message) : undefined
       if (data !== undefined && isFailedResult(data, message)) {
         if (callId !== undefined && proposal?.callId === callId) proposal = undefined
+        if (callId !== undefined && applied?.callId === callId) applied = undefined
         continue
       }
       const found = fromResult(event, callNames)
       if (found !== null) {
         const turn = data?.turn
-        const reqKey = found.proposal.requestId ?? String(event.seq ?? index)
-        proposal = {
-          key: typeof turn === 'number' ? `${turn}:${reqKey}` : `seq:${String(event.seq ?? index)}`,
-          proposal: found.proposal,
-          ...(found.applied ? { applied: true } : {}),
-          ...(found.revision !== undefined ? { revision: found.revision } : {}),
-          ...(callId !== undefined ? { callId } : {}),
+        if (found.kind === 'applied') {
+          applied = {
+            key: typeof turn === 'number' ? `${turn}:applied:${String(found.revision ?? event.seq ?? index)}` : `seq:${String(event.seq ?? index)}`,
+            ...(found.revision !== undefined ? { revision: found.revision } : {}),
+            ...(found.workId !== undefined ? { workId: found.workId } : {}),
+            ...(callId !== undefined ? { callId } : {}),
+          }
+          proposal = undefined
+        } else {
+          const reqKey = found.proposal.requestId ?? String(event.seq ?? index)
+          proposal = {
+            key: typeof turn === 'number' ? `${turn}:${reqKey}` : `seq:${String(event.seq ?? index)}`,
+            proposal: found.proposal,
+            ...(found.applied ? { applied: true } : {}),
+            ...(found.revision !== undefined ? { revision: found.revision } : {}),
+            ...(callId !== undefined ? { callId } : {}),
+          }
+          applied = undefined
         }
       }
       continue
@@ -230,6 +258,7 @@ export function latestWrite(entries: readonly MirrorEntry[], sessionId: string):
     }
     answer = { key: `answer:${String(message?.id ?? event.seq ?? index)}`, text }
   }
+  if (applied !== undefined) return { kind: 'applied', key: applied.key, ...(applied.revision !== undefined ? { revision: applied.revision } : {}), ...(applied.workId !== undefined ? { workId: applied.workId } : {}) }
   if (proposal !== undefined) return { kind: 'proposal', ...proposal }
   if (answer !== undefined) return { kind: 'answer', ...answer }
   return undefined

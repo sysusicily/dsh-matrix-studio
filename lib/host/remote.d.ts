@@ -50,6 +50,19 @@ export declare class StudioRemote extends TypertRemoteService {
         work: Work;
         document: DocDocument;
     }>;
+    /** Upload a base64 chunk of a local `.docx`/`.doc` file before calling `importDocxWork`. */
+    uploadDocFileChunk(handle: string, chunk: string): Promise<string>;
+    /** Import an uploaded `.docx` (or `.doc` upgraded via `ctx.officeKit`) as a new Word document work. */
+    importDocxWork(opId: string, title: string, uploadHandle: string, ext: string, sessionId: string): Promise<{
+        work: Work;
+        document: DocDocument;
+    }>;
+    /** Optional paginated PDF preview for a Word work via host `ctx.officeKit`. */
+    renderDocxPdf(workId: string, revision: number): Promise<{
+        available: boolean;
+        pdfBase64?: string;
+        missingFonts?: string[];
+    }>;
     readDoc(workId: string): Promise<DocDocument>;
     saveDocBlocks(workId: string, edit: DocEdit): Promise<CommitResult>;
     saveDocStructure(workId: string, opId: string, epoch: number, baseDocRevision: number, blocks: DocBlock[]): Promise<CommitResult>;
@@ -86,6 +99,8 @@ export declare class StudioRemote extends TypertRemoteService {
     exportDoc(workId: string, revision: number): Promise<{
         filename: string;
         html: string;
+        mime?: string;
+        base64?: string;
     }>;
     listWorks(): Promise<WorkList>;
     createWork(channel: string, accountId: string, sessionId: string): Promise<Work>;

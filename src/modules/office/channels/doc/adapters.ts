@@ -21,18 +21,25 @@ function stub(id: Exclude<DocFormat, 'html'>, disabledReasonKey: string): DocFor
 }
 
 const html = { id: 'html', available: true, disabledReasonKey: '' } as const
+const docx = { id: 'docx', available: true, disabledReasonKey: '' } as const
 const disabled = {
-  docx: stub('docx', 'wordFormatSoon'),
   pptx: stub('pptx', 'pptFormatSoon'),
 }
 
-export const docFormats: FormatInfo[] = [html, ...Object.values(disabled)]
+export const docFormats: FormatInfo[] = [html, docx, ...Object.values(disabled)]
   .map(({ id, available, disabledReasonKey }) => ({ id, available, disabledReasonKey }))
 
 export function docAdapters(store: Omit<DocFormatAdapter, keyof FormatInfo>): Record<DocFormat, DocFormatAdapter> {
   return {
     html: {
       ...html,
+      create: (work, title) => store.create(work, title),
+      load: id => store.load(id),
+      save: (doc, revision, opId) => store.save(doc, revision, opId),
+      export: store.export?.bind(store),
+    },
+    docx: {
+      ...docx,
       create: (work, title) => store.create(work, title),
       load: id => store.load(id),
       save: (doc, revision, opId) => store.save(doc, revision, opId),

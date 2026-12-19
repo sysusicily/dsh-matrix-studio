@@ -31,6 +31,17 @@ export interface StudioApi {
         work: Work;
         document: DocDocument;
     }>;
+    /** Import a local `.docx` (or `.doc` upgraded via host `officeKit`) as a new Word document work. */
+    importDocxWork?(opId: string, title: string, base64: string, ext: string, sessionId?: string): Promise<{
+        work: Work;
+        document: DocDocument;
+    }>;
+    /** Optional paginated PDF preview for a Word document via host `officeKit`. */
+    renderDocxPdf?(workId: string, revision: number): Promise<{
+        available: boolean;
+        pdfBase64?: string;
+        missingFonts?: string[];
+    }>;
     readDoc(workId: string): Promise<DocDocument>;
     saveDocBlocks(workId: string, edit: DocEdit): Promise<CommitResult>;
     saveDocStructure(workId: string, opId: string, epoch: number, baseDocRevision: number, blocks: DocBlock[]): Promise<CommitResult>;
@@ -61,6 +72,8 @@ export interface StudioApi {
     exportDoc(workId: string, revision: number): Promise<{
         filename: string;
         html: string;
+        mime?: string;
+        base64?: string;
     }>;
     listWorks(): Promise<WorkList>;
     /**

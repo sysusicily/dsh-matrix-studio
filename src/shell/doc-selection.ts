@@ -56,6 +56,7 @@ export function sameLevelTextHost(root: HTMLElement, range: Range): HTMLElement 
   const start = textHostOf(range.startContainer, root)
   const end = textHostOf(range.endContainer, root)
   if (!start || start !== end) return
+  if (start.closest('[data-opaque]')) return
   return start
 }
 

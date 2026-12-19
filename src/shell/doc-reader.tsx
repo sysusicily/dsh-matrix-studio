@@ -789,7 +789,7 @@ export function patchIframeDocument(idoc: Document, nextHtml: string): boolean {
   }
 
   // 2. Sync root attributes without disturbing zoom inline style.
-  for (const attr of ['lang', 'data-doc-style', 'data-doc-theme']) {
+  for (const attr of ['lang', 'data-doc-style', 'data-doc-theme', 'data-doc-format']) {
     const val = parsed.documentElement.getAttribute(attr)
     if (val === null) idoc.documentElement.removeAttribute(attr)
     else if (idoc.documentElement.getAttribute(attr) !== val) idoc.documentElement.setAttribute(attr, val)

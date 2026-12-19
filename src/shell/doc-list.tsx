@@ -29,14 +29,15 @@ export function NewDocDialog({ t, api, works, onCancel, onCreated }: {
   const dialog = useRef<HTMLDialogElement>(null)
   const [title, setTitle] = useState('')
   const [formats, setFormats] = useState<Formats>()
+  const [selectedFormat, setSelectedFormat] = useState<DocFormat>('html')
   const [retry, setRetry] = useState(0)
   const [busy, setBusy] = useState(false)
   const [failed, setFailed] = useState(false)
   const sending = useRef(false)
   const composing = useRef(false)
-  const attempt = useRef<{ title: string; opId: string; sessionId?: string } | undefined>(undefined)
+  const attempt = useRef<{ title: string; format: DocFormat; opId: string; sessionId?: string } | undefined>(undefined)
   const valid = validDocTitle(title)
-  const enabled = formats?.some(item => item.id === 'html' && item.available)
+  const enabled = formats?.some(item => item.id === selectedFormat && item.available)
 
   useLayoutEffect(() => {
     const node = dialog.current!
@@ -62,12 +63,12 @@ export function NewDocDialog({ t, api, works, onCancel, onCreated }: {
     try {
       const name = uniqueTitle(title.trim() || t('docUntitled'), works)
       // A lost response must not create another conversation or document on retry.
-      if (attempt.current?.title !== name) {
+      if (attempt.current?.title !== name || attempt.current.format !== selectedFormat) {
         const sessionId = await api.createSession?.().catch(() => undefined)
-        attempt.current = { title: name, opId: docId(), sessionId }
+        attempt.current = { title: name, format: selectedFormat, opId: docId(), sessionId }
       }
       const { opId, sessionId } = attempt.current
-      const { work, document } = await api.createDocWork(opId, 'html', name, sessionId)
+      const { work, document } = await api.createDocWork(opId, selectedFormat, name, sessionId)
       onCreated({ ...work, updatedAt: document.updatedAt })
     } catch {
       sending.current = false
@@ -98,12 +99,16 @@ export function NewDocDialog({ t, api, works, onCancel, onCreated }: {
           <legend>{t('docFormat')}</legend>
           <div className="ms-doc-formats">
             {formats?.map(item => {
-              const active = item.id === 'html' && item.available
+              const active = item.id === selectedFormat && item.available
+              const hintKey: StudioKey = item.available
+                ? (item.id === 'docx' ? 'docWordHint' : 'docHtmlHint')
+                : (item.disabledReasonKey || 'docFormatFailed') as StudioKey
               return (
                 <label key={item.id} data-format={item.id} data-active={active}>
-                  <input type="radio" name="doc-format" checked={active} disabled={!active || busy} readOnly />
+                  <input type="radio" name="doc-format" checked={active} disabled={!item.available || busy}
+                    onChange={() => { if (item.available) setSelectedFormat(item.id) }} />
                   <span>{t(formatLabels[item.id])}{active && ' ✓'}
-                    <small>{t(active ? 'docHtmlHint' : (item.disabledReasonKey || 'docFormatFailed') as StudioKey)}</small>
+                    <small>{t(hintKey)}</small>
                   </span>
                 </label>
               )
@@ -119,7 +124,7 @@ export function NewDocDialog({ t, api, works, onCancel, onCreated }: {
         <footer>
           <button type="button" onClick={onCancel} disabled={busy}>{t('cancelEdit')}</button>
           <button type="submit" className="dsh-matrix-studio-primary" disabled={busy || !valid || !enabled}>
-            {t(busy ? 'docCreating' : 'docCreate')}
+            {t(busy ? 'docCreating' : (selectedFormat === 'docx' ? 'docCreateWord' : 'docCreate'))}
           </button>
         </footer>
       </form>
@@ -147,18 +152,31 @@ function httpUrl(value: string): string | undefined {
   }
 }
 
-function openFailure(error: unknown): StudioKey {
+const DOCX_MAX_BYTES = 20 * 1024 * 1024
+
+function openFailure(error: unknown, isDocx = false): StudioKey {
   const message = error instanceof Error ? error.message : ''
-  if (message.includes('too-large')) return 'docOpenTooLarge'
+  if (message.includes('doc-requires-officekit')) return 'docOpenDocRequiresKit'
+  if (message.includes('too-large')) return isDocx ? 'docOpenWordTooLarge' : 'docOpenTooLarge'
   if (message.includes('network')) return 'docOpenNetwork'
   if (message.includes('empty')) return 'docOpenEmpty'
-  if (message.includes('invalid')) return 'docOpenNotHtml'
+  if (message.includes('invalid')) return isDocx ? 'docOpenNotDocx' : 'docOpenNotHtml'
   return 'docOpenFailed'
 }
 
 function phaseTwoFile(name: string): boolean {
   const lower = name.toLowerCase()
-  return ['.doc', '.docx', '.ppt', '.pptx'].some(ext => lower.endsWith(ext))
+  return ['.ppt', '.pptx'].some(ext => lower.endsWith(ext))
+}
+
+async function fileToBase64(file: File): Promise<string> {
+  const buf = new Uint8Array(await file.arrayBuffer())
+  let binary = ''
+  const chunk = 0x8000
+  for (let i = 0; i < buf.length; i += chunk) {
+    binary += String.fromCharCode(...buf.subarray(i, i + chunk))
+  }
+  return btoa(binary)
 }
 
 export function OpenDocDialog({ t, api, works, onCancel, onOpened }: {
@@ -166,7 +184,7 @@ export function OpenDocDialog({ t, api, works, onCancel, onOpened }: {
 }): ReactNode {
   const dialog = useRef<HTMLDialogElement>(null)
   const picker = useRef<HTMLInputElement>(null)
-  const [mode, setMode] = useState<'file' | 'link'>('file')
+  const [mode, setMode] = useState<'file' | 'link' | 'docx'>('file')
   const [file, setFile] = useState<File>()
   const [over, setOver] = useState(false)
   const [link, setLink] = useState('')
@@ -176,7 +194,7 @@ export function OpenDocDialog({ t, api, works, onCancel, onOpened }: {
   const composing = useRef(false)
   const attempt = useRef<{ key: string; title: string; opId: string; sessionId?: string } | undefined>(undefined)
   const url = httpUrl(link)
-  const ready = mode === 'file' ? file !== undefined : url !== undefined
+  const ready = mode === 'link' ? url !== undefined : file !== undefined
 
   useLayoutEffect(() => {
     const node = dialog.current!
@@ -196,6 +214,21 @@ export function OpenDocDialog({ t, api, works, onCancel, onOpened }: {
       return
     }
     const lower = next.name.toLowerCase()
+    if (mode === 'docx' || lower.endsWith('.docx') || lower.endsWith('.doc')) {
+      if (!lower.endsWith('.docx') && !lower.endsWith('.doc')) {
+        setFile(undefined)
+        setFailed('docOpenNotDocx')
+        return
+      }
+      if (next.size > DOCX_MAX_BYTES) {
+        setFile(undefined)
+        setFailed('docOpenWordTooLarge')
+        return
+      }
+      if (mode !== 'docx') setMode('docx')
+      setFile(next)
+      return
+    }
     if (!lower.endsWith('.html') && !lower.endsWith('.htm')) {
       setFile(undefined)
       setFailed('docOpenNotHtml')
@@ -216,6 +249,27 @@ export function OpenDocDialog({ t, api, works, onCancel, onOpened }: {
     setBusy(true)
     setFailed(undefined)
     try {
+      if (mode === 'docx') {
+        const chosen = file
+        if (chosen === undefined || !api.importDocxWork) {
+          sending.current = false
+          setBusy(false)
+          return
+        }
+        const ext = chosen.name.toLowerCase().endsWith('.doc') ? '.doc' : '.docx'
+        const base64 = await fileToBase64(chosen)
+        const baseTitle = fileTitle(chosen.name)
+        const sourceKey = `docx:${chosen.name}:${chosen.size}:${chosen.lastModified}`
+        const name = uniqueTitle(clipTitle(baseTitle) || t('docUntitled'), works)
+        if (attempt.current?.key !== sourceKey || attempt.current.title !== name) {
+          const sessionId = await api.createSession?.().catch(() => undefined)
+          attempt.current = { key: sourceKey, title: name, opId: docId(), sessionId }
+        }
+        const { opId, sessionId } = attempt.current
+        const { work, document } = await api.importDocxWork(opId, name, base64, ext, sessionId)
+        onOpened({ ...work, updatedAt: document.updatedAt })
+        return
+      }
       let html: string
       let baseTitle: string
       let sourceKey: string
@@ -251,7 +305,7 @@ export function OpenDocDialog({ t, api, works, onCancel, onOpened }: {
       onOpened({ ...work, updatedAt: document.updatedAt })
     } catch (error) {
       sending.current = false
-      setFailed(openFailure(error))
+      setFailed(openFailure(error, mode === 'docx'))
       setBusy(false)
     }
   }
@@ -283,9 +337,12 @@ export function OpenDocDialog({ t, api, works, onCancel, onOpened }: {
                 <small>{t('docOpenLinkHint')}</small>
               </span>
             </label>
-            <label data-format="docx">
-              <input type="radio" name="open-source" disabled readOnly />
-              <span>{t('docWord')}<small>{t('wordFormatSoon')}</small></span>
+            <label data-format="docx" data-active={mode === 'docx'}>
+              <input type="radio" name="open-source" checked={mode === 'docx'} disabled={busy}
+                onChange={() => { setMode('docx'); setFile(undefined); setFailed(undefined) }} />
+              <span>{t('docOpenWord')}{mode === 'docx' && ' ✓'}
+                <small>{t('docOpenWordHint')}</small>
+              </span>
             </label>
             <label data-format="pptx">
               <input type="radio" name="open-source" disabled readOnly />
@@ -293,7 +350,7 @@ export function OpenDocDialog({ t, api, works, onCancel, onOpened }: {
             </label>
           </div>
         </fieldset>
-        {mode === 'file' ? (
+        {mode !== 'link' ? (
           <div className="ms-open-file-slot"
             onDragEnter={event => { event.preventDefault(); if (!busy) setOver(true) }}
             onDragOver={event => { event.preventDefault(); if (!busy) setOver(true) }}
@@ -303,14 +360,16 @@ export function OpenDocDialog({ t, api, works, onCancel, onOpened }: {
               setOver(false)
               if (!busy) chooseFile(event.dataTransfer.files[0])
             }}>
-            <input hidden type="file" accept=".html,.htm,text/html" ref={picker} aria-label={t('docOpenChoose')}
+            <input hidden type="file"
+              accept={mode === 'docx' ? '.docx,.doc,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/msword' : '.html,.htm,text/html'}
+              ref={picker} aria-label={t(mode === 'docx' ? 'docOpenWordChoose' : 'docOpenChoose')}
               onChange={event => { chooseFile(event.target.files?.[0]); event.target.value = '' }} />
             <button type="button" className="ms-open-file" data-chosen={file ? 'true' : 'false'} data-over={over ? 'true' : 'false'}
               disabled={busy} onClick={() => picker.current?.click()}>
               <span className="ms-open-file-mark" aria-hidden="true"><Glyph name="file" size={18} /></span>
               <span className="ms-open-file-copy">
-                <strong title={file?.name}>{file?.name ?? t('docOpenChoose')}</strong>
-                <small>{file ? t('docHtml') : t('docOpenDrop')}</small>
+                <strong title={file?.name}>{file?.name ?? t(mode === 'docx' ? 'docOpenWordChoose' : 'docOpenChoose')}</strong>
+                <small>{file ? t(mode === 'docx' ? 'docWord' : 'docHtml') : t('docOpenDrop')}</small>
               </span>
               {file ? <span className="ms-open-file-action">{t('docOpenReplace')}</span> : null}
             </button>
@@ -403,7 +462,9 @@ export function DocList({ t, works, controls, canvas, loading, failed, notice, s
                 ) : <>
                   <button className="ms-doc-open" ref={selectedId === work.id ? selected : undefined}
                     onClick={() => { setMenu(undefined); onOpen(work.id) }}>
-                    <strong>{work.title || t('docUntitled')}</strong><span>HTML</span><span>{status(work)}</span>
+                    <strong>{work.title || t('docUntitled')}</strong>
+                    <span data-format={work.docFormat ?? 'html'}>{work.docFormat === 'docx' ? 'DOCX' : 'HTML'}</span>
+                    <span>{status(work)}</span>
                     <time dateTime={work.updatedAt}>{work.updatedAt ? date.format(new Date(work.updatedAt)) : '—'}</time>
                   </button>
                   {controls.confirmId === work.id ? <>

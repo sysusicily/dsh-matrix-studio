@@ -16,6 +16,11 @@ import { type Proposal } from '../shared/doc.js';
 import { type MirrorEntry } from './session-mirror.js';
 /** What one closed turn asked the document to become. */
 export type LatestWrite = {
+    kind: 'applied';
+    key: string;
+    revision?: number;
+    workId?: string;
+} | {
     kind: 'proposal';
     key: string;
     proposal: Proposal;

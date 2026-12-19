@@ -19,7 +19,7 @@
 import { randomUUID } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
 import type { DocDocument, TurnContext } from '../shared/doc.js'
-import { DOC_CONTEXT_MARKER, DOC_TOOL_NAME, docContextText, docId } from '../shared/doc.js'
+import { DOC_CONTEXT_MARKER, docContextText, docId, docToolName } from '../shared/doc.js'
 import type { Work } from '../shared/work.js'
 import type { DocStore } from './doc-store.js'
 
@@ -190,7 +190,7 @@ export function installDocContext(ctx: Context, docs: DocStore): (() => void) | 
     const turn = pending ?? documentTurn(doc, work)
     if (turn === undefined) return decision
     const userPrompt = latestUserPrompt(payload.messages as readonly { role?: unknown; content?: unknown }[] | undefined)
-    const text = docContextText(turn, doc, DOC_TOOL_NAME, userPrompt)
+    const text = docContextText(turn, doc, docToolName(doc.format), userPrompt)
     // A pending selection turn is already frozen in DocStore; a fresh
     // whole-document turn needs to be frozen best-effort before the model runs.
     if (pending === undefined) {

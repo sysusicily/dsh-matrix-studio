@@ -38,6 +38,9 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
     'studio/createDocWork'(opId: string, format: DocFormat, title: string, sessionId: string, signal?: AbortSignal): Promise<RemoteResult<{ work: Work; document: DocDocument }>>
     'studio/fetchDocHtml'(url: string, signal?: AbortSignal): Promise<RemoteResult<{ html: string; title: string }>>
     'studio/importDocWork'(opId: string, title: string, html: string, sessionId: string, signal?: AbortSignal): Promise<RemoteResult<{ work: Work; document: DocDocument }>>
+    'studio/uploadDocFileChunk'(handle: string, chunk: string, signal?: AbortSignal): Promise<RemoteResult<string>>
+    'studio/importDocxWork'(opId: string, title: string, uploadHandle: string, ext: string, sessionId: string, signal?: AbortSignal): Promise<RemoteResult<{ work: Work; document: DocDocument }>>
+    'studio/renderDocxPdf'(workId: string, revision: number, signal?: AbortSignal): Promise<RemoteResult<{ available: boolean; pdfBase64?: string; missingFonts?: string[] }>>
     'studio/readDoc'(workId: string, signal?: AbortSignal): Promise<RemoteResult<DocDocument>>
     'studio/saveDocBlocks'(workId: string, edit: DocEdit, signal?: AbortSignal): Promise<RemoteResult<CommitResult>>
     'studio/saveDocStructure'(workId: string, opId: string, epoch: number, baseDocRevision: number, blocks: DocBlock[], signal?: AbortSignal): Promise<RemoteResult<CommitResult>>
@@ -61,7 +64,7 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
     'studio/listDocVersions'(workId: string, cursor: number, signal?: AbortSignal): Promise<RemoteResult<DocVersion[]>>
     'studio/getDocVersion'(workId: string, n: number, signal?: AbortSignal): Promise<RemoteResult<DocDocument>>
     'studio/restoreDocVersion'(workId: string, n: number, baseDocRevision: number, opId: string, signal?: AbortSignal): Promise<RemoteResult<CommitResult>>
-    'studio/exportDoc'(workId: string, revision: number, signal?: AbortSignal): Promise<RemoteResult<{ filename: string; html: string }>>
+    'studio/exportDoc'(workId: string, revision: number, signal?: AbortSignal): Promise<RemoteResult<{ filename: string; html: string; mime?: string; base64?: string }>>
     'studio/listWorks'(signal?: AbortSignal): Promise<RemoteResult<WorkList>>
     'studio/createWork'(channel: string, accountId: string, sessionId: string, signal?: AbortSignal): Promise<RemoteResult<Work>>
     'studio/ensureSession'(workId: string, sessionId: string, signal?: AbortSignal): Promise<RemoteResult<Work>>
@@ -305,6 +308,45 @@ export const studioRemote: TypertRemoteContribution = {
     ],
     cancellation: { parameter: 'signal' },
     result: identity('dsh-matrix-studio#createDocWorkResult'),
+  }, {
+    id: 'dsh-matrix-studio#studio/uploadDocFileChunk',
+    service: 'studio',
+    namespace: 'studio',
+    method: 'uploadDocFileChunk',
+    invocation: { kind: 'direct' },
+    parameters: [
+      { name: 'handle', wire: 'handle', source: 'json', codec: stringCodec },
+      { name: 'chunk', wire: 'chunk', source: 'json', codec: stringCodec },
+    ],
+    cancellation: { parameter: 'signal' },
+    result: stringCodec,
+  }, {
+    id: 'dsh-matrix-studio#studio/importDocxWork',
+    service: 'studio',
+    namespace: 'studio',
+    method: 'importDocxWork',
+    invocation: { kind: 'direct' },
+    parameters: [
+      { name: 'opId', wire: 'opId', source: 'json', codec: stringCodec },
+      { name: 'title', wire: 'title', source: 'json', codec: stringCodec },
+      { name: 'uploadHandle', wire: 'uploadHandle', source: 'json', codec: stringCodec },
+      { name: 'ext', wire: 'ext', source: 'json', codec: stringCodec },
+      { name: 'sessionId', wire: 'sessionId', source: 'json', codec: stringCodec },
+    ],
+    cancellation: { parameter: 'signal' },
+    result: identity('dsh-matrix-studio#createDocWorkResult'),
+  }, {
+    id: 'dsh-matrix-studio#studio/renderDocxPdf',
+    service: 'studio',
+    namespace: 'studio',
+    method: 'renderDocxPdf',
+    invocation: { kind: 'direct' },
+    parameters: [
+      { name: 'workId', wire: 'workId', source: 'json', codec: stringCodec },
+      { name: 'revision', wire: 'revision', source: 'json', codec: numberCodec },
+    ],
+    cancellation: { parameter: 'signal' },
+    result: identity('dsh-matrix-studio#renderDocxPdfResult'),
   }, {
     id: 'dsh-matrix-studio#studio/readDoc',
     service: 'studio',

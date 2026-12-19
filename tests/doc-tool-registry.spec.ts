@@ -15,7 +15,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { Context, Service } from '@deepseek-ai/cordis'
 import { ToolsService } from '@deepseek-ai/dsh-tools'
 import { apply } from '../src/host/index.ts'
-import { DOC_TOOL_NAME } from '../src/shared/doc.ts'
+import { DOC_TOOL_NAME, docToolName } from '../src/shared/doc.ts'
 import { PATCH_TOOL_NAME } from '../src/shared/patch.ts'
 
 const directories: string[] = []
@@ -98,6 +98,7 @@ describe('the host registry accepts the write-back tools', () => {
     const registered = (tools as unknown as { ownLayer(): { tools: { keys(): Iterable<string> } } | undefined })
     const names = [...(registered.ownLayer()?.tools.keys() ?? [])]
     expect(names).toContain(DOC_TOOL_NAME)
+    expect(names).toContain(docToolName('docx'))
     expect(names).toContain(PATCH_TOOL_NAME)
   })
 })

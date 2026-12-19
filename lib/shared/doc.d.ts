@@ -1,11 +1,18 @@
 export type DocFormat = 'html' | 'docx' | 'pptx';
 export type DocAuthor = 'human' | 'agent' | 'import';
+export type OoxmlOpaqueKind = 'chart' | 'math' | 'smartart' | 'drawing' | 'sdt' | 'other';
 export type Mark = {
     type: 'strong' | 'em' | 'underline' | 'strike' | 'code';
 } | {
     type: 'link';
     href: string;
     title?: string;
+} | {
+    type: 'color';
+    hex: string;
+} | {
+    type: 'highlight';
+    color: string;
 };
 export type Run = {
     text: string;
@@ -16,6 +23,7 @@ export type Run = {
 export type Leaf = {
     id: string;
     runs: Run[];
+    bg?: string;
 };
 export type Body = {
     kind: 'paragraph' | 'quote' | 'code';
@@ -56,6 +64,16 @@ export type Body = {
  | {
     kind: 'html';
     html: string;
+}
+/**
+ * Read-only preserved native OOXML object (chart, OMML equation, SmartArt,
+ * floating drawing, SDT) in a Word document. Never character-edited; kept
+ * verbatim inside the underlying `.docx` package.
+ */
+ | {
+    kind: 'opaque';
+    ooxmlKind: OoxmlOpaqueKind;
+    summary: string;
 };
 export type DocBlock = Body & {
     id: string;

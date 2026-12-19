@@ -4,6 +4,8 @@ export declare class DocTransfer {
     private readonly entries;
     private issue;
     upload(workId: string, handle: string, chunk: string): string;
+    uploadFile(handle: string, chunk: string): string;
+    takeFile(handle: string): Uint8Array;
     publish(workId: string, requestId: string, images: {
         refId: string;
         ordinal: number;

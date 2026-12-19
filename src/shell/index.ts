@@ -26,6 +26,7 @@ import { createMirrorPort, type MirrorPort, type SessionsLike } from './mirror-p
 import { studioRemote } from './remote.js'
 import type { SessionReference } from './session-source.js'
 import { StudioMain } from './Studio.js'
+import { installSidebarFileFallback } from './sidebar-file-fallback.js'
 import './slots.js'
 
 export const PANEL_ID = 'dsh-matrix-studio'
@@ -113,6 +114,7 @@ interface StagingConversation {
 export async function apply(ctx: Context): Promise<void> {
   await ctx.remote.$mount(studioRemote)
   ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'dsh-matrix-studio: dictionaries')
+  installSidebarFileFallback(ctx, PANEL_ID)
   const t = ctx.locale.bind(NS)
   ctx.inject(['remote.studio'], (studioCtx) => {
     /**
@@ -141,6 +143,15 @@ export async function apply(ctx: Context): Promise<void> {
       createDocWork: (opId, format, title, sessionId) => unwrap(studioCtx.remote.studio.createDocWork(opId, format, title, sessionId ?? '')),
       fetchDocHtml: url => unwrap(studioCtx.remote.studio.fetchDocHtml(url)),
       importDocWork: (opId, title, html, sessionId) => unwrap(studioCtx.remote.studio.importDocWork(opId, title, html, sessionId ?? '')),
+      importDocxWork: async (opId, title, base64, ext, sessionId) => {
+        const size = 256 * 1024
+        let handle = ''
+        for (let i = 0; i < base64.length; i += size) {
+          handle = await unwrap(studioCtx.remote.studio.uploadDocFileChunk(handle, base64.slice(i, i + size)))
+        }
+        return unwrap(studioCtx.remote.studio.importDocxWork(opId, title, handle, ext, sessionId ?? ''))
+      },
+      renderDocxPdf: (workId, revision) => unwrap(studioCtx.remote.studio.renderDocxPdf(workId, revision)),
       readDoc: (workId) => unwrap(studioCtx.remote.studio.readDoc(workId)),
       saveDocBlocks: (workId, edit) => unwrap(studioCtx.remote.studio.saveDocBlocks(workId, edit)),
       saveDocStructure: (workId, opId, epoch, baseDocRevision, blocks) => unwrap(studioCtx.remote.studio.saveDocStructure(workId, opId, epoch, baseDocRevision, blocks)),

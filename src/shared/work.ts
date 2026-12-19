@@ -107,6 +107,8 @@ export interface Work {
   title: string
   /** Last edit reported by the document store; never inferred from the session. */
   updatedAt?: string
+  /** Document format for `channel: 'doc'` works (`'html'` when omitted on older files). */
+  docFormat?: 'html' | 'docx' | 'pptx'
   blocks: Block[]
   evidence: Evidence[]
   /**
@@ -297,6 +299,17 @@ export function withAccount(work: Work, accountId: string): Work {
   }
 }
 
+/** Record the document format on a `doc` work (`'html'` | `'docx'` | `'pptx'`). */
+export function withDocFormat(work: Work, docFormat: 'html' | 'docx' | 'pptx'): Work {
+  if (work.channel !== 'doc') throw new WorkStoreError('invalid channel')
+  return {
+    ...work,
+    docFormat,
+    blocks: work.blocks.map(block => ({ ...block })),
+    evidence: work.evidence.map(item => ({ ...item })),
+  }
+}
+
 /** Record the harness session id. Block text, revision, and evidence stay as they were. */
 export function withSession(work: Work, sessionId: string): Work {
   return {
@@ -421,6 +434,11 @@ export function parseWork(input: unknown): Work {
   if (channel === 'doc' && !validDocTitle(raw.title)) throw new WorkStoreError('invalid title')
   if (raw.accountId !== undefined && channel !== 'wx') throw new WorkStoreError('invalid account')
   const accountId = raw.accountId === undefined ? undefined : readId(raw.accountId, 'account id')
+  if (raw.docFormat !== undefined) {
+    if (channel !== 'doc' || (raw.docFormat !== 'html' && raw.docFormat !== 'docx' && raw.docFormat !== 'pptx')) {
+      throw new WorkStoreError('invalid docFormat')
+    }
+  }
   return {
     version: WORK_VERSION,
     id,
@@ -429,6 +447,7 @@ export function parseWork(input: unknown): Work {
     title: raw.title,
     ...(channel === 'doc' && typeof raw.updatedAt === 'string' && Number.isFinite(Date.parse(raw.updatedAt))
       ? { updatedAt: raw.updatedAt } : {}),
+    ...(raw.docFormat !== undefined ? { docFormat: raw.docFormat as 'html' | 'docx' | 'pptx' } : {}),
     blocks: parseBlocks(raw.blocks, channel),
     evidence: parseEvidence(raw.evidence),
     ...(raw.sessionId === undefined ? {} : { sessionId: assertSessionId(raw.sessionId) }),

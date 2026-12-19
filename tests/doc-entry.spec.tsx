@@ -78,15 +78,15 @@ describe('office document entry', () => {
     expect(() => withBlocks(work, blocks)).toThrow()
   })
 
-  it('projects only three format descriptors, with two stubs that cannot write', async () => {
+  it('projects only three format descriptors, with html and docx enabled and pptx as stub', async () => {
     const registry = docAdapters({ create: vi.fn(), load: vi.fn(), save: vi.fn() })
     expect(docFormats.map(f => f.id)).toEqual(['html', 'docx', 'pptx'])
-    expect(docFormats.filter(f => f.available).map(f => f.id)).toEqual(['html'])
+    expect(docFormats.filter(f => f.available).map(f => f.id)).toEqual(['html', 'docx'])
     expect(JSON.parse(JSON.stringify(docFormats))).toEqual(docFormats)
-    for (const format of docFormats.slice(1)) {
-      expect(zh[format.disabledReasonKey as StudioKey]).toContain('二期开放')
-      await expect(registry[format.id].load('work')).rejects.toThrow()
-    }
+    const pptx = docFormats.find(f => f.id === 'pptx')!
+    expect(pptx.available).toBe(false)
+    expect(zh[pptx.disabledReasonKey as StudioKey]).toContain('后续开放')
+    await expect(registry.pptx.load('work')).rejects.toThrow()
   })
 
   it('restores the document channel and safe layout preferences, not editor content', () => {
@@ -105,7 +105,7 @@ describe('office document entry', () => {
     const api = await mount([newWork('doc', 'existing', '标题')])
     expect(document.querySelectorAll('[data-node="doc"] [data-page-tab]')).toHaveLength(1)
     await click('新建文档')
-    expect(document.querySelectorAll('dialog input[type=radio]:disabled')).toHaveLength(2)
+    expect(document.querySelectorAll('dialog input[type=radio]:disabled')).toHaveLength(1)
     expect(document.querySelector('dialog input[type=radio]:checked')?.closest('label')?.dataset.format).toBe('html')
     await click('取消')
     expect(api.createSession).not.toHaveBeenCalled()
@@ -183,18 +183,18 @@ describe('office document entry', () => {
     expect(button('未命名文档 / 返回')).toBeTruthy()
   })
 
-  it('opens a local HTML file or a page link into a new conversation, and leaves Word for later', async () => {
+  it('opens a local HTML file or a page link into a new conversation, and leaves PPT for later', async () => {
     const api = await mount()
     const actions = document.querySelector('.dsh-matrix-studio-head-actions')!
     expect(actions.textContent).toContain(zh.docOpen)
     expect(actions.textContent).toContain(zh.docNew)
     await click(zh.docOpen)
-    expect(document.querySelectorAll('dialog input[type=radio]:disabled')).toHaveLength(2)
-    expect(document.body.textContent).toContain(zh.wordFormatSoon)
+    expect(document.querySelectorAll('dialog input[type=radio]:disabled')).toHaveLength(1)
+    expect(document.body.textContent).toContain(zh.docOpenWord)
     expect(document.body.textContent).toContain(zh.pptFormatSoon)
 
     const picker = document.querySelector<HTMLInputElement>('input[type=file]')!
-    const office = new File(['nope'], '周报.docx', { type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' })
+    const office = new File(['nope'], '演示.pptx', { type: 'application/vnd.openxmlformats-officedocument.presentationml.presentation' })
     await act(async () => {
       Object.defineProperty(picker, 'files', { configurable: true, value: { 0: office, length: 1, item: () => office } })
       picker.dispatchEvent(new Event('change', { bubbles: true }))

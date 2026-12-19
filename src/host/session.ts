@@ -14,6 +14,7 @@ import { PATCH_TOOL_NAME } from '../shared/patch.js'
 import { assertSessionId, WorkStoreError } from '../shared/work.js'
 import { turnFromPayload } from './turn.js'
 import { createDocToolDefinition, DOC_TOOL_DEFINITION, type HostToolDefinition } from './doc-tool.js'
+import { createDocxToolDefinition, DOCX_TOOL_DEFINITION } from './docx-tool.js'
 import type { DocStore } from './doc-store.js'
 
 /** The subset of `ctx.sessions` this plugin uses. The host owns the transcript. */
@@ -138,7 +139,9 @@ export function registerPatchTool(ctx: Context, docs?: DocStore): boolean {
   const registry = findRegistry(ctx)
   if (registry === undefined) return false
   install(registry, PATCH_TOOL_DEFINITION)
-  return install(registry, docs ? createDocToolDefinition(docs) : DOC_TOOL_DEFINITION)
+  const htmlOk = install(registry, docs ? createDocToolDefinition(docs) : DOC_TOOL_DEFINITION)
+  install(registry, docs ? createDocxToolDefinition(docs) : DOCX_TOOL_DEFINITION)
+  return htmlOk
 }
 
 /** Register one definition, answering whether the registry kept it. */

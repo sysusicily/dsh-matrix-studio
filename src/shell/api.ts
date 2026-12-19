@@ -20,6 +20,10 @@ export interface StudioApi {
   fetchDocHtml(url: string): Promise<{ html: string; title: string }>
   /** Save a local HTML file, or a page just fetched, as a new document bound to a new conversation. */
   importDocWork(opId: string, title: string, html: string, sessionId?: string): Promise<{ work: Work; document: DocDocument }>
+  /** Import a local `.docx` (or `.doc` upgraded via host `officeKit`) as a new Word document work. */
+  importDocxWork?(opId: string, title: string, base64: string, ext: string, sessionId?: string): Promise<{ work: Work; document: DocDocument }>
+  /** Optional paginated PDF preview for a Word document via host `officeKit`. */
+  renderDocxPdf?(workId: string, revision: number): Promise<{ available: boolean; pdfBase64?: string; missingFonts?: string[] }>
   readDoc(workId: string): Promise<DocDocument>
   saveDocBlocks(workId: string, edit: DocEdit): Promise<CommitResult>
   saveDocStructure(workId: string, opId: string, epoch: number, baseDocRevision: number, blocks: DocBlock[]): Promise<CommitResult>
@@ -39,7 +43,7 @@ export interface StudioApi {
   listDocVersions(workId: string, cursor?: number): Promise<DocVersion[]>
   getDocVersion(workId: string, n: number): Promise<DocDocument>
   restoreDocVersion(workId: string, n: number, baseDocRevision: number, opId: string): Promise<CommitResult>
-  exportDoc(workId: string, revision: number): Promise<{ filename: string; html: string }>
+  exportDoc(workId: string, revision: number): Promise<{ filename: string; html: string; mime?: string; base64?: string }>
   listWorks(): Promise<WorkList>
   /**
    * The host session bridge, when one exists. Read through a getter in the
