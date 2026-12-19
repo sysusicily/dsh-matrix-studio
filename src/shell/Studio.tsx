@@ -877,7 +877,8 @@ export function Studio({ t, api, host, width, entries, renderChat }: StudioProps
               <DocList t={t} works={visible} controls={workControls} canvas={canvas} selectedId={selectedId}
                 loading={loading} failed={loadFailed || errors.length > 0} notice={loadFailed ? undefined : notice}
                 onReload={() => { setNotice(undefined); setLoading(true); setReload(n => n + 1) }}
-                onOpen={openCanvas} onCopy={copyWork} status={work => t(STATUS_LABEL[work.status])} />
+                onOpen={openCanvas} onCopy={copyWork} status={work => t(STATUS_LABEL[work.status])}
+                statusSource={api.sessionStatus} mirror={api.mirror} />
               {canvas && selected ? (
                 <DocCanvas key={selected.id} api={api} work={selected} zh={t('channelDoc') === '写文档'}
                   {...(renderChat === undefined ? {} : { renderChat })}

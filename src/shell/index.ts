@@ -27,6 +27,7 @@ import { studioRemote } from './remote.js'
 import type { SessionReference } from './session-source.js'
 import { StudioMain } from './Studio.js'
 import { installSidebarFileFallback } from './sidebar-file-fallback.js'
+import { createSwitchableStatusSource, type SessionStatusSource } from './session-activity.js'
 import './slots.js'
 
 export const PANEL_ID = 'dsh-matrix-studio'
@@ -129,6 +130,23 @@ export async function apply(ctx: Context): Promise<void> {
      * without sessions, where the work is saved unbound instead.
      */
     let conversations: ConversationsLike | undefined
+    const sessionStatus = createSwitchableStatusSource()
+    // Optional: the host's per-Session status table (ui-session-status). Reading
+    // `uiSession.sessionStatus` requires injecting it, so a host without the
+    // package simply never runs this scope.
+    studioCtx.inject(['uiSession', 'uiSession.sessionStatus'], (statusCtx) => {
+      let table: SessionStatusSource | undefined
+      try {
+        table = (statusCtx as unknown as { uiSession?: { sessionStatus?: SessionStatusSource } }).uiSession?.sessionStatus
+      } catch {
+        table = undefined
+      }
+      if (table === undefined || typeof table.getSnapshot !== 'function' || typeof table.subscribe !== 'function') return
+      statusCtx.effect(() => {
+        sessionStatus.set(table)
+        return () => { sessionStatus.set(undefined) }
+      }, 'dsh-matrix-studio: session status table')
+    })
     studioCtx.inject(MIRROR_SERVICES, (mirrorCtx) => {
       const sessions = mirrorCtx.get('sessions', false) as (SessionsLike & ConversationsLike) | undefined
       mirror = createMirrorPort(sessions)
@@ -136,6 +154,7 @@ export async function apply(ctx: Context): Promise<void> {
     })
     const api: StudioApi = {
       get mirror() { return mirror },
+      sessionStatus,
       get openPlugins() { return pluginOpener(studioCtx) },
       rebindDocSession: (workId, oldId, newId) => unwrap(studioCtx.remote.studio.rebindDocSession(workId, oldId, newId)),
       getDocAsset: (workId, assetId) => unwrap(studioCtx.remote.studio.getDocAsset(workId, assetId)),

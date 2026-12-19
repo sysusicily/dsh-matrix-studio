@@ -5,6 +5,15 @@ import type { StudioApi } from './api.js'
 import type { WorkControls } from './Studio.js'
 import type { StudioKey } from './locales.js'
 import { Glyph } from './glyphs.js'
+import type { MirrorPort } from './mirror-port.js'
+import { useDocActivities, type DocActivity, type SessionStatusSource } from './session-activity.js'
+
+const ACTIVITY_LABEL: Record<Exclude<DocActivity, 'idle'>, StudioKey> = {
+  running: 'docActivityRunning',
+  waiting: 'docActivityWaiting',
+  failed: 'docActivityFailed',
+  unread: 'docActivityUnread',
+}
 
 type Translate = (key: StudioKey) => string
 const formatLabels: Record<DocFormat, StudioKey> = {
@@ -393,9 +402,10 @@ export function OpenDocDialog({ t, api, works, onCancel, onOpened }: {
   )
 }
 
-export function DocList({ t, works, controls, canvas, loading, failed, notice, selectedId, status, onOpen, onCopy, onReload }: {
+export function DocList({ t, works, controls, canvas, loading, failed, notice, selectedId, status, statusSource, mirror, onOpen, onCopy, onReload }: {
   t: Translate; works: Work[]; controls: WorkControls; canvas: boolean; loading: boolean; failed: boolean
   notice?: string; selectedId?: string; status: (work: Work) => string
+  statusSource?: SessionStatusSource; mirror?: MirrorPort
   onOpen: (id: string) => void; onCopy: (id: string) => Promise<void>; onReload: () => void
 }): ReactNode {
   const [query, setQuery] = useState('')
@@ -413,6 +423,11 @@ export function DocList({ t, works, controls, canvas, loading, failed, notice, s
     }
     wasOpen.current = canvas
   }, [canvas])
+  const activityOf = useDocActivities(
+    canvas ? [] : works.flatMap(work => work.sessionId ? [work.sessionId] : []),
+    statusSource,
+    mirror,
+  )
   if (canvas) return null
   const locale = t('channelDoc') === '写文档' ? 'zh-CN' : 'en'
   const date = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' })
@@ -422,6 +437,7 @@ export function DocList({ t, works, controls, canvas, loading, failed, notice, s
       const delta = (Date.parse(a.updatedAt ?? '') || 0) - (Date.parse(b.updatedAt ?? '') || 0)
       return sort === 'recent' ? -delta : delta
     })
+  const runningCount = works.reduce((n, work) => n + (activityOf(work.sessionId) === 'running' ? 1 : 0), 0)
   return (
     <section className="dsh-matrix-studio-page ms-doc-list" data-page="create">
       <style>{styles}</style>
@@ -436,6 +452,11 @@ export function DocList({ t, works, controls, canvas, loading, failed, notice, s
         ) : <>
           <div className="ms-doc-filters">
             <h2>{t('docList')}</h2>
+            {runningCount > 0 && (
+              <span className="ms-doc-running-count" role="status" data-activity="running">
+                <i aria-hidden="true" />{t('docActivityRunningCount').replace('{count}', String(runningCount))}
+              </span>
+            )}
             <input type="search" aria-label={t('docSearch')} placeholder={t('docSearch')} value={query} onChange={e => setQuery(e.target.value)} />
             <select aria-label={t('docSort')} value={sort} onChange={e => setSort(e.target.value)}>
               <option value="recent">{t('docRecent')}</option>
@@ -445,8 +466,10 @@ export function DocList({ t, works, controls, canvas, loading, failed, notice, s
           </div>
           {rows.length === 0 && <div>{t('docNoResults')} <button onClick={() => setQuery('')}>{t('docClear')}</button></div>}
           <div className="ms-doc-rows" ref={list} onScroll={e => { scroll.current = e.currentTarget.scrollTop }}>
-            {rows.map(work => (
-              <div className="ms-doc-row" key={work.id} data-work-id={work.id}>
+            {rows.map(work => {
+              const activity = activityOf(work.sessionId)
+              return (
+              <div className="ms-doc-row" key={work.id} data-work-id={work.id} data-activity={activity}>
                 {controls.editingId === work.id ? (
                   <form onSubmit={e => {
                     e.preventDefault()
@@ -464,7 +487,11 @@ export function DocList({ t, works, controls, canvas, loading, failed, notice, s
                     onClick={() => { setMenu(undefined); onOpen(work.id) }}>
                     <strong>{work.title || t('docUntitled')}</strong>
                     <span data-format={work.docFormat ?? 'html'}>{work.docFormat === 'docx' ? 'DOCX' : 'HTML'}</span>
-                    <span>{status(work)}</span>
+                    <span className="ms-doc-status" data-activity={activity}
+                      {...(activity === 'running' || activity === 'waiting' ? { role: 'status', 'aria-live': 'polite' as const } : {})}>
+                      <i aria-hidden="true" />
+                      {activity === 'idle' ? status(work) : t(ACTIVITY_LABEL[activity])}
+                    </span>
                     <time dateTime={work.updatedAt}>{work.updatedAt ? date.format(new Date(work.updatedAt)) : '—'}</time>
                   </button>
                   {controls.confirmId === work.id ? <>
@@ -488,7 +515,8 @@ export function DocList({ t, works, controls, canvas, loading, failed, notice, s
                   )}
                 </>}
               </div>
-            ))}
+              )
+            })}
           </div>
         </>}
       </>}
@@ -508,6 +536,21 @@ const styles = `
 .dsh-matrix-studio .ms-doc-open { flex:1; min-width:0; display:grid; grid-template-columns:minmax(0,1fr) auto auto auto; gap:16px; text-align:left; padding:12px }
 .ms-doc-open strong { overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
 .ms-doc-open span,.ms-doc-open time,.ms-doc-formats small { font-size:12px; color:var(--dsw-alias-label-secondary) }
+.ms-doc-open .ms-doc-status { display:inline-flex; align-items:center; gap:6px; white-space:nowrap }
+.ms-doc-status > i,.ms-doc-running-count > i { width:7px; height:7px; border-radius:50%; flex:none; background:var(--dsw-alias-label-tertiary, #b0b6c2) }
+.ms-doc-open .ms-doc-status[data-activity=running] { color:var(--dsw-alias-link, #4f46e5); font-weight:600 }
+.ms-doc-status[data-activity=running] > i,.ms-doc-running-count > i { background:var(--dsw-alias-link, #4f46e5); animation:ms-doc-pulse 1.2s ease-in-out infinite }
+.ms-doc-open .ms-doc-status[data-activity=waiting] { color:#b7791f; font-weight:600 }
+.ms-doc-status[data-activity=waiting] > i { background:#d69e2e; animation:ms-doc-pulse 1.6s ease-in-out infinite }
+.ms-doc-open .ms-doc-status[data-activity=failed] { color:#c53030 }
+.ms-doc-status[data-activity=failed] > i { background:#e53e3e }
+.ms-doc-open .ms-doc-status[data-activity=unread] { color:#2f855a }
+.ms-doc-status[data-activity=unread] > i { background:#38a169 }
+.ms-doc-row[data-activity=running] { background:linear-gradient(90deg,color-mix(in srgb,var(--dsw-alias-link, #4f46e5) 7%,transparent),transparent 60%) }
+.ms-doc-running-count { display:inline-flex; align-items:center; gap:6px; padding:3px 10px; border-radius:999px; font-size:12px; font-weight:600;
+  color:var(--dsw-alias-link, #4f46e5); background:color-mix(in srgb,var(--dsw-alias-link, #4f46e5) 10%,transparent) }
+@keyframes ms-doc-pulse { 0%,100% { opacity:1; transform:scale(1); box-shadow:0 0 0 0 color-mix(in srgb,currentColor 40%,transparent) } 50% { opacity:.45; transform:scale(.8); box-shadow:0 0 0 4px transparent } }
+@media (prefers-reduced-motion:reduce) { .ms-doc-status > i,.ms-doc-running-count > i { animation:none } }
 .ms-doc-more { position:relative }
 .ms-doc-more > div { position:absolute; right:0; z-index:2; display:flex; white-space:nowrap; padding:4px; background:var(--dsw-alias-bg-base); border-radius:8px; box-shadow:var(--ms-shadow-1); border:1px solid var(--ms-line) }
 @container (max-width:540px) {

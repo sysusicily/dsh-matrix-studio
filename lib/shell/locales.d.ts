@@ -253,6 +253,11 @@ export declare const zh: {
     readonly statusPending: "待确认";
     readonly statusDelivered: "已交付";
     readonly statusReview: "待复核";
+    readonly docActivityRunning: "AI 执行中…";
+    readonly docActivityWaiting: "等待你确认";
+    readonly docActivityFailed: "执行失败";
+    readonly docActivityUnread: "已完成 · 待查看";
+    readonly docActivityRunningCount: "{count} 个任务执行中";
     readonly install: "安装状态";
     readonly login: "登录状态";
     readonly installed: "已安装";

@@ -82,6 +82,8 @@ export interface StudioApi {
      * object is built. Undefined means the canvas uses its offline path.
      */
     readonly mirror?: import('./mirror-port.js').MirrorPort | undefined;
+    /** Host per-Session status table (running / waiting / unread), when the host publishes one. */
+    readonly sessionStatus?: import('./session-activity.js').SessionStatusSource | undefined;
     createWork(channel: ChannelId, accountId?: string, sessionId?: string): Promise<Work>;
     /**
      * Mint the work's conversation through the host Session service and return
