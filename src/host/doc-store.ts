@@ -3,6 +3,7 @@ import { access, mkdir, open, readFile, readdir, rename, rm } from 'node:fs/prom
 import { dirname, join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { isDeepStrictEqual } from 'node:util'
+import { Script } from 'node:vm'
 import { channelCreatable } from '../modules/index.js'
 import { docFormats } from '../modules/office/channels/doc/adapters.js'
 import {
@@ -16,6 +17,7 @@ import {
   validateBody, validateDocHtml, validateSelection, verifyNonAdjustedPreserved,
 } from '../shared/doc-sanitize.js'
 import { hasInteractiveScript, prepareImportedHtml } from '../shared/doc-import.js'
+import { inspectRawHtmlSlice } from '../shared/doc-raw.js'
 import { assertWorkId, newWork, parseWork, withSession, withTitle, WorkStoreError, type Work, type WorkFileError } from '../shared/work.js'
 import { DocAssets } from './doc-assets.js'
 
@@ -117,6 +119,82 @@ type Snapshot = DocVersion & Operation & {
 }
 type Turn = { context?: TurnContext; expires: number }
 type Change = (doc: DocDocument, work: Work, head: Head) => Promise<DocBlock[]> | DocBlock[]
+
+function validateInteractiveHtml(html: string): { ok: true } | { ok: false; reason: string } {
+  if (!html.trim()) return { ok: false, reason: '交互式 HTML 内容为空。' }
+  if (!fits(html, DOC_BYTES)) return { ok: false, reason: `交互式 HTML 超出大小限制（上限 ${Math.floor(DOC_BYTES / (1024 * 1024))}MB）。` }
+  const openStyles = (html.match(/<style(?:\s[^>]*)?>/gi) ?? []).length
+  const closeStyles = (html.match(/<\/style\s*>/gi) ?? []).length
+  if (openStyles !== closeStyles) {
+    return { ok: false, reason: `存在未闭合的 <style> 标签（开始 ${openStyles} 个，闭合 ${closeStyles} 个），请修复后重试。` }
+  }
+  const openScripts = (html.match(/<script(?:\s[^>]*)?>/gi) ?? []).length
+  const closeScripts = (html.match(/<\/script\s*>/gi) ?? []).length
+  if (openScripts !== closeScripts) {
+    return { ok: false, reason: `存在未闭合的 <script> 标签（开始 ${openScripts} 个，闭合 ${closeScripts} 个），请修复后重试。` }
+  }
+  const openSvgs = (html.match(/<svg(?:\s[^>]*)?(?<!\/)>/gi) ?? []).length
+  const closeSvgs = (html.match(/<\/svg\s*>/gi) ?? []).length
+  if (openSvgs !== closeSvgs) {
+    return { ok: false, reason: `存在未闭合的 <svg> 标签（开始 ${openSvgs} 个，闭合 ${closeSvgs} 个），请修复后重试。` }
+  }
+  let styleIndex = 0
+  for (const match of html.matchAll(/<style(?:\s[^>]*)?>([\s\S]*?)<\/style\s*>/gi)) {
+    styleIndex++
+    const body = (match[1] ?? '')
+      .replace(/\/\*[\s\S]*?\*\//g, '')
+      .replace(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/g, '')
+    let depth = 0
+    for (const ch of body) {
+      if (ch === '{') depth++
+      else if (ch === '}') {
+        depth--
+        if (depth < 0) return { ok: false, reason: `第 ${styleIndex} 个 <style> 块存在多余闭合花括号 }，请修复 CSS 语法。` }
+      }
+    }
+    if (depth !== 0) {
+      return { ok: false, reason: `第 ${styleIndex} 个 <style> 块花括号未配对（缺少 ${depth} 个 }），请修复 CSS 语法。` }
+    }
+  }
+  const scriptRe = /<script([^>]*)>([\s\S]*?)<\/script\s*>/gi
+  let scriptIndex = 0
+  for (const match of html.matchAll(scriptRe)) {
+    scriptIndex++
+    const attrs = match[1] ?? ''
+    const code = match[2] ?? ''
+    if (/\bsrc\s*=/i.test(attrs) || !code.trim()) continue
+    const typeMatch = /\btype\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(attrs)
+    const mime = (typeMatch?.[1] ?? typeMatch?.[2] ?? typeMatch?.[3] ?? '').trim().toLowerCase()
+    if (mime && mime !== 'text/javascript' && mime !== 'application/javascript' && mime !== 'text/ecmascript' && mime !== 'application/ecmascript') {
+      continue
+    }
+    const offset = (match.index ?? 0) + match[0].indexOf('>') + 1
+    const baseLine = html.slice(0, offset).split('\n').length
+    try {
+      new Script(code, { filename: `inline-script-${scriptIndex}.js`, lineOffset: baseLine - 1 })
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      return {
+        ok: false,
+        reason: `【HTML 预校验未通过，未写入文档】第 ${scriptIndex} 个内联 <script>（起始 L${baseLine}）存在 JavaScript 语法错误：${msg}。请修复语法后重新调用工具。`,
+      }
+    }
+  }
+  return { ok: true }
+}
+
+function findMatchLines(source: string, needle: string): number[] {
+  const lines: number[] = []
+  let idx = 0
+  while (idx < source.length) {
+    const hit = source.indexOf(needle, idx)
+    if (hit < 0) break
+    lines.push(source.slice(0, hit).split('\n').length)
+    idx = hit + needle.length
+    if (lines.length >= 10) break
+  }
+  return lines
+}
 
 function bodyOf({ id, revision, author, updatedAt, ...body }: DocBlock): Body {
   return validateBody(body)
@@ -829,6 +907,30 @@ export class DocStore {
     return undefined
   }
 
+  /** Read-only source inspection for interactive `rawHtml` documents (`mode: "inspect"`). */
+  async inspectRawHtml(
+    input: Extract<Proposal, { mode: 'inspect' }>,
+    sessionId?: string,
+  ): Promise<{ ok: true; workId: string; text: string } | { ok: false; code: string; reason: string }> {
+    const turn = this.resolveActiveTurn(input.requestId, sessionId)
+    if (!turn) {
+      return { ok: false, code: 'no-turn', reason: '未找到当前会话的活跃文档编辑上下文，请重新发起编辑或刷新页面。' }
+    }
+    try {
+      return await this.access(turn.workId, async work => {
+        const doc = await this.snapshot(work, await this.head(work.id))
+        if (doc.rawHtml === undefined) {
+          return { ok: false as const, code: 'invalid', reason: '当前文档不是交互式 HTML（无 rawHtml），无需使用 mode="inspect"。' }
+        }
+        const sliced = inspectRawHtmlSlice(doc.rawHtml, input)
+        if (!sliced.ok) return { ok: false as const, code: 'invalid', reason: sliced.reason }
+        return { ok: true as const, workId: work.id, text: sliced.text }
+      })
+    } catch (error) {
+      return { ok: false, code: failure(error).status, reason: '读取文档源码失败，请重试。' }
+    }
+  }
+
   /**
    * Unified backend atomic commit for `matrix_studio_edit_doc`.
    * Performs structural validation, CSS scoping, managed image import, and
@@ -850,6 +952,8 @@ export class DocStore {
     const requestId = turn.requestId
     const opId = `tool_${requestId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 100)}_${Date.now().toString(36)}`
     let diagnostic: string | undefined
+    let updatedRawHtml: string | undefined
+    let preserveRawHtml = false
 
     const importImageSource = async (src: string): Promise<DocAsset> => {
       const assets = this.assets(workId)
@@ -868,6 +972,47 @@ export class DocStore {
 
       // 1. Simplified local replace (`mode: 'replace'`)
       if ('mode' in parsed && parsed.mode === 'replace') {
+        const hasRawEdits = parsed.edits.some(e => e.find !== undefined || e.replace !== undefined)
+        if (hasRawEdits) {
+          if (!parsed.edits.every(e => e.find !== undefined && e.replace !== undefined)) {
+            diagnostic = '交互式 HTML 补丁的所有 edits 项都必须成对提供 find 和 replace。'
+            throw new FailureError('invalid')
+          }
+          if (doc.rawHtml === undefined) {
+            diagnostic = '当前文档不含交互式 rawHtml，请按 target 序号提交 text/html/cells/imageSrc。'
+            throw new FailureError('invalid')
+          }
+          let workingRaw = doc.rawHtml
+          for (let i = 0; i < parsed.edits.length; i++) {
+            const { find, replace } = parsed.edits[i]!
+            const hits = findMatchLines(workingRaw, find!)
+            if (hits.length === 0) {
+              diagnostic = `第 ${i + 1} 条补丁的 find 在当前 rawHtml 中未找到匹配（0 次）。请先调用 mode="inspect"（传 query 或 startLine/endLine）核对精确原文与缩进后重试。`
+              throw new FailureError('invalid')
+            }
+            if (hits.length > 1) {
+              diagnostic = `第 ${i + 1} 条补丁的 find 在当前 rawHtml 中命中了多处（行号：${hits.map(n => `L${n}`).join(', ')}），请在 find 中包含更多前后文以确保唯一匹配。`
+              throw new FailureError('invalid')
+            }
+            const at = workingRaw.indexOf(find!)
+            workingRaw = workingRaw.slice(0, at) + replace! + workingRaw.slice(at + find!.length)
+          }
+          const checkInteractive = validateInteractiveHtml(workingRaw)
+          if (!checkInteractive.ok) {
+            diagnostic = checkInteractive.reason
+            throw new FailureError('invalid')
+          }
+          let bodies: Body[]
+          try {
+            bodies = this.importedBodies(workingRaw)
+          } catch {
+            diagnostic = '替换后的交互式 HTML 无法解析出有效页面内容，请检查结构后重试。'
+            throw new FailureError('invalid')
+          }
+          updatedRawHtml = workingRaw
+          preserveRawHtml = true
+          return rebuild(bodies, 'agent', new Date().toISOString())
+        }
         if (scope.mode !== 'ranges') {
           diagnostic = '当前没有选中的局部区域，整篇起草或改写请使用 mode="regenerate" 或 kind="document"。'
           throw new FailureError('invalid')
@@ -1053,6 +1198,23 @@ export class DocStore {
 
       // 2. Controlled whole-document regeneration (`mode: 'regenerate'`)
       if ('mode' in parsed && parsed.mode === 'regenerate') {
+        if (doc.rawHtml !== undefined && hasInteractiveScript(parsed.html)) {
+          const checkInteractive = validateInteractiveHtml(parsed.html)
+          if (!checkInteractive.ok) {
+            diagnostic = checkInteractive.reason
+            throw new FailureError('invalid')
+          }
+          let bodies: Body[]
+          try {
+            bodies = this.importedBodies(parsed.html)
+          } catch {
+            diagnostic = '重生成的交互式 HTML 无法解析出有效页面内容，请检查结构后重试。'
+            throw new FailureError('invalid')
+          }
+          updatedRawHtml = parsed.html
+          preserveRawHtml = true
+          return rebuild(bodies, 'agent', new Date().toISOString())
+        }
         const checkHtml = validateDocHtml(parsed.html)
         if (!checkHtml.ok) { diagnostic = checkHtml.reason; throw new FailureError('invalid') }
         const bodies = parseHtml(parsed.html)
@@ -1125,7 +1287,8 @@ export class DocStore {
     }, {
       requestId,
       author: 'agent',
-      reset: ('mode' in parsed && parsed.mode === 'regenerate') || ('kind' in parsed && parsed.kind === 'document'),
+      reset: ('mode' in parsed && (parsed.mode === 'regenerate' || (parsed.mode === 'replace' && parsed.edits.some(e => e.find !== undefined)))) || ('kind' in parsed && parsed.kind === 'document'),
+      rawHtml: () => (preserveRawHtml ? updatedRawHtml : undefined),
     })
 
     if (result.status === 'accepted' || result.status === 'unchanged') {

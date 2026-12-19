@@ -62,6 +62,7 @@ export declare function proposeDocEdit(input: unknown): Proposal;
 export declare function describeProposal(proposal: Proposal & {
     applied?: boolean;
     revision?: number;
+    content?: string;
 }): string;
 /**
  * Build the tool definition for an HTML document conversation.

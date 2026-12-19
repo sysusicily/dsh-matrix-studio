@@ -527,6 +527,73 @@ it('defaults to isolated interactive preview for imported script HTML, keeps san
     // Browser open / copy gets full interactive HTML; annotated reader path gets static HTML.
     expect(await documentHtml(api, importedDoc, work.title)).toBe(interactiveHtml)
     expect(await documentHtml(api, importedDoc, work.title, { annotate: true })).not.toContain('<script>')
+
+    // Switch back to Interactive tab: Pick block button is available, nonce-authenticated postMessage works, forged messages are ignored.
+    await act(async () => { tabButtons[0]!.click() })
+    const pickBtn = container.querySelector<HTMLButtonElement>('.ms-doc-pick-toggle')
+    expect(pickBtn).toBeTruthy()
+    const tokenMatch = /var TOKEN=("[^"]+")/.exec(srcDoc)
+    expect(tokenMatch).toBeTruthy()
+    const nonce = JSON.parse(tokenMatch![1]!) as string
+    const iframeWin = interactiveFrame!.contentWindow!
+
+    // Forged token must be ignored.
+    await act(async () => {
+      window.dispatchEvent(new MessageEvent('message', {
+        source: iframeWin,
+        data: { type: 'ms-doc-select', token: 'wrong-token', selector: '#price', tag: 'div', quote: '¥6.05', rect: { top: 20, left: 20, width: 40, bottom: 40 } },
+      }))
+    })
+    expect(container.querySelector('[data-reader="interactive"] .ms-doc-reader-bar')).toBeNull()
+
+    // Valid nonce selection shows floating Add to chat bar and adds interactive anchor to ms-doc-refs.
+    const prepared = vi.spyOn(api, 'prepareDocTurn')
+    await act(async () => {
+      window.dispatchEvent(new MessageEvent('message', {
+        source: iframeWin,
+        data: {
+          type: 'ms-doc-select',
+          token: nonce,
+          selector: '#price',
+          tag: 'div',
+          quote: '¥6.05',
+          outerHtml: '<div id="price">¥6.05</div>',
+          rect: { top: 60, left: 40, width: 50, bottom: 80 },
+        },
+      }))
+    })
+    const addBtn = container.querySelector<HTMLButtonElement>('[data-reader="interactive"] .ms-doc-reader-bar-add')
+    expect(addBtn?.textContent).toBe('添加到对话')
+    await act(async () => {
+      addBtn!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
+      await vi.waitFor(() => expect(prepared).toHaveBeenCalled())
+    })
+    expect(container.querySelector('.ms-doc-refs')?.textContent).toContain('¥6.05')
+
+    // Valid runtime error message displays top alert banner with Ask assistant to fix.
+    await act(async () => {
+      window.dispatchEvent(new MessageEvent('message', {
+        source: iframeWin,
+        data: { type: 'ms-doc-runtime-error', token: nonce, message: 'ReferenceError: foo is not defined (L12)' },
+      }))
+    })
+    const errBanner = container.querySelector('[data-runtime-error]')
+    expect(errBanner?.textContent).toContain('ReferenceError: foo is not defined')
+
+    // In Read mode for interactive docs, manual text edit ("人工修改") is disabled.
+    await act(async () => { tabButtons[1]!.click() })
+    const rdoc = readerFrame!.contentDocument!
+    const textNode = rdoc.querySelector('.doc-content #price')?.firstChild
+    if (textNode) {
+      const range = rdoc.createRange()
+      range.setStart(textNode, 0)
+      range.setEnd(textNode, 1)
+      await act(async () => {
+        selectRange(range)
+        rdoc.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }))
+      })
+      expect(container.querySelector('[data-reader="ready"] .ms-doc-reader-bar')?.textContent ?? '').not.toContain('人工修改')
+    }
   } finally {
     act(() => root.unmount())
     container.remove()

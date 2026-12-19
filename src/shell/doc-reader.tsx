@@ -235,23 +235,207 @@ export async function documentHtml(
 }
 
 /**
- * Minimal preview-only bootstrap injected into isolated `sandbox="allow-scripts"`
- * interactive HTML previews:
- * - Provides an in-memory `localStorage` / `sessionStorage` fallback when the
- *   opaque sandbox origin denies Storage access.
- * - Applies zoom updates sent from the parent shell via `postMessage` without
- *   reloading the iframe and resetting user inputs.
+ * Build the preview-only bootstrap script injected into isolated
+ * `sandbox="allow-scripts"` interactive HTML previews.
+ *
+ * Security: `nonce` is closed over inside the IIFE so untrusted page scripts
+ * cannot easily forge bridge events, and the parent shell verifies both
+ * `event.source === frame.contentWindow` and `event.data.token === nonce`.
  */
-const INTERACTIVE_PREVIEW_SHIM = `<script>(function(){try{window.localStorage}catch(e){var m=function(){var s=Object.create(null);return{getItem:function(k){return Object.prototype.hasOwnProperty.call(s,k)?s[k]:null},setItem:function(k,v){s[String(k)]=String(v)},removeItem:function(k){delete s[k]},clear:function(){s=Object.create(null)},key:function(i){return Object.keys(s)[i]||null},get length(){return Object.keys(s).length}}};try{Object.defineProperty(window,'localStorage',{value:m(),configurable:true})}catch(_){}try{Object.defineProperty(window,'sessionStorage',{value:m(),configurable:true})}catch(_){}}window.addEventListener('message',function(e){if(e.source===window.parent&&e.data&&e.data.type==='ms-doc-zoom'&&typeof e.data.zoom==='number'){document.documentElement.style.zoom=e.data.zoom===100?'':e.data.zoom+'%'}})})();</script>`
+function buildInteractiveBridgeScript(nonce: string): string {
+  const tokenJson = JSON.stringify(nonce)
+  const code = `(function(){
+var TOKEN=${tokenJson};
+try{window.localStorage}catch(e){
+  var mk=function(){var s=Object.create(null);return{getItem:function(k){return Object.prototype.hasOwnProperty.call(s,k)?s[k]:null},setItem:function(k,v){s[String(k)]=String(v)},removeItem:function(k){delete s[k]},clear:function(){s=Object.create(null)},key:function(i){return Object.keys(s)[i]||null},get length(){return Object.keys(s).length}}};
+  try{Object.defineProperty(window,'localStorage',{value:mk(),configurable:true})}catch(_){}
+  try{Object.defineProperty(window,'sessionStorage',{value:mk(),configurable:true})}catch(_){}
+}
+function post(payload){payload.token=TOKEN;try{window.parent.postMessage(payload,'*')}catch(_){}}
+window.addEventListener('error',function(ev){
+  var msg=ev&&ev.message?String(ev.message):'Script error';
+  post({type:'ms-doc-runtime-error',message:msg+(ev&&ev.lineno?' (L'+ev.lineno+')':'')});
+},true);
+window.addEventListener('unhandledrejection',function(ev){
+  var r=ev&&ev.reason;
+  var msg=r&&r.message?String(r.message):String(r||'Unhandled promise rejection');
+  post({type:'ms-doc-runtime-error',message:msg});
+});
+var pickMode=false,overlay=null,tagEl=null,picked=null,parents=[],history=[];
+function ensureOverlay(){
+  if(overlay||!document.body)return;
+  var st=document.createElement('style');
+  st.textContent='.ms-int-ov{position:fixed;pointer-events:none;z-index:2147483646;border:2px dashed #2563eb;background:rgba(37,99,235,.08);border-radius:6px;display:none}.ms-int-tag{position:absolute;top:-22px;left:-2px;padding:1px 7px;border-radius:4px;background:#2563eb;color:#fff;font:600 11px/18px -apple-system,BlinkMacSystemFont,sans-serif;white-space:nowrap}[data-ms-picked]{outline:2px solid #2563eb!important;outline-offset:2px;border-radius:4px}';
+  (document.head||document.documentElement).appendChild(st);
+  overlay=document.createElement('div');overlay.className='ms-int-ov';
+  tagEl=document.createElement('span');tagEl.className='ms-int-tag';
+  overlay.appendChild(tagEl);document.body.appendChild(overlay);
+}
+function hideOverlay(){if(overlay)overlay.style.display='none'}
+function cssEsc(s){return String(s).replace(/([^a-zA-Z0-9_-])/g,'\\\\$1')}
+function selectorOf(el){
+  if(!el||el.nodeType!==1)return 'body';
+  if(el.id)return '#'+cssEsc(el.id);
+  var parts=[],cur=el,depth=0;
+  while(cur&&cur.nodeType===1&&cur!==document.body&&cur!==document.documentElement&&depth<6){
+    if(cur.id){parts.unshift('#'+cssEsc(cur.id));break}
+    var seg=cur.tagName.toLowerCase();
+    var p=cur.parentElement;
+    if(p){
+      var sibs=Array.prototype.filter.call(p.children,function(c){return c.tagName===cur.tagName});
+      if(sibs.length>1)seg+=':nth-of-type('+(sibs.indexOf(cur)+1)+')';
+    }
+    parts.unshift(seg);cur=p;depth++;
+  }
+  return parts.join(' > ')||'body';
+}
+function kindOf(el){
+  var t=(el.tagName||'').toLowerCase();
+  if(t==='table')return 'table';
+  if(t==='svg')return 'svg';
+  if(t==='pre')return 'code';
+  var cls=String(el.className||'');
+  if(/\\bcard\\b|\\bstat\\b/.test(cls))return 'card';
+  if(/\\bgrid\\b|\\bstats\\b/.test(cls))return 'grid';
+  if(/\\bhero\\b|\\btopbar\\b/.test(cls))return 'hero';
+  if(/\\balert\\b|\\bcallout\\b/.test(cls))return 'callout';
+  return 'block';
+}
+function clearPicked(){
+  if(picked){try{picked.removeAttribute('data-ms-picked')}catch(_){}}
+  picked=null;parents=[];history=[];
+}
+function emitPicked(el){
+  if(picked&&picked!==el){try{picked.removeAttribute('data-ms-picked')}catch(_){}}
+  picked=el;try{picked.setAttribute('data-ms-picked','1')}catch(_){}
+  var r=el.getBoundingClientRect();
+  var txt=(el.innerText||el.textContent||'').replace(/\\s+/g,' ').trim();
+  if(!txt)txt='<'+el.tagName.toLowerCase()+'>';
+  post({
+    type:'ms-doc-pick',
+    selector:selectorOf(el),
+    tag:el.tagName.toLowerCase(),
+    kind:kindOf(el),
+    quote:txt.slice(0,1200),
+    outerHtml:(el.outerHTML||'').slice(0,4000),
+    rect:{top:r.top,left:r.left,right:r.right,bottom:r.bottom,width:r.width,height:r.height},
+    hasParent:parents.length>0,
+    hasInner:history.length>0
+  });
+}
+function buildParents(el){
+  var list=[],cur=el.parentElement;
+  while(cur&&cur!==document.body&&cur!==document.documentElement&&list.length<8){
+    if(cur.tagName!=='HTML'&&cur.tagName!=='BODY')list.push(cur);
+    cur=cur.parentElement;
+  }
+  return list;
+}
+document.addEventListener('mousemove',function(ev){
+  if(!pickMode)return;
+  ensureOverlay();if(!overlay)return;
+  var t=ev.target;
+  if(!t||t.nodeType!==1||t===document.body||t===document.documentElement||t===overlay||overlay.contains(t)){hideOverlay();return}
+  var r=t.getBoundingClientRect();
+  overlay.style.display='block';
+  overlay.style.top=r.top+'px';overlay.style.left=r.left+'px';
+  overlay.style.width=r.width+'px';overlay.style.height=r.height+'px';
+  if(tagEl)tagEl.textContent=t.tagName.toLowerCase()+(t.id?'#'+t.id:'');
+},true);
+document.addEventListener('click',function(ev){
+  if(!pickMode)return;
+  var t=ev.target;
+  if(!t||t.nodeType!==1||t===document.body||t===document.documentElement)return;
+  ev.preventDefault();ev.stopPropagation();
+  hideOverlay();
+  parents=buildParents(t);history=[];
+  emitPicked(t);
+},true);
+function reportSelection(){
+  if(pickMode)return;
+  var sel=window.getSelection();
+  if(!sel||sel.isCollapsed||!sel.rangeCount){post({type:'ms-doc-clear'});return}
+  var quote=String(sel.toString()||'').trim();
+  if(!quote){post({type:'ms-doc-clear'});return}
+  var range=sel.getRangeAt(0);
+  var r=range.getBoundingClientRect();
+  if(r.width===0&&r.height===0)return;
+  var node=range.commonAncestorContainer;
+  var el=node&&node.nodeType===1?node:(node?node.parentElement:null);
+  if(!el||el===document.documentElement)el=document.body;
+  post({
+    type:'ms-doc-select',
+    selector:selectorOf(el),
+    tag:(el&&el.tagName?el.tagName.toLowerCase():'div'),
+    quote:quote.slice(0,1200),
+    outerHtml:(el&&el.outerHTML?el.outerHTML.slice(0,4000):''),
+    rect:{top:r.top,left:r.left,right:r.right,bottom:r.bottom,width:r.width,height:r.height}
+  });
+}
+document.addEventListener('mouseup',function(){setTimeout(reportSelection,10)});
+document.addEventListener('keyup',function(ev){
+  if(ev.key==='Escape'){clearPicked();hideOverlay();post({type:'ms-doc-clear',escape:true});return}
+  setTimeout(reportSelection,10);
+});
+window.addEventListener('message',function(e){
+  if(e.source!==window.parent||!e.data)return;
+  var d=e.data;
+  if(d.type==='ms-doc-zoom'&&typeof d.zoom==='number'){
+    document.documentElement.style.zoom=d.zoom===100?'':d.zoom+'%';
+  }else if(d.type==='ms-doc-pick-mode'){
+    pickMode=Boolean(d.enabled);
+    if(!pickMode){hideOverlay();clearPicked()}
+  }else if(d.type==='ms-doc-pick-step'&&picked){
+    if(d.dir==='parent'&&parents.length){
+      history.push(picked);
+      emitPicked(parents.shift());
+    }else if(d.dir==='inner'&&history.length){
+      parents.unshift(picked);
+      emitPicked(history.pop());
+    }
+  }else if(d.type==='ms-doc-clear'){
+    clearPicked();hideOverlay();
+    try{var s=window.getSelection();if(s)s.removeAllRanges()}catch(_){}
+  }else if(d.type==='ms-doc-reveal'&&typeof d.selector==='string'){
+    try{
+      var el=document.querySelector(d.selector);
+      if(el){
+        el.scrollIntoView({block:'center',behavior:'smooth'});
+        if(el.animate)el.animate([{outline:'3px solid #d09c2e',outlineOffset:'3px'},{outline:'3px solid transparent',outlineOffset:'3px'}],{duration:900});
+      }
+    }catch(_){}
+  }
+});
+})();`
+  return `<script>${code.replace(/<\/script/gi, '<\\/script')}</script>`
+}
 
-export function prepareInteractiveHtml(rawHtml: string): string {
+export function prepareInteractiveHtml(rawHtml: string, nonce = 'preview'): string {
+  const shim = buildInteractiveBridgeScript(nonce)
   if (/<head(?:\s[^>]*)?>/i.test(rawHtml)) {
-    return rawHtml.replace(/<head(?:\s[^>]*)?>/i, match => `${match}${INTERACTIVE_PREVIEW_SHIM}`)
+    return rawHtml.replace(/<head(?:\s[^>]*)?>/i, match => `${match}${shim}`)
   }
   if (/<html(?:\s[^>]*)?>/i.test(rawHtml)) {
-    return rawHtml.replace(/<html(?:\s[^>]*)?>/i, match => `${match}<head>${INTERACTIVE_PREVIEW_SHIM}</head>`)
+    return rawHtml.replace(/<html(?:\s[^>]*)?>/i, match => `${match}<head>${shim}</head>`)
   }
-  return `${INTERACTIVE_PREVIEW_SHIM}${rawHtml}`
+  return `${shim}${rawHtml}`
+}
+
+export interface DocInteractivePreviewHandle {
+  reveal(selector: string): void
+}
+
+interface InteractiveCandidate {
+  mode: 'select' | 'pick'
+  selector: string
+  tag: string
+  kind: PickedBlock['kind']
+  quote: string
+  outerHtml: string
+  hasParent: boolean
+  hasInner: boolean
+  top: number
+  left: number
 }
 
 /**
@@ -261,29 +445,132 @@ export function prepareInteractiveHtml(rawHtml: string): string {
  * so scripts execute inside a unique opaque origin and cannot access the host
  * shell DOM, cookies, storage, or same-origin APIs.
  */
-export function DocInteractivePreview({
-  html,
-  title,
-  zh,
-  zoom = 100,
-}: {
+export const DocInteractivePreview = React.forwardRef<DocInteractivePreviewHandle, {
   html: string
   title: string
   zh: boolean
   zoom?: number
-}): ReactNode {
+  revision?: number
+  pickMode?: boolean
+  onPickModeChange?: (next: boolean) => void
+  onRuntimeError?: (message: string) => void
+  onAppend?: (
+    ranges: Anchor[],
+    images: ImageRef[],
+    inlineImageUrls?: ReadonlyMap<string, string>,
+    anchorKinds?: ReadonlyMap<string, QuoteKind>,
+  ) => void
+}>(function DocInteractivePreview(
+  { html, title, zh, zoom = 100, revision = 1, pickMode = false, onPickModeChange, onRuntimeError, onAppend },
+  ref,
+): ReactNode {
+  const t = (cn: string, en: string) => zh ? cn : en
+  const containerRef = useRef<HTMLDivElement>(null)
   const frameRef = useRef<HTMLIFrameElement>(null)
-  const srcDoc = useMemo(() => prepareInteractiveHtml(html), [html])
-  const syncZoom = useCallback(() => {
+  const nonce = useMemo(() => docId(), [])
+  const srcDoc = useMemo(() => prepareInteractiveHtml(html, nonce), [html, nonce])
+  const [candidate, setCandidate] = useState<InteractiveCandidate>()
+
+  const postToFrame = useCallback((msg: Record<string, unknown>) => {
     try {
-      frameRef.current?.contentWindow?.postMessage({ type: 'ms-doc-zoom', zoom }, '*')
+      frameRef.current?.contentWindow?.postMessage(msg, '*')
     } catch { /* Opaque frame not ready yet. */ }
-  }, [zoom])
+  }, [])
+
+  useImperativeHandle(ref, () => ({
+    reveal(selector: string) {
+      postToFrame({ type: 'ms-doc-reveal', selector })
+    },
+  }), [postToFrame])
+
+  const syncFrameState = useCallback(() => {
+    postToFrame({ type: 'ms-doc-zoom', zoom })
+    postToFrame({ type: 'ms-doc-pick-mode', enabled: pickMode })
+  }, [postToFrame, zoom, pickMode])
+
   useEffect(() => {
-    syncZoom()
-  }, [syncZoom])
+    syncFrameState()
+  }, [syncFrameState])
+
+  useEffect(() => {
+    setCandidate(undefined)
+  }, [html])
+
+  useEffect(() => {
+    const onMessage = (event: MessageEvent) => {
+      const win = frameRef.current?.contentWindow
+      if (!win || event.source !== win) return
+      const data = event.data as Record<string, unknown> | null
+      if (!data || typeof data !== 'object' || data.token !== nonce) return
+      if (data.type === 'ms-doc-runtime-error' && typeof data.message === 'string') {
+        onRuntimeError?.(data.message)
+        return
+      }
+      if (data.type === 'ms-doc-clear') {
+        setCandidate(undefined)
+        if (data.escape === true) onPickModeChange?.(false)
+        return
+      }
+      if ((data.type === 'ms-doc-select' || data.type === 'ms-doc-pick')
+        && typeof data.selector === 'string'
+        && typeof data.tag === 'string'
+        && typeof data.quote === 'string'
+        && data.quote.trim().length > 0) {
+        const rect = data.rect as { top?: number; left?: number; width?: number; bottom?: number } | undefined
+        const box = containerRef.current?.getBoundingClientRect()
+        const fbox = frameRef.current?.getBoundingClientRect()
+        const rawTop = (fbox && box ? fbox.top - box.top : 0) + (typeof rect?.top === 'number' ? rect.top : 24)
+        const rawLeft = (fbox && box ? fbox.left - box.left : 0) + (typeof rect?.left === 'number' ? rect.left : 24) + (typeof rect?.width === 'number' ? rect.width / 2 : 0)
+        const top = Math.max(8, rawTop > 44 ? rawTop - 38 : rawTop + (typeof rect?.bottom === 'number' && typeof rect?.top === 'number' ? (rect.bottom - rect.top) + 8 : 28))
+        const left = Math.max(80, Math.min((box?.width ?? 600) - 80, rawLeft))
+        const rawKind = typeof data.kind === 'string' ? data.kind : 'block'
+        const kind = (['table', 'svg', 'card', 'grid', 'callout', 'hero', 'code', 'block'].includes(rawKind) ? rawKind : 'block') as PickedBlock['kind']
+        setCandidate({
+          mode: data.type === 'ms-doc-pick' ? 'pick' : 'select',
+          selector: data.selector,
+          tag: data.tag,
+          kind,
+          quote: data.quote.trim(),
+          outerHtml: typeof data.outerHtml === 'string' ? data.outerHtml : '',
+          hasParent: Boolean(data.hasParent),
+          hasInner: Boolean(data.hasInner),
+          top,
+          left,
+        })
+      }
+    }
+    window.addEventListener('message', onMessage)
+    return () => window.removeEventListener('message', onMessage)
+  }, [nonce, onPickModeChange, onRuntimeError])
+
+  const addCandidate = () => {
+    if (!candidate || !onAppend) return
+    const rangeId = docId()
+    const anchor: Anchor = {
+      rangeId,
+      blockId: '__raw__',
+      leafId: '__raw__',
+      baseRevision: revision,
+      start: 0,
+      end: candidate.quote.length,
+      quote: candidate.quote,
+      interactive: {
+        selector: candidate.selector,
+        tag: candidate.tag,
+        kind: candidate.mode === 'pick' ? candidate.kind : 'text',
+        ...(candidate.outerHtml ? { outerHtml: candidate.outerHtml } : {}),
+      },
+    }
+    const kinds = new Map<string, QuoteKind>([[rangeId, candidate.mode === 'pick' ? candidate.kind : 'text']])
+    onAppend([anchor], [], undefined, kinds)
+    setCandidate(undefined)
+    postToFrame({ type: 'ms-doc-clear' })
+    if (candidate.mode === 'pick') onPickModeChange?.(false)
+  }
+
+  const showAside = Boolean(candidate && candidate.mode === 'pick' && (candidate.hasParent || candidate.hasInner))
   return (
-    <div className="ms-doc-reader" data-reader="interactive">
+    <div className="ms-doc-reader" data-reader="interactive" ref={containerRef}>
       <iframe
         ref={frameRef}
         className="ms-doc-reader-frame"
@@ -291,11 +578,42 @@ export function DocInteractivePreview({
         srcDoc={srcDoc}
         sandbox="allow-scripts allow-forms allow-modals allow-downloads allow-popups allow-popups-to-escape-sandbox"
         referrerPolicy="no-referrer"
-        onLoad={syncZoom}
+        onLoad={syncFrameState}
       />
+      {candidate && onAppend && (
+        <div className="ms-doc-reader-bar" role="group" aria-label={t('选区操作', 'Selection')} style={{ top: candidate.top, left: candidate.left }}>
+          <button
+            type="button"
+            className="ms-doc-reader-bar-add"
+            onMouseDown={e => { e.preventDefault(); e.stopPropagation(); addCandidate() }}
+            onClick={e => { if (e.detail === 0) addCandidate() }}
+          >
+            {candidate.mode === 'pick' ? objectButtonLabel(candidate.kind, zh) : t('添加到对话', 'Add to chat')}
+          </button>
+          {showAside && <span className="ms-doc-reader-bar-rule" aria-hidden="true" />}
+          {candidate.mode === 'pick' && candidate.hasParent && (
+            <button
+              type="button"
+              onMouseDown={e => { e.preventDefault(); e.stopPropagation(); postToFrame({ type: 'ms-doc-pick-step', dir: 'parent' }) }}
+              onClick={e => { if (e.detail === 0) postToFrame({ type: 'ms-doc-pick-step', dir: 'parent' }) }}
+            >
+              {t('选父级', 'Parent')}
+            </button>
+          )}
+          {candidate.mode === 'pick' && candidate.hasInner && (
+            <button
+              type="button"
+              onMouseDown={e => { e.preventDefault(); e.stopPropagation(); postToFrame({ type: 'ms-doc-pick-step', dir: 'inner' }) }}
+              onClick={e => { if (e.detail === 0) postToFrame({ type: 'ms-doc-pick-step', dir: 'inner' }) }}
+            >
+              {t('返回子级', 'Inner')}
+            </button>
+          )}
+        </div>
+      )}
     </div>
   )
-}
+})
 
 /**
  * Open the page in a browser tab, the way an editor's “Open in browser” does.

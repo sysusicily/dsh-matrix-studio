@@ -1,3 +1,5 @@
+import { buildRawHtmlMap, sliceRawHtml } from './doc-raw.js'
+
 export type DocFormat = 'html' | 'docx' | 'pptx'
 export type DocAuthor = 'human' | 'agent' | 'import'
 export type Mark = { type: 'strong' | 'em' | 'underline' | 'strike' | 'code' }
@@ -51,11 +53,18 @@ export interface TableLocator {
   colCount?: number
   tablePath?: number[]
 }
+export interface InteractiveLocator {
+  selector: string
+  tag: string
+  kind?: string
+  outerHtml?: string
+}
 export interface Anchor {
   rangeId: string; blockId: string; leafId: string; baseRevision: number
   start: number; end: number; quote: string; html?: string
   domPath?: ElementLocator
   table?: TableLocator
+  interactive?: InteractiveLocator
 }
 export interface ImageRef {
   refId: string; ordinal: number; blockId: string; baseRevision: number
@@ -83,6 +92,10 @@ export interface ReplaceEdit {
   imageSrc?: string
   alt?: string
   caption?: string
+  /** Exact substring to find in interactive `rawHtml` (must match uniquely). */
+  find?: string
+  /** Replacement substring for interactive `rawHtml` (empty string deletes `find`). */
+  replace?: string
 }
 export type Proposal =
   | { kind: 'ranges'; requestId: string; edits: Array<{
@@ -93,6 +106,7 @@ export type Proposal =
     }> }
   | { kind: 'document'; requestId: string; baseDocRevision: number; html: string }
   | { mode: 'replace'; requestId?: string; edits: ReplaceEdit[] }
+  | { mode: 'inspect'; requestId?: string; startLine?: number; endLine?: number; query?: string }
   | { mode: 'regenerate'; requestId?: string; reason: string; html: string }
 export type DocPatch = { turn: TurnContext; proposal: Proposal; opId: string }
 export type DocEdit = {
@@ -183,10 +197,10 @@ function parseReplaceEditDetail(raw: unknown, label: string): { ok: true; edit: 
     return { ok: false, reason: `${label} 必须是 JSON 对象。` }
   }
   const obj = raw as Record<string, unknown>
-  const allowed = new Set(['target', 'text', 'html', 'cells', 'imageSrc', 'alt', 'caption'])
+  const allowed = new Set(['target', 'text', 'html', 'cells', 'imageSrc', 'alt', 'caption', 'find', 'replace'])
   const extra = Object.keys(obj).filter(k => !allowed.has(k))
   if (extra.length > 0) {
-    return { ok: false, reason: `${label} 包含不支持的字段：${extra.join(', ')}（仅支持 target / text / html / cells / imageSrc / alt / caption）。` }
+    return { ok: false, reason: `${label} 包含不支持的字段：${extra.join(', ')}（仅支持 target / text / html / cells / imageSrc / alt / caption / find / replace）。` }
   }
   const out: ReplaceEdit = {}
   if (obj.target !== undefined) {
@@ -239,10 +253,24 @@ function parseReplaceEditDetail(raw: unknown, label: string): { ok: true; edit: 
     }
     out.caption = obj.caption
   }
+  if (obj.find !== undefined || obj.replace !== undefined) {
+    if (typeof obj.find !== 'string' || !obj.find.length || !fits(obj.find, BLOCK_BYTES) || /[\0\p{Cs}]/u.test(obj.find)) {
+      return { ok: false, reason: `${label}.find 必须是非空字符串且不超过单块大小限制。` }
+    }
+    if (typeof obj.replace !== 'string' || !fits(obj.replace, BLOCK_BYTES) || /[\0\p{Cs}]/u.test(obj.replace)) {
+      return { ok: false, reason: `${label}.replace 必须是有效字符串且不超过单块大小限制。` }
+    }
+    if (out.text !== undefined || out.html !== undefined || out.cells !== undefined || out.imageSrc !== undefined) {
+      return { ok: false, reason: `${label} 的 find/replace 补丁不能与 text/html/cells/imageSrc 混用。` }
+    }
+    out.find = obj.find
+    out.replace = obj.replace
+  }
   const hasPayload = out.text !== undefined || out.html !== undefined || out.cells !== undefined
     || out.imageSrc !== undefined || out.alt !== undefined || out.caption !== undefined
+    || (out.find !== undefined && out.replace !== undefined)
   if (!hasPayload) {
-    return { ok: false, reason: `${label} 缺少替换内容，请至少提供 text / html / cells / imageSrc / alt / caption 之一。` }
+    return { ok: false, reason: `${label} 缺少替换内容，请至少提供 text / html / cells / imageSrc / alt / caption 或 find+replace 之一。` }
   }
   return { ok: true, edit: out }
 }
@@ -271,6 +299,38 @@ export function parseProposalResult(value: unknown): { ok: true; proposal: Propo
     const requestId = obj.requestId
     if (requestId !== undefined && !isDocId(requestId)) {
       return { ok: false, reason: 'requestId 格式无效。' }
+    }
+    if (obj.mode === 'inspect') {
+      const allowed = new Set(['mode', 'requestId', 'startLine', 'endLine', 'query'])
+      const extra = Object.keys(obj).filter(k => !allowed.has(k))
+      if (extra.length > 0) {
+        return { ok: false, reason: `mode="inspect" 包含不支持的字段：${extra.join(', ')}（仅支持 mode、requestId、startLine、endLine、query）。` }
+      }
+      const startLine = obj.startLine
+      const endLine = obj.endLine
+      const query = obj.query
+      if (startLine !== undefined && !isRevision(startLine)) {
+        return { ok: false, reason: 'mode="inspect" 的 startLine 必须是正整数。' }
+      }
+      if (endLine !== undefined && (!isRevision(endLine) || (startLine !== undefined && endLine < startLine))) {
+        return { ok: false, reason: 'mode="inspect" 的 endLine 必须是大于等于 startLine 的正整数。' }
+      }
+      if (query !== undefined && (typeof query !== 'string' || !query.trim() || !fits(query, 256) || /[\0\p{Cs}]/u.test(query))) {
+        return { ok: false, reason: 'mode="inspect" 的 query 必须是非空字符串（不超过 256 字节）。' }
+      }
+      if (startLine === undefined && query === undefined) {
+        return { ok: false, reason: 'mode="inspect" 必须提供 startLine 或 query 至少之一。' }
+      }
+      return {
+        ok: true,
+        proposal: {
+          mode: 'inspect',
+          ...(requestId !== undefined ? { requestId } : {}),
+          ...(startLine !== undefined ? { startLine } : {}),
+          ...(endLine !== undefined ? { endLine } : {}),
+          ...(query !== undefined ? { query: query.trim() } : {}),
+        },
+      }
     }
     if (obj.mode === 'regenerate') {
       const allowed = new Set(['mode', 'requestId', 'reason', 'html'])
@@ -331,7 +391,7 @@ export function parseProposalResult(value: unknown): { ok: true; proposal: Propo
       if (!single.ok) return single
       return { ok: true, proposal: { mode: 'replace', ...(requestId !== undefined ? { requestId } : {}), edits: [single.edit] } }
     }
-    return { ok: false, reason: `不支持的 mode 值：${String(obj.mode)}（仅支持 "replace" 或 "regenerate"）。` }
+    return { ok: false, reason: `不支持的 mode 值：${String(obj.mode)}（仅支持 "replace"、"inspect" 或 "regenerate"）。` }
   }
   if ('kind' in obj) {
     if (obj.kind === 'document') {
@@ -584,9 +644,66 @@ function targetKindLabel(item: FrozenTarget, block: DocBlock | undefined): strin
   return 'text'
 }
 
-export function docContextText(turn: TurnContext, doc: DocDocument | undefined, tool = DOC_TOOL_NAME): string {
+export function docContextText(
+  turn: TurnContext,
+  doc: DocDocument | undefined,
+  tool = DOC_TOOL_NAME,
+  userPrompt?: string,
+): string {
   const scope = turn.scope
   const selection = scope.mode === 'document' ? undefined : scope.selection
+  if (doc?.rawHtml !== undefined) {
+    const anchors = selection?.ranges.map(({ rangeId, blockId, leafId, baseRevision, start, end, quote, interactive }) => ({
+      rangeId, blockId, leafId, baseRevision, start, end, quote: quote.slice(0, 300),
+      ...(interactive ? { interactive: { selector: interactive.selector, tag: interactive.tag, ...(interactive.kind ? { kind: interactive.kind } : {}) } } : {}),
+    })) ?? []
+    const mode = scope.mode === 'document' ? `document v${scope.baseDocRevision}` : scope.mode
+    const lines = [
+      DOC_CONTEXT_MARKER,
+      JSON.stringify({
+        requestId: turn.requestId,
+        scope: mode,
+        interactive: true,
+        baseDocRevision: doc.revision,
+        ranges: anchors,
+        images: [],
+      }),
+    ]
+    if (scope.mode !== 'ask') {
+      if (selection && selection.ranges.length > 0) {
+        const snapshots = selection.ranges.slice(0, 6).map((a, idx) => JSON.stringify({
+          target: idx + 1,
+          quote: a.quote.slice(0, 300),
+          ...(a.interactive ? {
+            selector: a.interactive.selector,
+            tag: a.interactive.tag,
+            ...(a.interactive.kind ? { kind: a.interactive.kind } : {}),
+            ...(a.interactive.outerHtml ? { outerHtml: a.interactive.outerHtml.slice(0, 1200) } : {}),
+          } : {}),
+        }))
+        lines.push('【交互预览引用目标快照（运行时 DOM）】', snapshots.join('\n'))
+      }
+      lines.push('【交互式 HTML 源码结构地图（只读）】', buildRawHtmlMap(doc.rawHtml, 2200))
+      lines.push(
+        '【相关源码切片（带行号，未命中部分可用 mode="inspect" 按行段或关键词查阅）】',
+        sliceRawHtml(doc.rawHtml, { anchors: selection?.ranges, userPrompt, budget: 9500 }),
+      )
+      const replaceShape = JSON.stringify({
+        mode: 'replace',
+        edits: [{ find: '<rawHtml 中唯一命中的原始片段>', replace: '<替换后的片段>' }],
+      })
+      const inspectShape = JSON.stringify({ mode: 'inspect', query: '<关键词>' })
+      lines.push(
+        `【要求】本文档为含 <script> 的交互式 HTML。修改时必须调用「${tool}」并对源码做局部补丁：${replaceShape}（仅修改必要片段，保留交互脚本与其余代码）。`,
+        `【按需查阅】若目标代码不在上方切片中，先调用「${tool}」查阅源码：${inspectShape} 或 {"mode":"inspect","startLine":1,"endLine":100}，再精确提交 find/replace。`,
+        '【格式】不要在回复里粘贴 HTML 全文，用一两句话说明改了什么即可。',
+      )
+    } else {
+      lines.push('【要求】只回答问题，不要提出编辑。')
+    }
+    const text = lines.join('\n')
+    return text.length <= 16000 ? text : `${text.slice(0, 15960)}\n…（上下文已达 16KB 上限）`
+  }
   const anchors = selection?.ranges.map(({ rangeId, blockId, leafId, baseRevision, start, end, quote, domPath, table }) => ({
     rangeId, blockId, leafId, baseRevision, start, end, quote,
     ...(domPath ? { domPath } : {}),

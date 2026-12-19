@@ -60,13 +60,14 @@ describe('office HTML local edit — shared guards & AST replacement', () => {
     expect(bad.ok).toBe(false)
     if (!bad.ok) expect(bad.reason).toContain('列')
 
-    const ok = replaceTableRow(tableBody, { scope: 'row', rowIndex: 1 }, '<tr><td>总营收</td><td>180</td><td>210</td></tr>', 'blk-t')
+    const ok = replaceTableRow(tableBody, { scope: 'row', rowIndex: 1 }, '<tr style="background:#fef3c7"><td>总营收</td><td>180</td><td>210</td></tr>', 'blk-t')
     expect(ok.ok).toBe(true)
     if (!ok.ok) return
     const html = ok.body.kind === 'html' ? ok.body.html : ''
     expect(html).toContain('总营收')
     expect(html).toContain('180')
     expect(html).toContain('利润')
+    expect(html).toMatch(/<tr\b[^>]*style="[^"]*background:#fef3c7[^"]*"/)
   })
 
   it('replaces a logical table column across rows (with colspan) and preserves other columns', () => {

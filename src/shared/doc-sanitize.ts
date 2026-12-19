@@ -2,7 +2,7 @@ import { defaultTreeAdapter, parseFragment, serializeOuter, type DefaultTreeAdap
 import {
   BLOCK_BYTES, DOC_BYTES, DOC_TOOL_NAME, docId, exact, fits, isDocId, isRevision, leaves, leafText, parseProposal,
   type Anchor, type Body, type DocBlock, type DocDocument, type DocEdit, type DocSelection, type ElementLocator,
-  type Leaf, type Mark, type Proposal, type Run, type TableLocator,
+  type InteractiveLocator, type Leaf, type Mark, type Proposal, type Run, type TableLocator,
 } from './doc.js'
 import {
   cleanClass, componentCss, isCleanClass, isSafeCss, isSafeId, sanitizeCss, scopeBlockCss, standaloneThemeCss, themeOf,
@@ -428,6 +428,7 @@ body{
   font-weight:680;font-size:.9em;color:color-mix(in srgb,var(--doc-accent) 55%,var(--doc-ink));
 }
 :where(tr:hover td){background:color-mix(in srgb,var(--doc-accent) 3.5%,transparent)}
+tr[style*="background"]>td:not([style*="background"]),tr[style*="background"]>th:not([style*="background"]){background:transparent}
 :where(img){display:block;max-width:100%;height:auto;margin:1.8em auto;border-radius:14px;border:1px solid var(--doc-line);
   box-shadow:0 18px 36px -26px rgba(15,23,42,.45)}
 :where(svg){max-width:100%;height:auto}
@@ -1288,6 +1289,19 @@ function validateTableLocator(raw: unknown): asserts raw is TableLocator {
   }
 }
 
+function validateInteractiveLocator(raw: unknown): asserts raw is InteractiveLocator {
+  check(raw !== null && typeof raw === 'object' && !Array.isArray(raw))
+  const obj = raw as Record<string, unknown>
+  const allowed = new Set(['selector', 'tag', 'kind', 'outerHtml'])
+  for (const k of Object.keys(obj)) check(allowed.has(k))
+  check(typeof obj.selector === 'string' && obj.selector.trim().length > 0 && fits(obj.selector, 1024) && !/[\0\p{Cs}]/u.test(obj.selector))
+  check(typeof obj.tag === 'string' && /^[a-z][a-z0-9-]{0,31}$/i.test(obj.tag))
+  if (obj.kind !== undefined) check(typeof obj.kind === 'string' && /^[a-z0-9-]{1,32}$/i.test(obj.kind))
+  if (obj.outerHtml !== undefined) {
+    check(typeof obj.outerHtml === 'string' && fits(obj.outerHtml, 16384) && !/[\0\p{Cs}]/u.test(obj.outerHtml))
+  }
+}
+
 /** The document snapshot is informational: only touched blocks and epoch must still match. */
 export function validateSelection(doc: DocDocument, s: DocSelection): void {
   check(exact(s, ['id', 'workId', 'epoch', 'revisionSnapshot', 'ranges', 'images', 'createdAt']))
@@ -1298,7 +1312,7 @@ export function validateSelection(doc: DocDocument, s: DocSelection): void {
   const blocks = new Map(doc.blocks.map(block => [block.id, block]))
   const ids = new Set<string>()
   const seen: Anchor[] = []
-  const allowedAnchorKeys = new Set(['rangeId', 'blockId', 'leafId', 'baseRevision', 'start', 'end', 'quote', 'html', 'domPath', 'table'])
+  const allowedAnchorKeys = new Set(['rangeId', 'blockId', 'leafId', 'baseRevision', 'start', 'end', 'quote', 'html', 'domPath', 'table', 'interactive'])
   const requiredAnchorKeys = ['rangeId', 'blockId', 'leafId', 'baseRevision', 'start', 'end', 'quote']
   for (const a of s.ranges) {
     check(a !== null && typeof a === 'object' && !Array.isArray(a))
@@ -1311,6 +1325,15 @@ export function validateSelection(doc: DocDocument, s: DocSelection): void {
     if (a.html !== undefined) string(a.html)
     if (a.domPath !== undefined) validateElementLocator(a.domPath)
     if (a.table !== undefined) validateTableLocator(a.table)
+    if (a.interactive !== undefined) {
+      validateInteractiveLocator(a.interactive)
+      check(doc.rawHtml !== undefined, 'invalid')
+      check(a.baseRevision === doc.revision, 'stale')
+      check(a.start === 0 && a.end === a.quote.length, 'stale')
+      ids.add(a.rangeId)
+      seen.push(a)
+      continue
+    }
     const block = blocks.get(a.blockId)
     check(block && block.revision === a.baseRevision, 'stale')
     if (block.kind === 'html') {
@@ -1836,16 +1859,18 @@ function locateTableElement(root: Tree.Element, tablePath?: readonly number[]): 
   return undefined
 }
 
-function parseRowCells(rowHtml: string): Tree.Element[] | null {
+function parseRowElement(rowHtml: string): { tr: Tree.Element; cells: Tree.Element[]; explicitTr: boolean } | null {
   const trimmed = rowHtml.trim()
-  const wrapped = /^<tr[\s>]/i.test(trimmed) ? `<table><tbody>${trimmed}</tbody></table>` : `<table><tbody><tr>${trimmed}</tr></tbody></table>`
+  const explicitTr = /^<tr[\s>]/i.test(trimmed)
+  const wrapped = explicitTr ? `<table><tbody>${trimmed}</tbody></table>` : `<table><tbody><tr>${trimmed}</tr></tbody></table>`
   const tree = parseFragment(wrapped)
   const table = elementChildren(tree)[0]
   if (!table) return null
   const { rows } = buildHtmlTableGrid(table)
   const tr = rows[0]
   if (!tr) return null
-  return elementChildren(tr).filter(el => el.tagName.toLowerCase() === 'th' || el.tagName.toLowerCase() === 'td')
+  const cells = elementChildren(tr).filter(el => el.tagName.toLowerCase() === 'th' || el.tagName.toLowerCase() === 'td')
+  return { tr, cells, explicitTr }
 }
 
 function rowLogicalWidth(cells: readonly Tree.Element[]): number {
@@ -1880,25 +1905,25 @@ export function replaceTableRow(
   const oldCells = elementChildren(oldRow).filter(el => el.tagName.toLowerCase() === 'th' || el.tagName.toLowerCase() === 'td')
   const expectedWidth = rowLogicalWidth(oldCells)
 
-  const newCells = parseRowCells(scoped.html)
-  if (!newCells || newCells.length === 0) {
+  const parsedRow = parseRowElement(scoped.html)
+  if (!parsedRow || parsedRow.cells.length === 0) {
     return { ok: false, reason: '替换行 HTML 中未找到有效的 <td>/<th> 单元格，请输出完整的 <tr>...</tr>。' }
   }
-  const actualWidth = rowLogicalWidth(newCells)
+  const actualWidth = rowLogicalWidth(parsedRow.cells)
   if (actualWidth !== expectedWidth) {
     return {
       ok: false,
       reason: `表格行宽不匹配：原第 ${rowIndex + 1} 行共有 ${expectedWidth} 列，提交的新行有 ${actualWidth} 列（会导致表格错位跑版），请补齐或调整列数后重新提交。`,
     }
   }
-  // Sanitize the new row inside a table wrapper so `<tr>` / `<td>` are preserved by parse5.
-  const wrappedClean = sanitizeFragment(`<table><tbody><tr>${newCells.map(c => outer(c)).join('')}</tr></tbody></table>`)
+  // Sanitize the full `<tr>` inside a table wrapper so `<tr>` attributes (`style`/`class`) and `<td>`/`<th>` are preserved.
+  const wrappedClean = sanitizeFragment(`<table><tbody>${outer(parsedRow.tr)}</tbody></table>`)
   const cleanTree = parseFragment(wrappedClean)
   const cleanTable = elementChildren(cleanTree)[0]
   const cleanRow = cleanTable ? buildHtmlTableGrid(cleanTable).rows[0] : undefined
   if (!cleanRow) return { ok: false, reason: '清洗后的表格行无效。' }
-  // Preserve original `<tr>` attributes if caller didn't supply a styled `<tr>`
-  if (!/^<tr\b[^>]+>/i.test(scoped.html.trim())) {
+  // Preserve original `<tr>` attributes if caller didn't supply a styled `<tr>`.
+  if (!parsedRow.explicitTr || cleanRow.attrs.length === 0) {
     cleanRow.attrs = oldRow.attrs.map(a => ({ ...a }))
   }
   const parent = oldRow.parentNode as Tree.Element

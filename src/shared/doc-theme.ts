@@ -477,7 +477,7 @@ export function componentCss(scope = ''): string {
     ...WIDTHS.map(w => r(`.${w}`, `width:${w.slice(2)}%`)),
 
     // Table variants.
-    r('table.table-striped tbody tr:nth-child(even) td,table.table-striped tr:nth-child(even) td',
+    r('table.table-striped tbody tr:nth-child(even):not([style*="background"]) td,table.table-striped tr:nth-child(even):not([style*="background"]) td',
       'background:color-mix(in srgb,var(--doc-accent) 4.5%,var(--doc-paper))'),
     r('table.table-accent th', `background:${grad};color:#fff;border-color:transparent`),
     r('table.table-compact :is(th,td)', 'padding:.4em .7em'),

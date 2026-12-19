@@ -81,6 +81,18 @@ export declare class DocStore {
      * to copy `requestId` or `blockId` when a session has an active turn.
      */
     private resolveActiveTurn;
+    /** Read-only source inspection for interactive `rawHtml` documents (`mode: "inspect"`). */
+    inspectRawHtml(input: Extract<Proposal, {
+        mode: 'inspect';
+    }>, sessionId?: string): Promise<{
+        ok: true;
+        workId: string;
+        text: string;
+    } | {
+        ok: false;
+        code: string;
+        reason: string;
+    }>;
     /**
      * Unified backend atomic commit for `matrix_studio_edit_doc`.
      * Performs structural validation, CSS scoping, managed image import, and

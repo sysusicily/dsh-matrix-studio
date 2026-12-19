@@ -72,6 +72,31 @@ function contextMessage(text: string): ContextMessage {
   }
 }
 
+/** Extract the latest user prompt text for compact `rawHtml` context slicing. */
+function latestUserPrompt(messages: readonly { role?: unknown; content?: unknown }[] | undefined): string | undefined {
+  if (!messages) return undefined
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const msg = messages[i]
+    if (!msg || (msg.role !== undefined && msg.role !== 'user')) continue
+    const content = msg.content
+    if (typeof content === 'string') {
+      if (!content.includes(DOC_CONTEXT_MARKER) && content.trim()) return content.trim().slice(0, 600)
+      continue
+    }
+    if (!Array.isArray(content)) continue
+    const texts: string[] = []
+    for (const block of content) {
+      if (block && typeof block === 'object' && (block as { type?: unknown }).type === 'text') {
+        const t = (block as { text?: unknown }).text
+        if (typeof t === 'string' && !t.includes(DOC_CONTEXT_MARKER)) texts.push(t)
+      }
+    }
+    const joined = texts.join(' ').trim()
+    if (joined) return joined.slice(0, 600)
+  }
+  return undefined
+}
+
 /** Whether a step already carries this plugin's context, so it is not doubled. */
 function alreadyCarried(messages: readonly { content?: unknown }[] | undefined): boolean {
   for (const message of messages ?? []) {
@@ -164,7 +189,8 @@ export function installDocContext(ctx: Context, docs: DocStore): (() => void) | 
     const pending = await docs.takeSessionTurn(work, doc).catch(() => undefined)
     const turn = pending ?? documentTurn(doc, work)
     if (turn === undefined) return decision
-    const text = docContextText(turn, doc, DOC_TOOL_NAME)
+    const userPrompt = latestUserPrompt(payload.messages as readonly { role?: unknown; content?: unknown }[] | undefined)
+    const text = docContextText(turn, doc, DOC_TOOL_NAME, userPrompt)
     // A pending selection turn is already frozen in DocStore; a fresh
     // whole-document turn needs to be frozen best-effort before the model runs.
     if (pending === undefined) {

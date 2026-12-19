@@ -92,6 +92,12 @@ export interface TableLocator {
     colCount?: number;
     tablePath?: number[];
 }
+export interface InteractiveLocator {
+    selector: string;
+    tag: string;
+    kind?: string;
+    outerHtml?: string;
+}
 export interface Anchor {
     rangeId: string;
     blockId: string;
@@ -103,6 +109,7 @@ export interface Anchor {
     html?: string;
     domPath?: ElementLocator;
     table?: TableLocator;
+    interactive?: InteractiveLocator;
 }
 export interface ImageRef {
     refId: string;
@@ -158,6 +165,10 @@ export interface ReplaceEdit {
     imageSrc?: string;
     alt?: string;
     caption?: string;
+    /** Exact substring to find in interactive `rawHtml` (must match uniquely). */
+    find?: string;
+    /** Replacement substring for interactive `rawHtml` (empty string deletes `find`). */
+    replace?: string;
 }
 export type Proposal = {
     kind: 'ranges';
@@ -184,6 +195,12 @@ export type Proposal = {
     mode: 'replace';
     requestId?: string;
     edits: ReplaceEdit[];
+} | {
+    mode: 'inspect';
+    requestId?: string;
+    startLine?: number;
+    endLine?: number;
+    query?: string;
 } | {
     mode: 'regenerate';
     requestId?: string;
@@ -300,5 +317,5 @@ export type FrozenTarget = {
 };
 /** Deterministic 1-based target list for a selection: ranges first, then images. */
 export declare function selectionTargets(selection: DocSelection): FrozenTarget[];
-export declare function docContextText(turn: TurnContext, doc: DocDocument | undefined, tool?: string): string;
+export declare function docContextText(turn: TurnContext, doc: DocDocument | undefined, tool?: string, userPrompt?: string): string;
 //# sourceMappingURL=doc.d.ts.map

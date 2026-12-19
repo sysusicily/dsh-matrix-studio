@@ -8,7 +8,7 @@ import { lastTurnScope, latestWrite, type LatestWrite } from './chat-proposals.j
 import { chatFor } from './doc-chat-bridge.js'
 import { selectionContext, selectionTurn } from './doc-context.js'
 import { committed, DocDraft } from './doc-draft.js'
-import { DocInteractivePreview, DocReader, documentHtml, openDocument, type DocReaderHandle, type LayoutIssue } from './doc-reader.js'
+import { DocInteractivePreview, DocReader, documentHtml, openDocument, type DocInteractivePreviewHandle, type DocReaderHandle, type LayoutIssue } from './doc-reader.js'
 import {
   extractUserMessageMeta, inferAnchorKind, loadSentQuotes, mergeSentQuotes, quoteItemsOf, quoteKindMeta,
   recoverSentQuotesFromEntries, saveSentQuotes, SentQuotesOverlay,
@@ -149,6 +149,7 @@ function Workspace({ api, work, onBack, onWork, zh, beforeLeave, renderChat }: P
   const [pane, setPane] = useState<'interactive' | 'read' | 'source'>('read')
   const [pickMode, setPickMode] = useState(false)
   const [layoutIssues, setLayoutIssues] = useState<LayoutIssue[]>([])
+  const [runtimeError, setRuntimeError] = useState('')
   const [title, setTitle] = useState<string>()
   const [versions, setVersions] = useState<DocVersion[]>([])
   const [snapshot, setSnapshot] = useState<DocDocument>()
@@ -170,6 +171,7 @@ function Workspace({ api, work, onBack, onWork, zh, beforeLeave, renderChat }: P
    */
   const [pending, setPending] = useState<{ text: string; note: string; take?: () => void }>()
   const reader = useRef<DocReaderHandle>(null)
+  const interactiveReader = useRef<DocInteractivePreviewHandle>(null)
   const chatStage = useRef<HTMLDivElement>(null)
   const [refsDock, setRefsDock] = useState<{ bottom: number; left: number; right: number }>()
   /** Turns whose selection context is prepared, keyed by request id. */
@@ -266,9 +268,13 @@ function Workspace({ api, work, onBack, onWork, zh, beforeLeave, renderChat }: P
   }, [api, id, attempt, fail])
   live.current = draft
   const hasInteractive = draft?.current.rawHtml !== undefined
+  const currentRevision = draft?.current.revision
   useEffect(() => {
     if (!hasInteractive && pane === 'interactive') setPane('read')
   }, [hasInteractive, pane])
+  useEffect(() => {
+    setRuntimeError('')
+  }, [currentRevision])
   useEffect(() => { writeDocView(view) }, [view])
   useEffect(() => {
     if (draft === undefined) return
@@ -868,7 +874,9 @@ function Workspace({ api, work, onBack, onWork, zh, beforeLeave, renderChat }: P
     inlineUrls?: ReadonlyMap<string, string>,
     kinds?: ReadonlyMap<string, QuoteKind>,
   ) => {
-    if (added.some(a => ranges.some(b => a.leafId === b.leafId && a.start < b.end && b.start < a.end))
+    if (added.some(a => ranges.some(b => a.interactive && b.interactive
+      ? (a.interactive.selector === b.interactive.selector && a.quote === b.quote)
+      : (!a.interactive && !b.interactive && a.leafId === b.leafId && a.start < b.end && b.start < a.end)))
       || pictures.some(a => images.some(b => a.blockId === b.blockId))) {
       setNotice(t('已引用或选区重叠，请重新选择', 'Duplicate or overlapping reference'))
       return
@@ -893,7 +901,13 @@ function Workspace({ api, work, onBack, onWork, zh, beforeLeave, renderChat }: P
           JSON.stringify(validateBody(before)) !== JSON.stringify(validateBody(after))) throw Error('stale')
         return after.revision
       }
-      const attached = added.map(a => ({ ...a, baseRevision: revision(a.blockId) }))
+      const attached = added.map(a => {
+        if (a.interactive) {
+          if (captured.epoch !== saved.epoch || captured.rawHtml !== saved.rawHtml || saved.rawHtml === undefined) throw Error('stale')
+          return { ...a, baseRevision: saved.revision }
+        }
+        return { ...a, baseRevision: revision(a.blockId) }
+      })
       const attachedImages = pictures.map(a => ({ ...a, baseRevision: revision(a.blockId) }))
       const ok = await publish({ ranges: [...ranges, ...attached], images: [...images, ...attachedImages] })
       if (!ok) return
@@ -950,7 +964,9 @@ function Workspace({ api, work, onBack, onWork, zh, beforeLeave, renderChat }: P
   const stale = expired || (scope?.mode === 'document'
     ? scope.epoch !== doc.epoch || scope.baseDocRevision !== doc.revision || draft.dirty
     : refs && (refs.epoch !== doc.epoch || [...refs.ranges, ...refs.images].some(a =>
-      doc.blocks.find(b => b.id === a.blockId)?.revision !== a.baseRevision)))
+      'interactive' in a && a.interactive
+        ? a.baseRevision !== doc.revision
+        : doc.blocks.find(b => b.id === a.blockId)?.revision !== a.baseRevision)))
   const adopt = (candidate: DocPatch) => run(async current => {
     const { opId, proposal, turn } = candidate
     if (turn.scope.mode === 'ranges') {
@@ -1060,11 +1076,11 @@ function Workspace({ api, work, onBack, onWork, zh, beforeLeave, renderChat }: P
       </div>
       <div className="ms-doc-head-tools">
         <div className="ms-doc-views" role="tablist" aria-label={t('视图', 'View')}>
-          {hasInteractive && <button role="tab" aria-selected={pane === 'interactive'} onClick={() => { setPickMode(false); setPane('interactive') }}>{t('交互预览', 'Interactive')}</button>}
+          {hasInteractive && <button role="tab" aria-selected={pane === 'interactive'} onClick={() => setPane('interactive')}>{t('交互预览', 'Interactive')}</button>}
           <button role="tab" aria-selected={pane === 'read'} onClick={() => setPane('read')}>{t('阅读', 'Read')}</button>
           <button role="tab" aria-selected={pane === 'source'} onClick={() => { setPickMode(false); setPane('source') }}>{t('源码', 'Source')}</button>
         </div>
-        {pane === 'read' && (
+        {(pane === 'read' || pane === 'interactive') && (
           <button
             type="button"
             className="ms-doc-pick-toggle"
@@ -1150,6 +1166,22 @@ function Workspace({ api, work, onBack, onWork, zh, beforeLeave, renderChat }: P
       {draft.undo.length > 0 && <button type="button" onClick={() => { setLayoutIssues([]); void restore('undo') }}>{t('撤销本次修改', 'Undo')}</button>}
       <button type="button" aria-label={t('忽略', 'Dismiss')} onClick={() => setLayoutIssues([])}>×</button>
     </div>}
+    {runtimeError && <div className="ms-doc-note ms-doc-layout-warn" role="alert" data-runtime-error="">
+      <span>{t('检测到交互脚本运行异常：', 'Interactive script runtime error: ')}{runtimeError}</span>
+      {api.mirror && work.sessionId && (
+        <button type="button" className="ms-doc-accept" onClick={() => {
+          const detail = runtimeError
+          setRuntimeError('')
+          void api.mirror?.prompt(
+            work.sessionId!,
+            `【交互预览检测到脚本运行异常】请定位并修复以下运行时错误，并保持页面原有交互功能：\n${detail}`,
+            docId(),
+          ).catch(fail)
+        }}>{t('让助手修复', 'Ask assistant to fix')}</button>
+      )}
+      {draft.undo.length > 0 && <button type="button" onClick={() => { setRuntimeError(''); void restore('undo') }}>{t('撤销本次修改', 'Undo')}</button>}
+      <button type="button" aria-label={t('忽略', 'Dismiss')} onClick={() => setRuntimeError('')}>×</button>
+    </div>}
     <div className="ms-doc-body">
       <div className="ms-doc-chat">
         <div className="ms-doc-chat-head">
@@ -1209,7 +1241,15 @@ function Workspace({ api, work, onBack, onWork, zh, beforeLeave, renderChat }: P
                 const meta = quoteKindMeta(kind, zh)
                 const badge = kind === 'text' ? `#${index + 1}` : `${meta.icon} ${meta.label}`
                 return <div key={item.rangeId} className="ms-doc-chip" title={item.quote}>
-                  <button type="button" onClick={() => { setPane('read'); requestAnimationFrame(() => reader.current?.reveal(item.rangeId)) }}>
+                  <button type="button" onClick={() => {
+                    if (item.interactive?.selector && hasInteractive) {
+                      setPane('interactive')
+                      requestAnimationFrame(() => interactiveReader.current?.reveal(item.interactive!.selector))
+                    } else {
+                      setPane('read')
+                      requestAnimationFrame(() => reader.current?.reveal(item.rangeId))
+                    }
+                  }}>
                     <span className="ms-doc-chip-idx">{badge}</span>
                     <span className="ms-doc-chip-text">{Array.from(item.quote.replace(/\s+/g, ' ').trim()).slice(0, 36).join('')}</span>
                   </button>
@@ -1231,7 +1271,11 @@ function Workspace({ api, work, onBack, onWork, zh, beforeLeave, renderChat }: P
           {stale && <button onClick={() => {
             const p = patch.proposal
             const value = 'mode' in p
-              ? (p.mode === 'regenerate' ? p.html : p.edits.map(e => e.html ?? e.text ?? e.cells?.join(' | ') ?? e.imageSrc ?? '').join('\n'))
+              ? (p.mode === 'regenerate'
+                ? p.html
+                : p.mode === 'replace'
+                  ? p.edits.map(e => e.replace ?? e.html ?? e.text ?? e.cells?.join(' | ') ?? e.imageSrc ?? '').join('\n')
+                  : '')
               : p.kind === 'document'
                 ? p.html
                 : p.kind === 'blocks'
@@ -1261,7 +1305,9 @@ function Workspace({ api, work, onBack, onWork, zh, beforeLeave, renderChat }: P
           {'mode' in patch.proposal
             ? (patch.proposal.mode === 'regenerate'
               ? <p>{proposed?.length ? proposed.map(plainTextOf).join('\n') : t('建议内容无效', 'Invalid proposal')}</p>
-              : patch.proposal.edits.map((edit, idx) => <p key={idx}>{edit.html ?? edit.text ?? edit.cells?.join(' | ') ?? edit.imageSrc ?? ''}</p>))
+              : patch.proposal.mode === 'replace'
+                ? patch.proposal.edits.map((edit, idx) => <p key={idx}>{edit.replace ?? edit.html ?? edit.text ?? edit.cells?.join(' | ') ?? edit.imageSrc ?? ''}</p>)
+                : null)
             : patch.proposal.kind === 'document'
               ? <p>{proposed?.length ? proposed.map(plainTextOf).join('\n') : t('建议内容无效', 'Invalid proposal')}</p>
               : patch.proposal.kind === 'blocks'
@@ -1276,14 +1322,25 @@ function Workspace({ api, work, onBack, onWork, zh, beforeLeave, renderChat }: P
         {pane === 'source' && <Source doc={doc} title={work.title} zh={zh} />}
         {doc.rawHtml !== undefined && (
           <div className="ms-doc-paper-pane" style={{ display: pane === 'interactive' ? 'flex' : 'none' }}>
-            <DocInteractivePreview html={doc.rawHtml} title={work.title} zh={zh} zoom={view.zoom} />
+            <DocInteractivePreview
+              ref={interactiveReader}
+              html={doc.rawHtml}
+              title={work.title}
+              zh={zh}
+              zoom={view.zoom}
+              revision={doc.revision}
+              pickMode={pane === 'interactive' ? pickMode : false}
+              onPickModeChange={setPickMode}
+              onRuntimeError={setRuntimeError}
+              onAppend={append}
+            />
           </div>
         )}
         <div className="ms-doc-paper-pane" style={{ display: pane === 'read' ? 'flex' : 'none' }}>
           <DocReader ref={reader} api={api} doc={doc} title={work.title} zh={zh} zoom={view.zoom}
-            pickMode={pickMode} onPickModeChange={setPickMode} onLayoutIssue={setLayoutIssues}
+            pickMode={pane === 'read' ? pickMode : false} onPickModeChange={setPickMode} onLayoutIssue={setLayoutIssues}
             ranges={refs?.ranges ?? ranges} images={refs?.images ?? images} onAppend={append}
-            onManualEdit={editSelectionText} />
+            onManualEdit={doc.rawHtml === undefined ? editSelectionText : undefined} />
         </div>
       </div>
     </div>
