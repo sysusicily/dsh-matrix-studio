@@ -143,6 +143,7 @@ dsh-matrix-studio/
 ├── locale/                     # UI copy
 ├── tests/                      # Vitest unit and integration tests (Node + happy-dom)
 ├── lib/                        # Build output (host entry lib/host/index.js, client bundle lib/client/index.js)
+├── scripts/                    # lib check and dsh-market submission script
 └── docs/                       # Product and technical design notes
 ```
 
@@ -166,6 +167,18 @@ pnpm run check:lib
 # 5. Pack a distributable .tgz (runs build first)
 pnpm pack
 ```
+
+## Submit to dsh-market
+
+dsh-market does not take entries itself. The catalog comes from [awesome-dsh-plugin/awesome-dsh-plugin](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin): one YAML file per plugin (`data/plugins/sysusicily__dsh-matrix-studio.yml`). After the PR merges, the site, `index.json`, and dsh-market usually pick it up within a day. Publishing to npm first is not required.
+
+```bash
+./scripts/submit-market.sh --dry-run   # Check the manifest and print the entry; do not touch remotes
+./scripts/submit-market.sh             # fork → write the entry → push → open a PR
+./scripts/submit-market.sh -y          # Skip the confirmation prompt
+```
+
+Prerequisites: `gh auth login`; run `pnpm run build`, commit `lib/`, and push. Review reads `main` on GitHub. The script checks `dsh.bundle`, that the repo is at least 1 day old, and the `dsh-plugin` topic, and adds the topic if it is missing. The default category is `docs`.
 
 ## Contributing
 

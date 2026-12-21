@@ -23,13 +23,13 @@ set -euo pipefail
 OWNER="${PLUGIN_OWNER:-sysusicily}"
 REPO="${PLUGIN_REPO:-dsh-matrix-studio}"
 UPSTREAM="${UPSTREAM:-awesome-dsh-plugin/awesome-dsh-plugin}"
-CATEGORY="${CATEGORY:-workflow}"
+CATEGORY="${CATEGORY:-docs}"
 ICON="${ICON:-}"
 BRANCH="${BRANCH:-add-${REPO}}"
 WORKDIR="${WORKDIR:-${TMPDIR:-/tmp}/awesome-dsh-plugin-submit}"
 
-EN_DESC="${EN_DESC:-Center-column workbench in the host. Works are stored by domain in the active profile and are not bound to a chat session. Media operations, commerce, and office are registered; only media operations is enabled, with Xiaohongshu and WeChat Official Account channels and Config, Discover, and Create pages.}"
-ZH_DESC="${ZH_DESC:-宿主中栏里的工作台。作品按领域写在当前 profile，不绑定某一场会话。已登记多媒体运营、电商和办公；当前只启用多媒体运营，渠道是小红书和公众号，各有配置、创作两页。}"
+EN_DESC="${EN_DESC:-Center-column document workbench. Works are stored in the active profile and are not bound to a chat session. Draft, locally rewrite, manually edit, and export HTML and Word documents, with version history.}"
+ZH_DESC="${ZH_DESC:-宿主中栏里的文档工作台。作品保存在当前 profile，不绑定某一场会话。可起草、局部改写、人工编辑 HTML 与 Word 文档，并支持版本回溯与导出。}"
 
 VALID_CATEGORIES="agi ui usage theme model identity session memory tools wsl browser vision voice docs skill workflow git notify dev security remote market fun"
 
@@ -169,7 +169,8 @@ NODE
   gh api "repos/$OWNER/$REPO/contents/lib/host/index.js" >/dev/null 2>&1 && REMOTE_HAS_LIB=1
 
   if [ "$REMOTE_HAS_LIB" -eq 0 ] && [ "$REMOTE_HAS_PREPARE" -eq 0 ]; then
-    warn "远端既没有 lib/host/index.js 也没有 prepare 脚本：dsh plugin add 装完会缺产物"
+    warn "远端既没有 lib/host/index.js 也没有 prepare 脚本：github: 直装装完会缺产物"
+    warn "本地 pnpm run build 后把 lib/ 一起提交并推送；或只走 npm / .tgz 安装"
     PROBLEMS=$((PROBLEMS+1))
   elif [ "$REMOTE_HAS_LIB" -eq 0 ]; then
     warn "远端靠 prepare 现场编译：pnpm 11 默认拦安装脚本，用户要先放行才能装成功"
@@ -284,7 +285,7 @@ gh api "repos/$FORK" >/dev/null 2>&1 || die "fork 还没就绪，稍等几秒重
 
 step "同步 fork 到上游"
 FORK_REPO="${UPSTREAM#*/}"
-# 上游仓库约 435 MB，不整仓 clone：先用官方 API 把 fork 的 main 快进到上游，
+# 上游仓库较大，不整仓 clone：先用官方 API 把 fork 的 main 快进到上游，
 # 再从 fork 的 main 拉分支。这样推送的父提交一定在 fork 里，浅克隆也能推。
 if gh api --method POST "repos/$ME/$FORK_REPO/merge-upstream" -f branch=main >/dev/null 2>&1; then
   echo "✓ fork main 已同步到上游"
@@ -327,7 +328,7 @@ git -C "$WORKDIR" --no-pager diff --cached -- "$ENTRY_PATH"
 # --- 8. 提交、推送、开 PR --------------------------------------------------
 step "提交并推送"
 git -C "$WORKDIR" commit --quiet -m "$VERB $OWNER/$REPO"
-# 浅克隆默认只跟踪 main，add-test-plugin 不会被登记成 remote-tracking branch，
+# 浅克隆默认只跟踪 main，分支不会被登记成 remote-tracking branch，
 # 无参数的 --force-with-lease 因此会报 stale info；显式拿远端当前 sha 作 lease。
 REMOTE_SHA="$(git -C "$WORKDIR" ls-remote origin "refs/heads/$BRANCH" 2>/dev/null | awk '{print $1}')"
 if [ -n "$REMOTE_SHA" ]; then

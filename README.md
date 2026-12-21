@@ -143,6 +143,7 @@ dsh-matrix-studio/
 ├── locale/                     # 国际化文案
 ├── tests/                      # Vitest 单元与集成测试（Node + happy-dom）
 ├── lib/                        # 编译输出目录（主入口 lib/host/index.js，前端包 lib/client/index.js）
+├── scripts/                    # 产物核对与 dsh-market 投稿脚本
 └── docs/                       # 产品与技术设计文档
 ```
 
@@ -166,6 +167,18 @@ pnpm run check:lib
 # 5. 打包为可分发的 .tgz 文件（会自动触发 build）
 pnpm pack
 ```
+
+## 推送到 dsh-market
+
+dsh-market 本身不收条目，目录来自 [awesome-dsh-plugin/awesome-dsh-plugin](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin)：一个插件一个 YAML（`data/plugins/sysusicily__dsh-matrix-studio.yml`），合并后通常一天内自动收录，不要求先发 npm。
+
+```bash
+./scripts/submit-market.sh --dry-run   # 检查清单并打印条目，不碰远端
+./scripts/submit-market.sh             # fork → 写条目 → 推送 → 开 PR
+./scripts/submit-market.sh -y          # 跳过确认
+```
+
+前置：`gh auth login`；先 `pnpm run build`，把 `lib/` 提交并推送，评审看的是 GitHub 上的 `main`。脚本会核对 `dsh.bundle`、仓库创建满 1 天、`dsh-plugin` topic，缺 topic 时自动补。默认分类是 `docs`。
 
 ## 贡献指南
 
