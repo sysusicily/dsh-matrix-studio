@@ -25,6 +25,24 @@ export type Leaf = {
     runs: Run[];
     bg?: string;
 };
+export interface PptxParaMeta {
+    align?: 'l' | 'ctr' | 'r' | 'just';
+    bullet?: boolean;
+    fontPt?: number;
+}
+export interface PptxShapeBox {
+    id: string;
+    x: number;
+    y: number;
+    w: number;
+    h: number;
+    fill?: string;
+    border?: string;
+    rounded?: boolean;
+    valign?: 't' | 'ctr' | 'b';
+    blockIds: string[];
+    paraMeta?: PptxParaMeta[];
+}
 export type Body = {
     kind: 'paragraph' | 'quote' | 'code';
     leaf: Leaf;
@@ -74,6 +92,20 @@ export type Body = {
     kind: 'opaque';
     ooxmlKind: OoxmlOpaqueKind;
     summary: string;
+}
+/**
+ * Lightweight flat header separating slides in a PowerPoint (`.pptx`)
+ * projection so every `[data-block]` remains a direct child of `.doc-content`.
+ */
+ | {
+    kind: 'slide';
+    slideId: string;
+    index: number;
+    layout?: string;
+    bg?: string;
+    notes?: string;
+    ratio?: number;
+    boxes?: PptxShapeBox[];
 };
 export type DocBlock = Body & {
     id: string;

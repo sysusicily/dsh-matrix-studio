@@ -78,15 +78,12 @@ describe('office document entry', () => {
     expect(() => withBlocks(work, blocks)).toThrow()
   })
 
-  it('projects only three format descriptors, with html and docx enabled and pptx as stub', async () => {
+  it('projects all three format descriptors with html, docx, and pptx enabled', async () => {
     const registry = docAdapters({ create: vi.fn(), load: vi.fn(), save: vi.fn() })
     expect(docFormats.map(f => f.id)).toEqual(['html', 'docx', 'pptx'])
-    expect(docFormats.filter(f => f.available).map(f => f.id)).toEqual(['html', 'docx'])
+    expect(docFormats.filter(f => f.available).map(f => f.id)).toEqual(['html', 'docx', 'pptx'])
     expect(JSON.parse(JSON.stringify(docFormats))).toEqual(docFormats)
-    const pptx = docFormats.find(f => f.id === 'pptx')!
-    expect(pptx.available).toBe(false)
-    expect(zh[pptx.disabledReasonKey as StudioKey]).toContain('后续开放')
-    await expect(registry.pptx.load('work')).rejects.toThrow()
+    expect(registry.pptx.available).toBe(true)
   })
 
   it('restores the document channel and safe layout preferences, not editor content', () => {
@@ -105,7 +102,7 @@ describe('office document entry', () => {
     const api = await mount([newWork('doc', 'existing', '标题')])
     expect(document.querySelectorAll('[data-node="doc"] [data-page-tab]')).toHaveLength(1)
     await click('新建文档')
-    expect(document.querySelectorAll('dialog input[type=radio]:disabled')).toHaveLength(1)
+    expect(document.querySelectorAll('dialog input[type=radio]:disabled')).toHaveLength(0)
     expect(document.querySelector('dialog input[type=radio]:checked')?.closest('label')?.dataset.format).toBe('html')
     await click('取消')
     expect(api.createSession).not.toHaveBeenCalled()
@@ -183,25 +180,17 @@ describe('office document entry', () => {
     expect(button('未命名文档 / 返回')).toBeTruthy()
   })
 
-  it('opens a local HTML file or a page link into a new conversation, and leaves PPT for later', async () => {
+  it('opens a local HTML file, page link, Word or PPT file into a new conversation', async () => {
     const api = await mount()
     const actions = document.querySelector('.dsh-matrix-studio-head-actions')!
     expect(actions.textContent).toContain(zh.docOpen)
     expect(actions.textContent).toContain(zh.docNew)
     await click(zh.docOpen)
-    expect(document.querySelectorAll('dialog input[type=radio]:disabled')).toHaveLength(1)
+    expect(document.querySelectorAll('dialog input[type=radio]:disabled')).toHaveLength(0)
     expect(document.body.textContent).toContain(zh.docOpenWord)
-    expect(document.body.textContent).toContain(zh.pptFormatSoon)
+    expect(document.body.textContent).toContain(zh.docOpenPpt)
 
     const picker = document.querySelector<HTMLInputElement>('input[type=file]')!
-    const office = new File(['nope'], '演示.pptx', { type: 'application/vnd.openxmlformats-officedocument.presentationml.presentation' })
-    await act(async () => {
-      Object.defineProperty(picker, 'files', { configurable: true, value: { 0: office, length: 1, item: () => office } })
-      picker.dispatchEvent(new Event('change', { bubbles: true }))
-    })
-    expect(document.querySelector('dialog [role=alert]')?.textContent).toContain(zh.docOpenType)
-    expect(api.createSession).not.toHaveBeenCalled()
-
     const html = '<!DOCTYPE html><html><head><title>忽略</title><script>bad()</script></head><body><p>正文</p></body></html>'
     const page = new File([html], '周报.html', { type: 'text/html' })
     await act(async () => {

@@ -15,36 +15,24 @@ export interface DocFormatAdapter extends FormatInfo {
   export?(doc: DocDocument): Promise<{ filename: string; html: string }>
 }
 
-function stub(id: Exclude<DocFormat, 'html'>, disabledReasonKey: string): DocFormatAdapter {
-  async function unavailable(): Promise<never> { throw new Error('FORMAT_UNAVAILABLE') }
-  return { id, available: false, disabledReasonKey, create: unavailable, load: unavailable, save: unavailable }
-}
-
 const html = { id: 'html', available: true, disabledReasonKey: '' } as const
 const docx = { id: 'docx', available: true, disabledReasonKey: '' } as const
-const disabled = {
-  pptx: stub('pptx', 'pptFormatSoon'),
-}
+const pptx = { id: 'pptx', available: true, disabledReasonKey: '' } as const
 
-export const docFormats: FormatInfo[] = [html, docx, ...Object.values(disabled)]
+export const docFormats: FormatInfo[] = [html, docx, pptx]
   .map(({ id, available, disabledReasonKey }) => ({ id, available, disabledReasonKey }))
 
 export function docAdapters(store: Omit<DocFormatAdapter, keyof FormatInfo>): Record<DocFormat, DocFormatAdapter> {
+  const bind = (meta: FormatInfo): DocFormatAdapter => ({
+    ...meta,
+    create: (work, title) => store.create(work, title),
+    load: id => store.load(id),
+    save: (doc, revision, opId) => store.save(doc, revision, opId),
+    export: store.export?.bind(store),
+  })
   return {
-    html: {
-      ...html,
-      create: (work, title) => store.create(work, title),
-      load: id => store.load(id),
-      save: (doc, revision, opId) => store.save(doc, revision, opId),
-      export: store.export?.bind(store),
-    },
-    docx: {
-      ...docx,
-      create: (work, title) => store.create(work, title),
-      load: id => store.load(id),
-      save: (doc, revision, opId) => store.save(doc, revision, opId),
-      export: store.export?.bind(store),
-    },
-    ...disabled,
+    html: bind(html),
+    docx: bind(docx),
+    pptx: bind(pptx),
   }
 }

@@ -57,6 +57,19 @@ interface OfficeKitLike {
     | { extension: string; format: string; sheet?: string; source: OfficeKitSourceLike; output: { owner: string; name: string } },
   ): Promise<{ path: string }>
   convert?(input: { extension: string; priority: 'foreground' | 'background'; source: OfficeKitSourceLike }): Promise<{ pdf: Uint8Array; missingFonts?: string[] }>
+  renderImages?(input: {
+    extension: string
+    source: OfficeKitSourceLike
+    dpi?: number
+    maxImages: number
+    maxPixels: number
+    maxDimension: number
+    maxBytes: number
+  }): Promise<{
+    images: readonly { png: Uint8Array; width: number; height: number; page?: number }[]
+    pageCount: number
+    missingFonts?: string[]
+  }>
 }
 
 /**
@@ -269,6 +282,117 @@ export class StudioRemote extends TypertRemoteService {
       return await this.store.docs.importDocxWork(opId, title, upgraded, usableSessionId(sessionId))
     }
     return this.store.docs.importDocxWork(opId, title, rawBytes, usableSessionId(sessionId))
+  }
+
+  /** Import an uploaded `.pptx` (or `.ppt` upgraded via `ctx.officeKit`) as a new PowerPoint work. */
+  @Remote
+  async importPptxWork(opId: string, title: string, uploadHandle: string, ext: string, sessionId: string): Promise<{ work: Work; document: DocDocument }> {
+    const rawBytes = this.transfers.takeFile(uploadHandle)
+    const lowerExt = typeof ext === 'string' ? ext.trim().toLowerCase() : '.pptx'
+    if (lowerExt === '.ppt') {
+      const officeKit = this.ctx.get('officeKit', false) as OfficeKitLike | undefined
+      if (!officeKit || typeof officeKit.convertTo !== 'function') {
+        throw new WorkStoreError('ppt-requires-officekit')
+      }
+      const { readFile } = await import('node:fs/promises')
+      const version = `import-${opId}-${rawBytes.length}`
+      const converted = await officeKit.convertTo({
+        extension: 'ppt',
+        format: 'pptx',
+        source: {
+          key: `matrix-studio:import:${opId}`,
+          version,
+          bytes: rawBytes.length,
+          read: async (_signal, maxBytes) => {
+            if (rawBytes.length > maxBytes) throw new Error('input-too-large')
+            return { bytes: rawBytes, version }
+          },
+        },
+        output: { owner: 'matrix-studio-import', name: 'upgraded.pptx' },
+      })
+      const upgraded = new Uint8Array(await readFile(converted.path))
+      return await this.store.docs.importPptxWork(opId, title, upgraded, usableSessionId(sessionId))
+    }
+    return this.store.docs.importPptxWork(opId, title, rawBytes, usableSessionId(sessionId))
+  }
+
+  /** Optional per-slide PNG (preferred) or PDF fallback preview for a PowerPoint work via host `ctx.officeKit`. */
+  @Remote
+  async renderPptxPreview(workId: string, revision: number): Promise<{
+    available: boolean
+    mode?: 'images' | 'pdf'
+    pageCount?: number
+    slides?: { page: number; pngBase64: string; width: number; height: number }[]
+    pdfBase64?: string
+    missingFonts?: string[]
+  }> {
+    const officeKit = this.ctx.get('officeKit', false) as OfficeKitLike | undefined
+    if (!officeKit || (typeof officeKit.renderImages !== 'function' && typeof officeKit.convert !== 'function' && typeof officeKit.convertTo !== 'function')) {
+      return { available: false }
+    }
+    const { bytes } = await this.store.docs.readPptxBytes(workId, revision)
+    const version = `rev-${revision}-${bytes.length}`
+    const source: OfficeKitSourceLike = {
+      key: `matrix-studio:pptx:${workId}`,
+      version,
+      bytes: bytes.length,
+      read: async (_signal, maxBytes) => {
+        if (bytes.length > maxBytes) throw new Error('input-too-large')
+        return { bytes, version }
+      },
+    }
+    try {
+      if (typeof officeKit.renderImages === 'function') {
+        const res = await officeKit.renderImages({
+          extension: 'pptx',
+          source,
+          dpi: 144,
+          maxImages: 60,
+          maxPixels: 8_000_000,
+          maxDimension: 3000,
+          maxBytes: 40 * 1024 * 1024,
+        })
+        if (res.images.length > 0) {
+          return {
+            available: true,
+            mode: 'images',
+            pageCount: res.pageCount,
+            slides: res.images.map((img, i) => ({
+              page: img.page ?? i + 1,
+              pngBase64: Buffer.from(img.png).toString('base64'),
+              width: img.width,
+              height: img.height,
+            })),
+            ...(res.missingFonts?.length ? { missingFonts: res.missingFonts } : {}),
+          }
+        }
+      }
+      if (typeof officeKit.convert === 'function') {
+        const res = await officeKit.convert({ extension: 'pptx', priority: 'foreground', source })
+        if (res.pdf instanceof Uint8Array && res.pdf.length > 0) {
+          return {
+            available: true,
+            mode: 'pdf',
+            pdfBase64: Buffer.from(res.pdf).toString('base64'),
+            ...(res.missingFonts?.length ? { missingFonts: res.missingFonts } : {}),
+          }
+        }
+      }
+      if (typeof officeKit.convertTo === 'function') {
+        const { readFile } = await import('node:fs/promises')
+        const out = await officeKit.convertTo({
+          extension: 'pptx',
+          format: 'pdf',
+          source,
+          output: { owner: `matrix-studio:${workId}`, name: `v${revision}.pdf` },
+        })
+        const pdf = await readFile(out.path)
+        return { available: true, mode: 'pdf', pdfBase64: Buffer.from(pdf).toString('base64') }
+      }
+      return { available: false }
+    } catch {
+      return { available: false }
+    }
   }
 
   /** Optional paginated PDF preview for a Word work via host `ctx.officeKit`. */

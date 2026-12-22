@@ -14,7 +14,7 @@ import { docId, type Anchor, type DocDocument, type ElementLocator, type ImageRe
 import { extractManagedAssets, renderDocument } from '../shared/doc-sanitize.js'
 import type { StudioApi } from './api.js'
 import {
-  buildDomTableGrid, captureElementAnchor, captureRanges, captureTableScopeAnchor,
+  buildDomTableGrid, captureElementAnchors, captureRanges, captureTableScopeAnchor,
   computeElementLocator, findHighlight, paperRange, sameLevelTextHost, selectRange,
 } from './doc-selection.js'
 import type { QuoteKind } from './doc-sent-quotes.js'
@@ -227,10 +227,11 @@ export async function documentHtml(
   options?: { annotate?: boolean },
 ): Promise<string> {
   if (doc.rawHtml !== undefined && !options?.annotate) return doc.rawHtml
-  const urls = new Map<string, string>()
-  for (const assetId of extractManagedAssets(doc.blocks)) {
-    urls.set(assetId, await api.getDocThumbnail(doc.workId, assetId).catch(() => ''))
-  }
+  const assetIds = extractManagedAssets(doc.blocks)
+  const pairs = await Promise.all(
+    assetIds.map(async assetId => [assetId, await api.getDocThumbnail(doc.workId, assetId).catch(() => '')] as const),
+  )
+  const urls = new Map(pairs)
   return renderDocument(doc, title, id => urls.get(id) ?? '', options)
 }
 
@@ -714,22 +715,22 @@ function syncElementSlot(
 }
 
 function diffContentChildren(curContent: HTMLElement, nextContent: HTMLElement, idoc: Document): void {
-  const existingByBlock = new Map<string, HTMLElement>()
+  const existingByKey = new Map<string, HTMLElement>()
   for (const child of Array.from(curContent.children)) {
     const el = child as HTMLElement
-    const blockId = el.dataset?.block
-    if (blockId && !existingByBlock.has(blockId)) existingByBlock.set(blockId, el)
+    const key = el.dataset?.block ?? el.dataset?.slideFrame
+    if (key && !existingByKey.has(key)) existingByKey.set(key, el)
   }
 
   let curNode: ChildNode | null = curContent.firstChild
   for (const nextChild of Array.from(nextContent.childNodes)) {
     if (nextChild.nodeType === 1) {
       const nextEl = nextChild as HTMLElement
-      const blockId = nextEl.dataset?.block
-      if (blockId) {
-        const existing = existingByBlock.get(blockId)
+      const key = nextEl.dataset?.block ?? nextEl.dataset?.slideFrame
+      if (key) {
+        const existing = existingByKey.get(key)
         if (existing && existing.outerHTML === nextEl.outerHTML) {
-          existingByBlock.delete(blockId)
+          existingByKey.delete(key)
           if (existing === curNode) {
             curNode = curNode.nextSibling
           } else {
@@ -776,7 +777,7 @@ export function patchIframeDocument(idoc: Document, nextHtml: string): boolean {
   let anchorBlockId: string | undefined
   let anchorTop = 0
   if (prevScrollY > 4) {
-    for (const el of Array.from(curContent.children) as HTMLElement[]) {
+    for (const el of Array.from(curContent.querySelectorAll<HTMLElement>('[data-block]'))) {
       const blockId = el.dataset?.block
       if (!blockId) continue
       const rect = el.getBoundingClientRect()
@@ -831,7 +832,7 @@ export function patchIframeDocument(idoc: Document, nextHtml: string): boolean {
   // 5. Restore viewport position so the reader stays anchored without jumping.
   if (win && typeof win.scrollTo === 'function') {
     if (prevScrollY > 4 && anchorBlockId) {
-      const nextAnchor = (Array.from(curContent.children) as HTMLElement[])
+      const nextAnchor = Array.from(curContent.querySelectorAll<HTMLElement>('[data-block]'))
         .find(el => el.dataset?.block === anchorBlockId)
       if (nextAnchor) {
         const delta = nextAnchor.getBoundingClientRect().top - anchorTop
@@ -1140,7 +1141,7 @@ export const DocReader = React.forwardRef<DocReaderHandle, Props>(function DocRe
           const asset = await api.getDocAsset(docRef.current.workId, block.assetId)
           setPickedImage(undefined)
           setBar(undefined)
-          append([], [{ ...asset, ordinal, refId: docId(), blockId: block.id, baseRevision: block.revision }])
+          append([], [{ ...asset, alt: block.alt, ordinal, refId: docId(), blockId: block.id, baseRevision: block.revision }])
           return
         }
         if (block.kind === 'html') {
@@ -1184,11 +1185,11 @@ export const DocReader = React.forwardRef<DocReaderHandle, Props>(function DocRe
       if (obj) {
         const block = docRef.current.blocks.find(b => b.id === obj.blockId)
         if (!block) return
-        const anchor = captureElementAnchor(root, block, obj.element, rangesRef.current, zh)
-        if (!anchor) throw new Error(t('该区块为空，无法引用', 'This block is empty'))
+        const anchors = captureElementAnchors(root, block, obj.element, rangesRef.current, zh)
+        if (anchors.length === 0) throw new Error(t('该区块为空，无法引用', 'This block is empty'))
         setPickedBlock(undefined)
         setBar(undefined)
-        append([anchor], [], undefined, new Map([[anchor.rangeId, obj.kind]]))
+        append(anchors, [], undefined, new Map(anchors.map(a => [a.rangeId, obj.kind])))
         return
       }
       const range = paperRange(root) ?? bookmarkRef.current
@@ -1295,7 +1296,7 @@ export const DocReader = React.forwardRef<DocReaderHandle, Props>(function DocRe
         const obj = findObjectChain(el, rootEl)
         if (obj?.chain[0]) return obj.chain[0]
         const blockEl = el.closest<HTMLElement>('[data-block]')
-        return blockEl && rootEl.contains(blockEl) ? blockEl : undefined
+        return blockEl && rootEl.contains(blockEl) && !blockEl.hasAttribute('data-slide') && !blockEl.hasAttribute('data-opaque') && blockEl.nodeName.toLowerCase() !== 'hr' ? blockEl : undefined
       }
       const onMouseMove = (event: MouseEvent) => {
         if (!pickModeRef.current || !overlay) { hideOverlay(); return }
@@ -1332,8 +1333,17 @@ export const DocReader = React.forwardRef<DocReaderHandle, Props>(function DocRe
         if (pickModeRef.current) {
           event.preventDefault()
         }
-        if (target && target.nodeType === 1 && (target as Element).matches('img')) {
-          const img = target as HTMLImageElement
+        const rootEl = contentRoot()
+        const currentRange = rootEl ? paperRange(rootEl) : undefined
+        const hasTextSelection = Boolean(currentRange && !currentRange.collapsed && currentRange.toString().trim().length > 0)
+        const targetEl = target && target.nodeType === 1 ? target as Element : null
+        const clickedImg = targetEl?.matches('img')
+          ? targetEl as HTMLImageElement
+          : (!hasTextSelection && !targetEl?.closest('figcaption')
+            ? targetEl?.closest('figure[data-block]')?.querySelector<HTMLImageElement>('img') ?? null
+            : null)
+        if (clickedImg) {
+          const img = clickedImg
           const blockEl = img.closest<HTMLElement>('[data-block]')
           const blockId = blockEl?.dataset.block
           if (blockId && blockEl) {
@@ -1358,9 +1368,6 @@ export const DocReader = React.forwardRef<DocReaderHandle, Props>(function DocRe
             return
           }
         }
-        const rootEl = contentRoot()
-        const currentRange = rootEl ? paperRange(rootEl) : undefined
-        const hasTextSelection = Boolean(currentRange && !currentRange.collapsed && currentRange.toString().trim().length > 0)
         // Clicking a table cell without dragging text selects that table with Cell / Row / Col / Table switcher.
         if (!hasTextSelection && rootEl && target && target.nodeType === 1
           && (pickModeRef.current || !(target as Element).closest('a, button, input, select, textarea'))) {
@@ -1403,7 +1410,7 @@ export const DocReader = React.forwardRef<DocReaderHandle, Props>(function DocRe
           if (pickModeRef.current) {
             const blockEl2 = (target as Element).closest<HTMLElement>('[data-block]')
             const bid = blockEl2?.dataset.block
-            if (blockEl2 && bid && rootEl.contains(blockEl2)) {
+            if (blockEl2 && bid && rootEl.contains(blockEl2) && !blockEl2.hasAttribute('data-slide') && !blockEl2.hasAttribute('data-opaque') && blockEl2.nodeName.toLowerCase() !== 'hr') {
               bookmarkRef.current = undefined
               setPickedImage(undefined)
               setPickedTable(undefined)

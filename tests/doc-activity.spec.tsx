@@ -96,7 +96,6 @@ describe('document list activity', () => {
         canvas={false}
         loading={false}
         failed={false}
-        status={work => work.status === '创作中' ? zh.statusDrafting : zh.statusPending}
         statusSource={source}
         onOpen={() => {}}
         onCopy={async () => {}}
@@ -114,9 +113,10 @@ describe('document list activity', () => {
     const textOf = (id: string) => host.querySelector(`[data-work-id="${id}"] .ms-doc-status`)?.textContent?.trim()
     expect(textOf('w-running')).toBe(zh.docActivityRunning)
     expect(textOf('w-waiting')).toBe(zh.docActivityWaiting)
-    expect(textOf('w-failed')).toBe(zh.docActivityFailed)
-    expect(textOf('w-unread')).toBe(zh.docActivityUnread)
-    expect(textOf('w-idle')).toBe(zh.statusDrafting)
+    expect(textOf('w-failed')).toBe('')
+    expect(textOf('w-unread')).toBe('')
+    expect(textOf('w-idle')).toBe('')
+    expect(textOf('w-unbound')).toBe('')
     expect(host.querySelector('.ms-doc-running-count')?.textContent).toContain('1')
     expect(host.querySelector('[data-work-id="w-running"] .ms-doc-status')?.getAttribute('aria-live')).toBe('polite')
 
@@ -126,6 +126,7 @@ describe('document list activity', () => {
       ])
     })
     expect(activityOf(host, 'w-running')).toBe('idle')
+    expect(textOf('w-running')).toBe('')
     expect(host.querySelector('.ms-doc-running-count')).toBeNull()
   })
 
@@ -157,7 +158,6 @@ describe('document list activity', () => {
         canvas={false}
         loading={false}
         failed={false}
-        status={() => zh.statusDrafting}
         mirror={mirror}
         onOpen={() => {}}
         onCopy={async () => {}}
@@ -166,6 +166,8 @@ describe('document list activity', () => {
     )
     expect(activityOf(host, 'w-run')).toBe('running')
     expect(activityOf(host, 'w-done')).toBe('idle')
+    expect(host.querySelector('[data-work-id="w-run"] .ms-doc-status')?.textContent?.trim()).toBe(zh.docActivityRunning)
+    expect(host.querySelector('[data-work-id="w-done"] .ms-doc-status')?.textContent?.trim()).toBe('')
     expect(host.querySelector('.ms-doc-running-count')?.textContent).toContain('1')
 
     await act(async () => {
@@ -173,6 +175,7 @@ describe('document list activity', () => {
       notify()
     })
     expect(activityOf(host, 'w-run')).toBe('idle')
+    expect(host.querySelector('[data-work-id="w-run"] .ms-doc-status')?.textContent?.trim()).toBe('')
     expect(host.querySelector('.ms-doc-running-count')).toBeNull()
   })
 })

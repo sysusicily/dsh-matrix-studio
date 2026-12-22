@@ -63,7 +63,6 @@ describe('Word (.docx) UI: dialog, list badge, canvas switcher, and officeKit fa
           canvas={false}
           loading={false}
           failed={false}
-          status={() => '创作中'}
           onOpen={() => {}}
           onCopy={async () => {}}
           onReload={() => {}}

@@ -1,11 +1,168 @@
 import { createHash, randomUUID } from 'node:crypto'
+import { existsSync, readdirSync } from 'node:fs'
 import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
-import { extname, isAbsolute, join } from 'node:path'
+import { createRequire } from 'node:module'
+import { dirname, extname, isAbsolute, join, resolve, sep } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import type Sharp from 'sharp'
 import type { DocAsset } from '../shared/doc.js'
 
 const MiB = 1024 * 1024
 const digest = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex')
 const options = { limitInputPixels: 24_000_000, failOn: 'warning' } as const
+
+const SHARP_CACHE_RE = /[\\/]node_modules[\\/]sharp[\\/](?:package\.json|dist[\\/]index\.[cm]?js|lib[\\/]index\.js)$/
+const SHARP_ADDON_RE = /[\\/]@img[\\/]sharp-[^\\/]+[\\/]/
+
+function isInsideDir(target: string, root: string): boolean {
+  const normTarget = resolve(target)
+  const normRoot = resolve(root)
+  return normTarget === normRoot || normTarget.startsWith(normRoot + sep)
+}
+
+/** Find a `node_modules` parent directory for an already-loaded `sharp` outside `pluginRoot`. */
+export function resolveHostSharpBase(cacheKeys: readonly string[], pluginRoot: string): string | undefined {
+  for (const key of cacheKeys) {
+    if (!SHARP_CACHE_RE.test(key)) continue
+    if (isInsideDir(key, pluginRoot)) continue
+    const idx = key.lastIndexOf('node_modules')
+    if (idx > 0) return key.slice(0, idx)
+  }
+  for (const key of cacheKeys) {
+    if (!SHARP_ADDON_RE.test(key)) continue
+    if (isInsideDir(key, pluginRoot)) continue
+    const pnpmIdx = key.lastIndexOf('.pnpm')
+    if (pnpmIdx >= 0) {
+      const pnpmDir = key.slice(0, pnpmIdx + 5)
+      try {
+        const entry = readdirSync(pnpmDir).find(n => n.startsWith('sharp@'))
+        if (entry) return join(pnpmDir, entry)
+      } catch { /* Synthetic path or unreadable directory. */ }
+      return pnpmDir
+    }
+    const idx = key.lastIndexOf('node_modules')
+    if (idx > 0) return key.slice(0, idx)
+  }
+  return undefined
+}
+
+function asSharpFn(loaded: unknown): typeof Sharp | undefined {
+  if (typeof loaded === 'function') return loaded as typeof Sharp
+  if (loaded && typeof loaded === 'object' && typeof (loaded as { default?: unknown }).default === 'function') {
+    return (loaded as { default: typeof Sharp }).default
+  }
+  return undefined
+}
+
+function collectHostRoots(cacheKeys: readonly string[], pluginRoot: string): string[] {
+  const seeds: string[] = []
+  if (process.argv[1]) seeds.push(dirname(resolve(process.argv[1])))
+  seeds.push(resolve(process.cwd()))
+  for (const key of cacheKeys) {
+    if (key.includes('@deepseek-ai') && !isInsideDir(key, pluginRoot)) {
+      const idx = key.lastIndexOf('node_modules')
+      if (idx > 0) seeds.push(key.slice(0, idx))
+    }
+  }
+  const roots: string[] = []
+  const seen = new Set<string>()
+  for (const seed of seeds) {
+    let cur = resolve(seed)
+    while (true) {
+      if (!seen.has(cur) && !isInsideDir(cur, pluginRoot) && existsSync(join(cur, 'node_modules'))) {
+        seen.add(cur)
+        roots.push(cur)
+      }
+      const parent = dirname(cur)
+      if (parent === cur) break
+      cur = parent
+    }
+  }
+  return roots
+}
+
+let cachedSharp: Promise<typeof Sharp> | undefined
+
+/**
+ * Load a single `sharp` instance per process, preferring the host's already-loaded
+ * or installed `sharp` so macOS never loads two conflicting `libvips-cpp` dylibs
+ * (which causes `GNotificationCenterDelegate` duplication and hangs).
+ */
+async function loadSharp(): Promise<typeof Sharp> {
+  if (cachedSharp) return cachedSharp
+  cachedSharp = (async () => {
+    const req = createRequire(import.meta.url)
+    const pluginRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
+    const cacheKeys = Object.keys(req.cache)
+
+    // 1. Reuse already-loaded host `sharp` from require.cache.
+    const cachedBase = resolveHostSharpBase(cacheKeys, pluginRoot)
+    if (cachedBase) {
+      try {
+        const fn = asSharpFn(createRequire(join(cachedBase, '_sharp_probe.cjs'))('sharp'))
+        if (fn) return fn
+      } catch { /* Fall through to disk probe. */ }
+    }
+
+    // 2. Prefer host `sharp` on disk (handles load order before host loads sharp).
+    for (const hostRoot of collectHostRoots(cacheKeys, pluginRoot)) {
+      try {
+        const fn = asSharpFn(createRequire(join(hostRoot, '_sharp_probe.cjs'))('sharp'))
+        if (fn) return fn
+      } catch { /* Not hoisted; check pnpm virtual store. */ }
+      const pnpmDir = join(hostRoot, 'node_modules', '.pnpm')
+      if (existsSync(pnpmDir)) {
+        try {
+          for (const entry of readdirSync(pnpmDir)) {
+            if (!entry.startsWith('sharp@')) continue
+            try {
+              const fn = asSharpFn(createRequire(join(pnpmDir, entry, '_sharp_probe.cjs'))('sharp'))
+              if (fn) return fn
+            } catch { /* Try next pnpm entry. */ }
+          }
+        } catch { /* Ignore unreadable directory. */ }
+      }
+    }
+
+    // 3. Never dlopen a second conflicting libvips-cpp dylib if a foreign native addon is already loaded.
+    if (cacheKeys.some(k => SHARP_ADDON_RE.test(k) && !isInsideDir(k, pluginRoot))) {
+      throw new Error('sharp-host-conflict')
+    }
+
+    // 4. Fallback to plugin-local `sharp` (standalone tests or hosts without sharp).
+    const { default: sharp } = await import('sharp')
+    return sharp
+  })()
+  return cachedSharp
+}
+
+/** Pure-JS RIFF/WebP header dimension parser to avoid unnecessary native `sharp` calls in `read()`. */
+export function readWebpDimensions(buf: Buffer): { width: number; height: number } | undefined {
+  if (buf.length < 30) return undefined
+  if (buf.toString('ascii', 0, 4) !== 'RIFF' || buf.toString('ascii', 8, 12) !== 'WEBP') return undefined
+  const chunk = buf.toString('ascii', 12, 16)
+  let width = 0
+  let height = 0
+  if (chunk === 'VP8 ') {
+    if (buf[23] !== 0x9d || buf[24] !== 0x01 || buf[25] !== 0x2a) return undefined
+    width = buf.readUInt16LE(26) & 0x3fff
+    height = buf.readUInt16LE(28) & 0x3fff
+  } else if (chunk === 'VP8L') {
+    if (buf[20] !== 0x2f) return undefined
+    const b0 = buf[21]!
+    const b1 = buf[22]!
+    const b2 = buf[23]!
+    const b3 = buf[24]!
+    width = (b0 | ((b1 & 0x3f) << 8)) + 1
+    height = ((b1 >> 6) | (b2 << 2) | ((b3 & 0x0f) << 10)) + 1
+  } else if (chunk === 'VP8X') {
+    width = buf.readUIntLE(24, 3) + 1
+    height = buf.readUIntLE(27, 3) + 1
+  } else {
+    return undefined
+  }
+  return width > 0 && height > 0 ? { width, height } : undefined
+}
 
 // Load the native codec only for documents with images. No file name, client
 // MIME header, or EXIF data survives import.
@@ -51,7 +208,7 @@ export class DocAssets {
     if (!match) throw new Error('invalid')
     const bytes = Buffer.from(match[2], 'base64')
     if (bytes.length > 8 * MiB) throw new Error('too-large')
-    const { default: sharp } = await import('sharp')
+    const sharp = await loadSharp()
     const image = sharp(bytes, options)
     const meta = await image.metadata().catch(() => { throw new Error('invalid') })
     if (meta.format !== match[1] || (meta.pages ?? 1) !== 1) throw new Error('invalid')
@@ -68,7 +225,7 @@ export class DocAssets {
     if (!info.isFile() || info.size <= 0 || info.size > 8 * MiB) throw new Error(info.size > 8 * MiB ? 'too-large' : 'invalid')
     const bytes = await readFile(filePath)
     if (bytes.length > 8 * MiB) throw new Error('too-large')
-    const { default: sharp } = await import('sharp')
+    const sharp = await loadSharp()
     const image = sharp(bytes, options)
     const meta = await image.metadata().catch(() => { throw new Error('invalid') })
     if (!meta.format || !['png', 'jpeg', 'webp'].includes(meta.format) || (meta.pages ?? 1) !== 1) {
@@ -79,18 +236,30 @@ export class DocAssets {
   }
 
   async read(assetId: string): Promise<DocAsset> {
-    const { default: sharp } = await import('sharp')
-    const { width, height } = await sharp(await this.bytes(assetId), options).metadata()
+    const raw = await this.bytes(assetId)
+    const parsed = readWebpDimensions(raw)
+    if (parsed) {
+      return { assetId, sha256: assetId, width: parsed.width, height: parsed.height, mime: 'image/webp', alt: '' }
+    }
+    const sharp = await loadSharp()
+    const { width, height } = await sharp(raw, options).metadata()
     return { assetId, sha256: assetId, width, height, mime: 'image/webp', alt: '' }
   }
 
   async url(assetId: string, thumbnail = false): Promise<string> {
     const data = await this.bytes(assetId)
-    if (!thumbnail) return `data:image/webp;base64,${data.toString('base64')}`
-    const { default: sharp } = await import('sharp')
-    const preview = await sharp(data, options)
-      .resize(2048, 2048, { fit: 'inside', withoutEnlargement: true }).webp().toBuffer()
-    return `data:image/webp;base64,${preview.toString('base64')}`
+    const fallbackUrl = `data:image/webp;base64,${data.toString('base64')}`
+    if (!thumbnail) return fallbackUrl
+    const dims = readWebpDimensions(data)
+    if (dims && dims.width <= 2048 && dims.height <= 2048) return fallbackUrl
+    try {
+      const sharp = await loadSharp()
+      const preview = await sharp(data, options)
+        .resize(2048, 2048, { fit: 'inside', withoutEnlargement: true }).webp().toBuffer()
+      return `data:image/webp;base64,${preview.toString('base64')}`
+    } catch {
+      return fallbackUrl
+    }
   }
 
   async copyTo(assetId: string, target: DocAssets): Promise<void> {

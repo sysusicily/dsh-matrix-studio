@@ -31,7 +31,9 @@ export interface DomTableGrid {
 export declare function buildDomTableGrid(table: HTMLTableElement): DomTableGrid;
 /** Capture an anchor for a table cell, logical row, logical column, or whole table. */
 export declare function captureTableScopeAnchor(root: HTMLElement, block: DocBlock, table: HTMLTableElement, scope: TableScope, rowIndex: number, colIndex: number, existing: Anchor[], zh: boolean): Anchor | undefined;
-/** Build a single anchor for a picked HTML object block (table, card, grid, callout, hero, SVG, code, quote). */
+/** Build anchors for a picked block or HTML object element (paragraph, heading, list, quote, code, table, card, grid, SVG, etc.). */
+export declare function captureElementAnchors(root: HTMLElement, block: DocBlock, el: HTMLElement, existing: Anchor[], zh: boolean): Anchor[];
+/** Build a single anchor for a picked HTML object block (table, card, grid, callout, hero, SVG, code, quote, paragraph, heading). */
 export declare function captureElementAnchor(root: HTMLElement, block: DocBlock, el: HTMLElement, existing: Anchor[], zh: boolean): Anchor | undefined;
 export declare const captureTableAnchor: typeof captureElementAnchor;
 export declare function findHighlight(root: HTMLElement, blocks: DocBlock[], anchor: Anchor): Range | undefined;

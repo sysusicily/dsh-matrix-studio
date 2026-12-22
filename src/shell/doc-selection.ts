@@ -56,7 +56,7 @@ export function sameLevelTextHost(root: HTMLElement, range: Range): HTMLElement 
   const start = textHostOf(range.startContainer, root)
   const end = textHostOf(range.endContainer, root)
   if (!start || start !== end) return
-  if (start.closest('[data-opaque]')) return
+  if (start.closest('[data-opaque],[data-slide]')) return
   return start
 }
 
@@ -144,11 +144,16 @@ function boundary(text: string, index: number) {
   return new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(text).containing(index)?.index === index
 }
 
+function blockElements(root: HTMLElement): HTMLElement[] {
+  return Array.from(root.querySelectorAll<HTMLElement>('[data-block]'))
+    .filter(el => el.parentElement?.closest('[data-block]') === null)
+}
+
 export function captureRanges(root: HTMLElement, blocks: DocBlock[], range: Range, existing: Anchor[], zh: boolean) {
   const result: Anchor[] = []
   if (range.collapsed || !root.contains(range.commonAncestorContainer)) return result
   const byId = new Map(blocks.map(block => [block.id, block]))
-  for (const top of root.children) {
+  for (const top of blockElements(root)) {
     const block = byId.get(top.getAttribute('data-block')!)
     if (!block || !range.intersectsNode(top)) continue
     if (block.kind === 'html') {
@@ -306,7 +311,7 @@ export function captureTableScopeAnchor(
   if (scope === 'table') {
     return captureElementAnchor(root, block, table, existing, zh)
   }
-  const top = Array.from(root.children).find(node => node.getAttribute('data-block') === block.id)
+  const top = blockElements(root).find(node => node.getAttribute('data-block') === block.id)
   if (!top || !isElement(top) || !top.contains(table)) return undefined
   const grid = buildDomTableGrid(table)
   const tableLoc = computeElementLocator(top, table)
@@ -389,37 +394,55 @@ export function captureTableScopeAnchor(
   }
 }
 
-/** Build a single anchor for a picked HTML object block (table, card, grid, callout, hero, SVG, code, quote). */
-export function captureElementAnchor(
+/** Build anchors for a picked block or HTML object element (paragraph, heading, list, quote, code, table, card, grid, SVG, etc.). */
+export function captureElementAnchors(
   root: HTMLElement,
   block: DocBlock,
   el: HTMLElement,
   existing: Anchor[],
   zh: boolean,
-): Anchor | undefined {
+): Anchor[] {
   if (block.kind === 'table') {
     const quote = tableBlockText(block)
-    if (!quote.trim()) return undefined
+    if (!quote.trim()) return []
     for (const a of existing) {
       if (a.blockId === block.id && a.leafId === block.id) {
         throw new Error(zh ? '该表格已引用' : 'Table already attached')
       }
     }
-    return { rangeId: docId(), blockId: block.id, leafId: block.id, baseRevision: block.revision, start: 0, end: quote.length, quote, table: { scope: 'table' } }
+    return [{ rangeId: docId(), blockId: block.id, leafId: block.id, baseRevision: block.revision, start: 0, end: quote.length, quote, table: { scope: 'table' } }]
   }
-  if (block.kind === 'quote' || block.kind === 'code') {
+  if (block.kind === 'paragraph' || block.kind === 'heading' || block.kind === 'quote' || block.kind === 'code') {
     const quote = leafText(block.leaf)
-    if (!quote.trim()) return undefined
+    if (!quote.trim()) return []
     for (const a of existing) {
       if (a.blockId === block.id && a.leafId === block.leaf.id && a.start < quote.length && a.end > 0) {
         throw new Error(zh ? '该区块已引用或与已有引用重叠' : 'Block already attached or overlaps a reference')
       }
     }
-    return { rangeId: docId(), blockId: block.id, leafId: block.leaf.id, baseRevision: block.revision, start: 0, end: quote.length, quote }
+    return [{ rangeId: docId(), blockId: block.id, leafId: block.leaf.id, baseRevision: block.revision, start: 0, end: quote.length, quote }]
+  }
+  if (block.kind === 'list') {
+    const itemEl = el.matches('li[data-leaf]') ? el : el.closest<HTMLElement>('li[data-leaf]')
+    const targetLeaves = itemEl?.dataset.leaf
+      ? block.items.filter(item => item.id === itemEl.dataset.leaf)
+      : block.items
+    const out: Anchor[] = []
+    for (const leaf of targetLeaves) {
+      const quote = leafText(leaf)
+      if (!quote.trim()) continue
+      for (const a of existing) {
+        if (a.blockId === block.id && a.leafId === leaf.id && a.start < quote.length && a.end > 0) {
+          throw new Error(zh ? '该区块已引用或与已有引用重叠' : 'Block already attached or overlaps a reference')
+        }
+      }
+      out.push({ rangeId: docId(), blockId: block.id, leafId: leaf.id, baseRevision: block.revision, start: 0, end: quote.length, quote })
+    }
+    return out
   }
   if (block.kind === 'html') {
-    const top = Array.from(root.children).find(node => node.getAttribute('data-block') === block.id)
-    if (!top || !isElement(top) || !top.contains(el)) return undefined
+    const top = blockElements(root).find(node => node.getAttribute('data-block') === block.id)
+    if (!top || !isElement(top) || !top.contains(el)) return []
     const text = htmlBlockText(block.html)
     const rawHtml = el.outerHTML.length <= 16000 ? el.outerHTML : undefined
     const domPath = computeElementLocator(top, el)
@@ -431,27 +454,38 @@ export function captureElementAnchor(
           throw new Error(zh ? '该图表已引用' : 'Graphic already attached')
         }
       }
-      return {
+      return [{
         rangeId: docId(), blockId: block.id, leafId: block.id, baseRevision: block.revision,
         start: 0, end: quote.length, quote, ...(rawHtml ? { html: rawHtml } : {}), domPath,
-      }
+      }]
     }
     const start = offset(top, el, 0, 0)
     const end = offset(top, el, el.childNodes.length, text.length)
     const quote = text.slice(start, end)
-    if (!quote.trim()) return undefined
+    if (!quote.trim()) return []
     for (const a of existing) {
       if (a.blockId !== block.id || a.leafId !== block.id || end <= a.start || start >= a.end) continue
       if (a.start === start && a.end === end) throw new Error(zh ? '该区块已引用' : 'Block already attached')
       throw new Error(zh ? '选区与已有引用重叠' : 'Selection overlaps a reference')
     }
-    return {
+    return [{
       rangeId: docId(), blockId: block.id, leafId: block.id, baseRevision: block.revision,
       start, end, quote, ...(rawHtml ? { html: rawHtml } : {}), domPath,
       ...(isTable ? { table: { scope: 'table' as const, ...(domPath.path.length > 0 ? { tablePath: domPath.path } : {}) } } : {}),
-    }
+    }]
   }
-  return undefined
+  return []
+}
+
+/** Build a single anchor for a picked HTML object block (table, card, grid, callout, hero, SVG, code, quote, paragraph, heading). */
+export function captureElementAnchor(
+  root: HTMLElement,
+  block: DocBlock,
+  el: HTMLElement,
+  existing: Anchor[],
+  zh: boolean,
+): Anchor | undefined {
+  return captureElementAnchors(root, block, el, existing, zh)[0]
 }
 
 export const captureTableAnchor = captureElementAnchor

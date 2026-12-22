@@ -171,6 +171,15 @@ export async function apply(ctx: Context): Promise<void> {
         return unwrap(studioCtx.remote.studio.importDocxWork(opId, title, handle, ext, sessionId ?? ''))
       },
       renderDocxPdf: (workId, revision) => unwrap(studioCtx.remote.studio.renderDocxPdf(workId, revision)),
+      importPptxWork: async (opId, title, base64, ext, sessionId) => {
+        const size = 256 * 1024
+        let handle = ''
+        for (let i = 0; i < base64.length; i += size) {
+          handle = await unwrap(studioCtx.remote.studio.uploadDocFileChunk(handle, base64.slice(i, i + size)))
+        }
+        return unwrap(studioCtx.remote.studio.importPptxWork(opId, title, handle, ext, sessionId ?? ''))
+      },
+      renderPptxPreview: (workId, revision) => unwrap(studioCtx.remote.studio.renderPptxPreview(workId, revision)),
       readDoc: (workId) => unwrap(studioCtx.remote.studio.readDoc(workId)),
       saveDocBlocks: (workId, edit) => unwrap(studioCtx.remote.studio.saveDocBlocks(workId, edit)),
       saveDocStructure: (workId, opId, epoch, baseDocRevision, blocks) => unwrap(studioCtx.remote.studio.saveDocStructure(workId, opId, epoch, baseDocRevision, blocks)),

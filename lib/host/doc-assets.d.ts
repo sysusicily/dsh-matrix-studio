@@ -1,4 +1,11 @@
 import type { DocAsset } from '../shared/doc.js';
+/** Find a `node_modules` parent directory for an already-loaded `sharp` outside `pluginRoot`. */
+export declare function resolveHostSharpBase(cacheKeys: readonly string[], pluginRoot: string): string | undefined;
+/** Pure-JS RIFF/WebP header dimension parser to avoid unnecessary native `sharp` calls in `read()`. */
+export declare function readWebpDimensions(buf: Buffer): {
+    width: number;
+    height: number;
+} | undefined;
 export declare class DocAssets {
     private readonly dir;
     constructor(documentDir: string);

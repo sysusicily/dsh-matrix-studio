@@ -6,13 +6,11 @@ import type { WorkControls } from './Studio.js'
 import type { StudioKey } from './locales.js'
 import { Glyph } from './glyphs.js'
 import type { MirrorPort } from './mirror-port.js'
-import { useDocActivities, type DocActivity, type SessionStatusSource } from './session-activity.js'
+import { useDocActivities, type SessionStatusSource } from './session-activity.js'
 
-const ACTIVITY_LABEL: Record<Exclude<DocActivity, 'idle'>, StudioKey> = {
+const ACTIVITY_LABEL: Record<'running' | 'waiting', StudioKey> = {
   running: 'docActivityRunning',
   waiting: 'docActivityWaiting',
-  failed: 'docActivityFailed',
-  unread: 'docActivityUnread',
 }
 
 type Translate = (key: StudioKey) => string
@@ -110,7 +108,7 @@ export function NewDocDialog({ t, api, works, onCancel, onCreated }: {
             {formats?.map(item => {
               const active = item.id === selectedFormat && item.available
               const hintKey: StudioKey = item.available
-                ? (item.id === 'docx' ? 'docWordHint' : 'docHtmlHint')
+                ? (item.id === 'docx' ? 'docWordHint' : item.id === 'pptx' ? 'docPptHint' : 'docHtmlHint')
                 : (item.disabledReasonKey || 'docFormatFailed') as StudioKey
               return (
                 <label key={item.id} data-format={item.id} data-active={active}>
@@ -133,7 +131,7 @@ export function NewDocDialog({ t, api, works, onCancel, onCreated }: {
         <footer>
           <button type="button" onClick={onCancel} disabled={busy}>{t('cancelEdit')}</button>
           <button type="submit" className="dsh-matrix-studio-primary" disabled={busy || !valid || !enabled}>
-            {t(busy ? 'docCreating' : (selectedFormat === 'docx' ? 'docCreateWord' : 'docCreate'))}
+            {t(busy ? 'docCreating' : (selectedFormat === 'docx' ? 'docCreateWord' : selectedFormat === 'pptx' ? 'docCreatePpt' : 'docCreate'))}
           </button>
         </footer>
       </form>
@@ -163,19 +161,19 @@ function httpUrl(value: string): string | undefined {
 
 const DOCX_MAX_BYTES = 20 * 1024 * 1024
 
-function openFailure(error: unknown, isDocx = false): StudioKey {
+function openFailure(error: unknown, kind: 'html' | 'docx' | 'pptx' = 'html'): StudioKey {
   const message = error instanceof Error ? error.message : ''
   if (message.includes('doc-requires-officekit')) return 'docOpenDocRequiresKit'
-  if (message.includes('too-large')) return isDocx ? 'docOpenWordTooLarge' : 'docOpenTooLarge'
+  if (message.includes('ppt-requires-officekit')) return 'docOpenPptRequiresKit'
+  if (message.includes('too-large')) {
+    return kind === 'docx' ? 'docOpenWordTooLarge' : kind === 'pptx' ? 'docOpenPptTooLarge' : 'docOpenTooLarge'
+  }
   if (message.includes('network')) return 'docOpenNetwork'
   if (message.includes('empty')) return 'docOpenEmpty'
-  if (message.includes('invalid')) return isDocx ? 'docOpenNotDocx' : 'docOpenNotHtml'
+  if (message.includes('invalid')) {
+    return kind === 'docx' ? 'docOpenNotDocx' : kind === 'pptx' ? 'docOpenNotPptx' : 'docOpenNotHtml'
+  }
   return 'docOpenFailed'
-}
-
-function phaseTwoFile(name: string): boolean {
-  const lower = name.toLowerCase()
-  return ['.ppt', '.pptx'].some(ext => lower.endsWith(ext))
 }
 
 async function fileToBase64(file: File): Promise<string> {
@@ -193,7 +191,7 @@ export function OpenDocDialog({ t, api, works, onCancel, onOpened }: {
 }): ReactNode {
   const dialog = useRef<HTMLDialogElement>(null)
   const picker = useRef<HTMLInputElement>(null)
-  const [mode, setMode] = useState<'file' | 'link' | 'docx'>('file')
+  const [mode, setMode] = useState<'file' | 'link' | 'docx' | 'pptx'>('file')
   const [file, setFile] = useState<File>()
   const [over, setOver] = useState(false)
   const [link, setLink] = useState('')
@@ -217,12 +215,22 @@ export function OpenDocDialog({ t, api, works, onCancel, onOpened }: {
       setFile(undefined)
       return
     }
-    if (phaseTwoFile(next.name)) {
-      setFile(undefined)
-      setFailed('docOpenType')
+    const lower = next.name.toLowerCase()
+    if (mode === 'pptx' || lower.endsWith('.pptx') || lower.endsWith('.ppt')) {
+      if (!lower.endsWith('.pptx') && !lower.endsWith('.ppt')) {
+        setFile(undefined)
+        setFailed('docOpenNotPptx')
+        return
+      }
+      if (next.size > DOCX_MAX_BYTES) {
+        setFile(undefined)
+        setFailed('docOpenPptTooLarge')
+        return
+      }
+      if (mode !== 'pptx') setMode('pptx')
+      setFile(next)
       return
     }
-    const lower = next.name.toLowerCase()
     if (mode === 'docx' || lower.endsWith('.docx') || lower.endsWith('.doc')) {
       if (!lower.endsWith('.docx') && !lower.endsWith('.doc')) {
         setFile(undefined)
@@ -258,6 +266,27 @@ export function OpenDocDialog({ t, api, works, onCancel, onOpened }: {
     setBusy(true)
     setFailed(undefined)
     try {
+      if (mode === 'pptx') {
+        const chosen = file
+        if (chosen === undefined || !api.importPptxWork) {
+          sending.current = false
+          setBusy(false)
+          return
+        }
+        const ext = chosen.name.toLowerCase().endsWith('.ppt') ? '.ppt' : '.pptx'
+        const base64 = await fileToBase64(chosen)
+        const baseTitle = fileTitle(chosen.name)
+        const sourceKey = `pptx:${chosen.name}:${chosen.size}:${chosen.lastModified}`
+        const name = uniqueTitle(clipTitle(baseTitle) || t('docUntitled'), works)
+        if (attempt.current?.key !== sourceKey || attempt.current.title !== name) {
+          const sessionId = await api.createSession?.().catch(() => undefined)
+          attempt.current = { key: sourceKey, title: name, opId: docId(), sessionId }
+        }
+        const { opId, sessionId } = attempt.current
+        const { work, document } = await api.importPptxWork(opId, name, base64, ext, sessionId)
+        onOpened({ ...work, updatedAt: document.updatedAt })
+        return
+      }
       if (mode === 'docx') {
         const chosen = file
         if (chosen === undefined || !api.importDocxWork) {
@@ -314,7 +343,7 @@ export function OpenDocDialog({ t, api, works, onCancel, onOpened }: {
       onOpened({ ...work, updatedAt: document.updatedAt })
     } catch (error) {
       sending.current = false
-      setFailed(openFailure(error, mode === 'docx'))
+      setFailed(openFailure(error, mode === 'docx' ? 'docx' : mode === 'pptx' ? 'pptx' : 'html'))
       setBusy(false)
     }
   }
@@ -353,9 +382,12 @@ export function OpenDocDialog({ t, api, works, onCancel, onOpened }: {
                 <small>{t('docOpenWordHint')}</small>
               </span>
             </label>
-            <label data-format="pptx">
-              <input type="radio" name="open-source" disabled readOnly />
-              <span>{t('docPpt')}<small>{t('pptFormatSoon')}</small></span>
+            <label data-format="pptx" data-active={mode === 'pptx'}>
+              <input type="radio" name="open-source" checked={mode === 'pptx'} disabled={busy}
+                onChange={() => { setMode('pptx'); setFile(undefined); setFailed(undefined) }} />
+              <span>{t('docOpenPpt')}{mode === 'pptx' && ' ✓'}
+                <small>{t('docOpenPptHint')}</small>
+              </span>
             </label>
           </div>
         </fieldset>
@@ -370,15 +402,19 @@ export function OpenDocDialog({ t, api, works, onCancel, onOpened }: {
               if (!busy) chooseFile(event.dataTransfer.files[0])
             }}>
             <input hidden type="file"
-              accept={mode === 'docx' ? '.docx,.doc,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/msword' : '.html,.htm,text/html'}
-              ref={picker} aria-label={t(mode === 'docx' ? 'docOpenWordChoose' : 'docOpenChoose')}
+              accept={mode === 'docx'
+                ? '.docx,.doc,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/msword'
+                : mode === 'pptx'
+                  ? '.pptx,.ppt,application/vnd.openxmlformats-officedocument.presentationml.presentation,application/vnd.ms-powerpoint'
+                  : '.html,.htm,text/html'}
+              ref={picker} aria-label={t(mode === 'docx' ? 'docOpenWordChoose' : mode === 'pptx' ? 'docOpenPptChoose' : 'docOpenChoose')}
               onChange={event => { chooseFile(event.target.files?.[0]); event.target.value = '' }} />
             <button type="button" className="ms-open-file" data-chosen={file ? 'true' : 'false'} data-over={over ? 'true' : 'false'}
               disabled={busy} onClick={() => picker.current?.click()}>
               <span className="ms-open-file-mark" aria-hidden="true"><Glyph name="file" size={18} /></span>
               <span className="ms-open-file-copy">
-                <strong title={file?.name}>{file?.name ?? t(mode === 'docx' ? 'docOpenWordChoose' : 'docOpenChoose')}</strong>
-                <small>{file ? t(mode === 'docx' ? 'docWord' : 'docHtml') : t('docOpenDrop')}</small>
+                <strong title={file?.name}>{file?.name ?? t(mode === 'docx' ? 'docOpenWordChoose' : mode === 'pptx' ? 'docOpenPptChoose' : 'docOpenChoose')}</strong>
+                <small>{file ? t(mode === 'docx' ? 'docWord' : mode === 'pptx' ? 'docPpt' : 'docHtml') : t('docOpenDrop')}</small>
               </span>
               {file ? <span className="ms-open-file-action">{t('docOpenReplace')}</span> : null}
             </button>
@@ -402,9 +438,9 @@ export function OpenDocDialog({ t, api, works, onCancel, onOpened }: {
   )
 }
 
-export function DocList({ t, works, controls, canvas, loading, failed, notice, selectedId, status, statusSource, mirror, onOpen, onCopy, onReload }: {
+export function DocList({ t, works, controls, canvas, loading, failed, notice, selectedId, statusSource, mirror, onOpen, onCopy, onReload }: {
   t: Translate; works: Work[]; controls: WorkControls; canvas: boolean; loading: boolean; failed: boolean
-  notice?: string; selectedId?: string; status: (work: Work) => string
+  notice?: string; selectedId?: string
   statusSource?: SessionStatusSource; mirror?: MirrorPort
   onOpen: (id: string) => void; onCopy: (id: string) => Promise<void>; onReload: () => void
 }): ReactNode {
@@ -486,12 +522,13 @@ export function DocList({ t, works, controls, canvas, loading, failed, notice, s
                   <button className="ms-doc-open" ref={selectedId === work.id ? selected : undefined}
                     onClick={() => { setMenu(undefined); onOpen(work.id) }}>
                     <strong>{work.title || t('docUntitled')}</strong>
-                    <span data-format={work.docFormat ?? 'html'}>{work.docFormat === 'docx' ? 'DOCX' : 'HTML'}</span>
-                    <span className="ms-doc-status" data-activity={activity}
-                      {...(activity === 'running' || activity === 'waiting' ? { role: 'status', 'aria-live': 'polite' as const } : {})}>
-                      <i aria-hidden="true" />
-                      {activity === 'idle' ? status(work) : t(ACTIVITY_LABEL[activity])}
-                    </span>
+                    <span data-format={work.docFormat ?? 'html'}>{work.docFormat === 'docx' ? 'DOCX' : work.docFormat === 'pptx' ? 'PPTX' : 'HTML'}</span>
+                    {activity === 'running' || activity === 'waiting' ? (
+                      <span className="ms-doc-status" data-activity={activity} role="status" aria-live="polite">
+                        <i aria-hidden="true" />
+                        {t(ACTIVITY_LABEL[activity])}
+                      </span>
+                    ) : <span className="ms-doc-status" aria-hidden="true" />}
                     <time dateTime={work.updatedAt}>{work.updatedAt ? date.format(new Date(work.updatedAt)) : '—'}</time>
                   </button>
                   {controls.confirmId === work.id ? <>
@@ -542,10 +579,6 @@ const styles = `
 .ms-doc-status[data-activity=running] > i,.ms-doc-running-count > i { background:var(--dsw-alias-link, #4f46e5); animation:ms-doc-pulse 1.2s ease-in-out infinite }
 .ms-doc-open .ms-doc-status[data-activity=waiting] { color:#b7791f; font-weight:600 }
 .ms-doc-status[data-activity=waiting] > i { background:#d69e2e; animation:ms-doc-pulse 1.6s ease-in-out infinite }
-.ms-doc-open .ms-doc-status[data-activity=failed] { color:#c53030 }
-.ms-doc-status[data-activity=failed] > i { background:#e53e3e }
-.ms-doc-open .ms-doc-status[data-activity=unread] { color:#2f855a }
-.ms-doc-status[data-activity=unread] > i { background:#38a169 }
 .ms-doc-row[data-activity=running] { background:linear-gradient(90deg,color-mix(in srgb,var(--dsw-alias-link, #4f46e5) 7%,transparent),transparent 60%) }
 .ms-doc-running-count { display:inline-flex; align-items:center; gap:6px; padding:3px 10px; border-radius:999px; font-size:12px; font-weight:600;
   color:var(--dsw-alias-link, #4f46e5); background:color-mix(in srgb,var(--dsw-alias-link, #4f46e5) 10%,transparent) }

@@ -99,6 +99,7 @@ describe('the host registry accepts the write-back tools', () => {
     const names = [...(registered.ownLayer()?.tools.keys() ?? [])]
     expect(names).toContain(DOC_TOOL_NAME)
     expect(names).toContain(docToolName('docx'))
+    expect(names).toContain(docToolName('pptx'))
     expect(names).toContain(PATCH_TOOL_NAME)
   })
 })

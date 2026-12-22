@@ -1,5 +1,6 @@
 import { type Body, type CommitResult, type DocAsset, type DocBlock, type DocDocument, type DocEdit, type DocFormat, type DocVersion, type Proposal, type TurnContext } from '../shared/doc.js';
 import { type DocxProposal } from '../shared/docx-proposal.js';
+import { type PptxProposal } from '../shared/pptx-proposal.js';
 import { type Work, type WorkFileError } from '../shared/work.js';
 export declare class DocStore {
     private readonly worksDir;
@@ -29,6 +30,13 @@ export declare class DocStore {
         disabledReasonKey: string;
     }[]>;
     createDocWork(opId: string, format: DocFormat, title: string, sessionId?: string): Promise<{
+        work: Work;
+        document: DocDocument;
+    }>;
+    /**
+     * Import an existing `.pptx` binary package as a new PowerPoint work.
+     */
+    importPptxWork(opId: string, title: string, rawBytes: Uint8Array, sessionId?: string): Promise<{
         work: Work;
         document: DocDocument;
     }>;
@@ -66,6 +74,11 @@ export declare class DocStore {
         revision: number;
         title: string;
     }>;
+    readPptxBytes(id: string, revision?: number): Promise<{
+        bytes: Uint8Array;
+        revision: number;
+        title: string;
+    }>;
     exportDoc(id: string, revision: number): Promise<{
         filename: string;
         html: string;
@@ -91,6 +104,21 @@ export declare class DocStore {
         reason: string;
         code: string;
     }>;
+    /**
+     * Unified surgical PresentationML / DrawingML commit for `matrix_studio_edit_pptx`.
+     * Executes deck / add_slide / duplicate_slide / delete_slide / reorder_slides /
+     * update_slide / replace / style directly on the `.pptx` package DOM, runs all
+     * 6 OPC/XML integrity gates, and commits atomically (`author: 'agent'`).
+     */
+    applyPptxToolEdit(input: PptxProposal, sessionId?: string): Promise<{
+        ok: true;
+        workId: string;
+        revision: number;
+    } | {
+        ok: false;
+        reason: string;
+        code: string;
+    }>;
     private consume;
     private invalidate;
     private validateTurn;
@@ -107,6 +135,12 @@ export declare class DocStore {
     private frozen;
     applyDocPatch(id: string, opId: string, requestId: string, input: Proposal): Promise<CommitResult>;
     adoptDoc(id: string, opId: string, requestId: string, input: Proposal): Promise<CommitResult>;
+    /**
+     * Resolve an active turn, or if a previous tool call in the same agent turn
+     * already consumed the initial turn, mint a fresh document-scope turn for
+     * the session's bound work so multi-step edits succeed without `no-turn`.
+     */
+    private resolveOrRefreshTurn;
     /**
      * Resolve the active frozen turn for a tool call without requiring the model
      * to copy `requestId` or `blockId` when a session has an active turn.

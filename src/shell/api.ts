@@ -24,6 +24,17 @@ export interface StudioApi {
   importDocxWork?(opId: string, title: string, base64: string, ext: string, sessionId?: string): Promise<{ work: Work; document: DocDocument }>
   /** Optional paginated PDF preview for a Word document via host `officeKit`. */
   renderDocxPdf?(workId: string, revision: number): Promise<{ available: boolean; pdfBase64?: string; missingFonts?: string[] }>
+  /** Import a local `.pptx` (or `.ppt` upgraded via host `officeKit`) as a new PowerPoint work. */
+  importPptxWork?(opId: string, title: string, base64: string, ext: string, sessionId?: string): Promise<{ work: Work; document: DocDocument }>
+  /** Optional per-slide PNG or PDF fallback preview for a PowerPoint presentation via host `officeKit`. */
+  renderPptxPreview?(workId: string, revision: number): Promise<{
+    available: boolean
+    mode?: 'images' | 'pdf'
+    pageCount?: number
+    slides?: { page: number; pngBase64: string; width: number; height: number }[]
+    pdfBase64?: string
+    missingFonts?: string[]
+  }>
   readDoc(workId: string): Promise<DocDocument>
   saveDocBlocks(workId: string, edit: DocEdit): Promise<CommitResult>
   saveDocStructure(workId: string, opId: string, epoch: number, baseDocRevision: number, blocks: DocBlock[]): Promise<CommitResult>

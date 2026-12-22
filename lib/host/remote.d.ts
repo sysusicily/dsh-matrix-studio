@@ -57,6 +57,25 @@ export declare class StudioRemote extends TypertRemoteService {
         work: Work;
         document: DocDocument;
     }>;
+    /** Import an uploaded `.pptx` (or `.ppt` upgraded via `ctx.officeKit`) as a new PowerPoint work. */
+    importPptxWork(opId: string, title: string, uploadHandle: string, ext: string, sessionId: string): Promise<{
+        work: Work;
+        document: DocDocument;
+    }>;
+    /** Optional per-slide PNG (preferred) or PDF fallback preview for a PowerPoint work via host `ctx.officeKit`. */
+    renderPptxPreview(workId: string, revision: number): Promise<{
+        available: boolean;
+        mode?: 'images' | 'pdf';
+        pageCount?: number;
+        slides?: {
+            page: number;
+            pngBase64: string;
+            width: number;
+            height: number;
+        }[];
+        pdfBase64?: string;
+        missingFonts?: string[];
+    }>;
     /** Optional paginated PDF preview for a Word work via host `ctx.officeKit`. */
     renderDocxPdf(workId: string, revision: number): Promise<{
         available: boolean;

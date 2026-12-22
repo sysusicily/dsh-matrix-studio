@@ -61,7 +61,7 @@ describe('DocStore publication and work boundaries', () => {
     expect(texts(doc)).toEqual([''])
     expect((await reopen().docs.createDocWork('create', 'html', '周报', sessionId)).document).toEqual(doc)
     await expect(docs.createDocWork('create', 'html', 'other')).rejects.toThrow('invalid')
-    await expect(docs.createDocWork('bad', 'pptx', 'x')).rejects.toThrow()
+    await expect(docs.createDocWork('bad', 'pdf' as never, 'x')).rejects.toThrow()
     await expect(store.create('doc')).rejects.toThrow()
     await expect(store.accept(id, {} as never)).rejects.toThrow()
     await expect(saveWork(store.worksDir!, newWork('wx', id))).rejects.toThrow()

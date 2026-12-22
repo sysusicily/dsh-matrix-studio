@@ -2,7 +2,7 @@ import { defaultTreeAdapter, parseFragment, serializeOuter, type DefaultTreeAdap
 import {
   BLOCK_BYTES, DOC_BYTES, DOC_TOOL_NAME, docId, exact, fits, isDocId, isRevision, leaves, leafText, parseProposal,
   type Anchor, type Body, type DocBlock, type DocDocument, type DocEdit, type DocSelection, type ElementLocator,
-  type InteractiveLocator, type Leaf, type Mark, type Proposal, type Run, type TableLocator,
+  type InteractiveLocator, type Leaf, type Mark, type PptxParaMeta, type PptxShapeBox, type Proposal, type Run, type TableLocator,
 } from './doc.js'
 import {
   cleanClass, componentCss, isCleanClass, isSafeCss, isSafeId, sanitizeCss, scopeBlockCss, standaloneThemeCss, themeOf,
@@ -181,6 +181,107 @@ export function validateBody(value: unknown): Body {
       body = { kind, ooxmlKind, summary }
       break
     }
+    case 'slide': {
+      const allowedKeys = new Set(['kind', 'slideId', 'index', 'layout', 'bg', 'notes', 'ratio', 'boxes', 'id', 'revision', 'author', 'updatedAt'])
+      for (const k of Object.keys(value)) check(allowedKeys.has(k))
+      const { slideId, index, layout, bg, notes, ratio, boxes } = value as Record<string, unknown>
+      check(isDocId(slideId) && isRevision(index))
+      let cleanLayout: string | undefined
+      if (layout !== undefined) {
+        check(typeof layout === 'string' && fits(layout, 128))
+        cleanLayout = layout
+      }
+      let cleanBg: string | undefined
+      if (bg !== undefined) {
+        check(typeof bg === 'string' && HEX_COLOR.test(bg))
+        cleanBg = bg.startsWith('#') ? bg.slice(1).toUpperCase() : bg.toUpperCase()
+      }
+      let cleanNotes: string | undefined
+      if (notes !== undefined) {
+        check(typeof notes === 'string' && fits(notes, 8192) && !/[\0\p{Cs}]/u.test(notes))
+        cleanNotes = notes
+      }
+      let cleanRatio: number | undefined
+      if (ratio !== undefined) {
+        check(typeof ratio === 'number' && Number.isFinite(ratio) && ratio >= 0.5 && ratio <= 4)
+        cleanRatio = ratio
+      }
+      let cleanBoxes: PptxShapeBox[] | undefined
+      if (boxes !== undefined) {
+        check(Array.isArray(boxes) && boxes.length <= 120)
+        const allowedBoxKeys = new Set(['id', 'x', 'y', 'w', 'h', 'fill', 'border', 'rounded', 'valign', 'blockIds', 'paraMeta'])
+        const allowedMetaKeys = new Set(['align', 'bullet', 'fontPt'])
+        cleanBoxes = boxes.map(rawBox => {
+          check(rawBox !== null && typeof rawBox === 'object' && !Array.isArray(rawBox))
+          const b = rawBox as Record<string, unknown>
+          for (const k of Object.keys(b)) check(allowedBoxKeys.has(k))
+          check(isDocId(b.id))
+          check(typeof b.x === 'number' && Number.isFinite(b.x) && b.x >= -50 && b.x <= 150)
+          check(typeof b.y === 'number' && Number.isFinite(b.y) && b.y >= -50 && b.y <= 150)
+          check(typeof b.w === 'number' && Number.isFinite(b.w) && b.w >= 0 && b.w <= 150)
+          check(typeof b.h === 'number' && Number.isFinite(b.h) && b.h >= 0 && b.h <= 150)
+          check(Array.isArray(b.blockIds) && b.blockIds.length <= 200 && b.blockIds.every(isDocId))
+          const out: PptxShapeBox = {
+            id: b.id,
+            x: b.x,
+            y: b.y,
+            w: b.w,
+            h: b.h,
+            blockIds: [...(b.blockIds as string[])],
+          }
+          if (b.fill !== undefined) {
+            check(typeof b.fill === 'string' && HEX_COLOR.test(b.fill))
+            out.fill = b.fill.startsWith('#') ? b.fill.slice(1).toUpperCase() : b.fill.toUpperCase()
+          }
+          if (b.border !== undefined) {
+            check(typeof b.border === 'string' && HEX_COLOR.test(b.border))
+            out.border = b.border.startsWith('#') ? b.border.slice(1).toUpperCase() : b.border.toUpperCase()
+          }
+          if (b.rounded !== undefined) {
+            check(typeof b.rounded === 'boolean')
+            out.rounded = b.rounded
+          }
+          if (b.valign !== undefined) {
+            check(b.valign === 't' || b.valign === 'ctr' || b.valign === 'b')
+            out.valign = b.valign
+          }
+          if (b.paraMeta !== undefined) {
+            check(Array.isArray(b.paraMeta) && b.paraMeta.length <= 200)
+            out.paraMeta = b.paraMeta.map(rawMeta => {
+              check(rawMeta !== null && typeof rawMeta === 'object' && !Array.isArray(rawMeta))
+              const m = rawMeta as Record<string, unknown>
+              for (const k of Object.keys(m)) check(allowedMetaKeys.has(k))
+              const meta: PptxParaMeta = {}
+              if (m.align !== undefined) {
+                check(m.align === 'l' || m.align === 'ctr' || m.align === 'r' || m.align === 'just')
+                meta.align = m.align
+              }
+              if (m.bullet !== undefined) {
+                check(typeof m.bullet === 'boolean')
+                meta.bullet = m.bullet
+              }
+              if (m.fontPt !== undefined) {
+                check(typeof m.fontPt === 'number' && Number.isFinite(m.fontPt) && m.fontPt >= 4 && m.fontPt <= 240)
+                meta.fontPt = m.fontPt
+              }
+              return meta
+            })
+          }
+          return out
+        })
+      }
+      body = {
+        kind: 'slide',
+        slideId,
+        index,
+        ...(cleanLayout !== undefined ? { layout: cleanLayout } : {}),
+        ...(cleanBg !== undefined ? { bg: cleanBg } : {}),
+        ...(cleanNotes !== undefined ? { notes: cleanNotes } : {}),
+        ...(cleanRatio !== undefined ? { ratio: cleanRatio } : {}),
+        ...(cleanBoxes !== undefined ? { boxes: cleanBoxes } : {}),
+      }
+      break
+    }
     default: throw Error('invalid')
   }
   check(fits(canonical(body), BLOCK_BYTES), 'too-large')
@@ -293,6 +394,12 @@ function serialize(body: Body, assetUrl?: AssetUrl): string {
       }
       const label = labels[body.ooxmlKind] ?? '原生 OOXML 对象'
       return `<div class="doc-opaque" data-ooxml-kind="${escape(body.ooxmlKind)}"><span class="doc-opaque-tag">${escape(label)}</span><span class="doc-opaque-summary">${escape(body.summary || '只读保护 · 导出 .docx 原样保留')}</span></div>`
+    }
+    case 'slide': {
+      const layoutTag = body.layout ? `<span class="doc-slide-layout">${escape(body.layout)}</span>` : ''
+      const swatch = body.bg ? `<span class="doc-slide-swatch" style="background:#${escape(body.bg)}" title="背景 #${escape(body.bg)}"></span>` : ''
+      const notes = body.notes ? `<details class="doc-slide-notes"><summary>演讲者备注</summary><p>${escape(body.notes)}</p></details>` : ''
+      return `<div class="doc-slide-header" data-slide-id="${escape(body.slideId)}" data-slide-index="${body.index}"><div class="doc-slide-bar"><span class="doc-slide-num">Slide ${body.index}</span>${layoutTag}${swatch}</div>${notes}</div>`
     }
   }
 }
@@ -420,6 +527,49 @@ body{
 :root[data-doc-format="docx"] .doc-sheet{max-width:794px;border-radius:6px;background:linear-gradient(90deg,#185abd,#2b7cd3) top/100% 4px no-repeat,var(--doc-paper)}
 :root[data-doc-format="docx"] .doc-badge{background:#e8f1fb;color:#185abd}
 :root[data-doc-format="docx"] .doc-badge::before{background:#185abd}
+:root[data-doc-format="pptx"] .doc-shell{max-width:1280px}
+:root[data-doc-format="pptx"] .doc-sheet{max-width:1020px;border:0;border-radius:0;padding:0;background:transparent;box-shadow:none}
+:root[data-doc-format="pptx"] .doc-meta{margin:0 0 18px;padding:10px 16px;border:1px solid var(--doc-line);border-radius:12px;background:var(--doc-paper);box-shadow:0 1px 2px rgba(15,23,42,.04)}
+:root[data-doc-format="pptx"] .doc-badge{background:#fbece8;color:#d24726}
+:root[data-doc-format="pptx"] .doc-badge::before{background:#d24726}
+:root[data-doc-format="pptx"] .doc-content{display:flex;flex-direction:column;gap:28px;overflow:visible}
+.doc-slide-card{display:flex;flex-direction:column;gap:8px}
+.doc-slide-header{margin:0;padding:2px 4px;border:0;background:transparent;user-select:none}
+.doc-slide-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.doc-slide-num{display:inline-flex;align-items:center;padding:2px 9px;border-radius:999px;background:#fbece8;border:1px solid #f0d6cf;font:700 11.5px/1.4 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:#d24726;letter-spacing:.04em}
+.doc-slide-layout{padding:2px 9px;border-radius:999px;background:var(--doc-paper);border:1px solid var(--doc-line);color:var(--doc-ink-soft);font-size:11.5px;font-weight:600}
+.doc-slide-swatch{width:14px;height:14px;border-radius:4px;border:1px solid rgba(15,23,42,.18);display:inline-block}
+.doc-slide-stage{position:relative;width:100%;aspect-ratio:var(--slide-ratio,16/9);container-type:inline-size;background:var(--slide-bg,#ffffff);border-radius:10px;border:1px solid rgba(15,23,42,.12);box-shadow:0 2px 6px rgba(15,23,42,.08),0 20px 44px -22px rgba(15,23,42,.32);overflow:hidden;color:var(--slide-ink,#1f2933)}
+.doc-slide-stage[data-tone="light"],.doc-slide-box[data-tone="light"]{--slide-ink:#1f2933;--slide-ink-soft:#52606d;--slide-border:#d9e2ec;--slide-accent:#d24726;color:#1f2933}
+.doc-slide-stage[data-tone="dark"],.doc-slide-box[data-tone="dark"]{--slide-ink:#f8fafc;--slide-ink-soft:#cbd5e1;--slide-border:#334155;--slide-accent:#38bdf8;color:#f8fafc}
+.doc-slide-box{position:absolute;display:flex;flex-direction:column;box-sizing:border-box;padding:.4cqw .7cqw;gap:.55cqw;max-width:100%}
+.doc-slide-box.doc-slide-box-card{padding:1.6cqw 1.9cqw}
+.doc-slide-box.doc-slide-box-round{border-radius:1.1cqw}
+.doc-slide-box.doc-slide-deco{padding:0;pointer-events:none}
+.doc-slide-box.doc-slide-box-media{padding:0}
+.doc-slide-box.doc-slide-box-media>figure{margin:0;width:100%;height:100%;min-width:0;min-height:0;overflow:hidden;display:flex;flex-direction:column}
+.doc-slide-box.doc-slide-box-media>figure img{width:100%;height:100%;min-width:0;min-height:0;max-width:100%;max-height:100%;object-fit:contain;margin:0;border:0;border-radius:.6cqw;box-shadow:none}
+.doc-slide-box.doc-slide-box-media>figure figcaption:empty{display:none}
+.doc-slide-stage h1,.doc-slide-stage h2,.doc-slide-stage h3,.doc-slide-stage h4,.doc-slide-stage h5,.doc-slide-stage h6,.doc-slide-stage p,.doc-slide-stage blockquote,.doc-slide-stage pre{margin:0;color:inherit;line-height:1.36}
+.doc-slide-stage h1,.doc-slide-stage h2{font-weight:700;line-height:1.25;letter-spacing:-.015em}
+.doc-slide-stage h1::after,.doc-slide-stage h2::before{content:none;display:none}
+.doc-slide-box>h1,.doc-slide-box>h2,.doc-slide-box>h3,.doc-slide-box>h4,.doc-slide-box>h5,.doc-slide-box>h6,.doc-slide-box>p,.doc-slide-box>blockquote,.doc-slide-box>pre{font-size:clamp(10px,calc(var(--pt,16)*0.10417cqw),calc(var(--pt,16)*1.35px))}
+.doc-slide-stage [data-bullet="true"]{padding-left:1.3em;position:relative}
+.doc-slide-stage [data-bullet="true"]::before{content:"•";position:absolute;left:.35em;color:var(--slide-accent);font-weight:700}
+.doc-slide-stage table{width:100%;margin:0;border-collapse:collapse;border-spacing:0;border-radius:.55cqw;overflow:hidden;font-size:clamp(9px,1.25cqw,15px);line-height:1.4;border:1px solid var(--slide-border);box-shadow:none}
+.doc-slide-stage th,.doc-slide-stage td{padding:.6cqw .95cqw;border-bottom:1px solid var(--slide-border);color:inherit;vertical-align:middle}
+.doc-slide-stage tr:last-child td{border-bottom:0}
+.doc-slide-stage[data-tone="dark"] th:not([style*="background"]){background:#1e3a5f;color:#f8fafc}
+.doc-slide-stage[data-tone="dark"] tr:hover td{background:rgba(255,255,255,.04)}
+.doc-slide-stage .doc-opaque{margin:0;padding:1cqw 1.3cqw;font-size:clamp(10px,1.3cqw,14px);height:100%;align-content:center}
+.doc-slide-flow{position:relative;z-index:1;width:100%;height:100%;padding:6% 6.5%;display:flex;flex-direction:column;gap:1.4cqw;overflow:auto}
+.doc-slide-flow[data-slide-cover="true"]{justify-content:center}
+.doc-slide-flow>h1{font-size:clamp(18px,3.6cqw,44px)}
+.doc-slide-flow>h2{font-size:clamp(14px,2.3cqw,28px);color:var(--slide-ink-soft)}
+.doc-slide-flow>p{font-size:clamp(11px,1.6cqw,19px)}
+.doc-slide-notes{margin:0;padding:7px 12px;border-radius:8px;background:var(--doc-paper);border:1px solid var(--doc-line);font-size:12.5px;color:var(--doc-ink-soft)}
+.doc-slide-notes>summary{cursor:pointer;font-weight:600;color:var(--doc-ink-soft);user-select:none}
+.doc-slide-notes>p{margin:6px 0 0;white-space:pre-wrap}
 .doc-content>*{max-width:100%}
 .doc-content>:first-child{margin-top:0}
 .doc-anchor{display:block;height:0;scroll-margin-top:24px}
@@ -572,7 +722,51 @@ function annotateBlock(html: string, block: DocBlock): string {
       return withBlock
     case 'opaque':
       return withBlock.replace(/^<([a-zA-Z][a-zA-Z0-9]*)/, `<$1 data-opaque="true"`)
+    case 'slide':
+      return withBlock.replace(/^<([a-zA-Z][a-zA-Z0-9]*)/, `<$1 data-slide="true"`)
   }
+}
+
+function hexLuminance(hex: string): number {
+  const clean = hex.startsWith('#') ? hex.slice(1) : hex
+  if (!/^[0-9a-fA-F]{6}$/.test(clean)) return 1
+  const r = Number.parseInt(clean.slice(0, 2), 16)
+  const g = Number.parseInt(clean.slice(2, 4), 16)
+  const b = Number.parseInt(clean.slice(4, 6), 16)
+  return (0.299 * r + 0.587 * g + 0.114 * b) / 255
+}
+
+const SLIDE_ALIGN_MAP: Record<NonNullable<PptxParaMeta['align']>, string> = {
+  l: 'left',
+  ctr: 'center',
+  r: 'right',
+  just: 'justify',
+}
+
+function decorateSlideBlockHtml(html: string, meta: PptxParaMeta | undefined): string {
+  if (!meta) return html
+  const styles: string[] = []
+  if (meta.fontPt !== undefined) styles.push(`--pt:${meta.fontPt}`)
+  if (meta.align !== undefined) styles.push(`text-align:${SLIDE_ALIGN_MAP[meta.align]}`)
+  const match = /^<([a-zA-Z][a-zA-Z0-9]*)([^>]*)>/.exec(html)
+  if (!match) return html
+  const tag = match[1]!
+  let attrs = match[2] ?? ''
+  if (meta.bullet && !/\bdata-bullet=/.test(attrs)) {
+    attrs += ' data-bullet="true"'
+  }
+  if (styles.length > 0) {
+    const addition = styles.join(';')
+    if (/\bstyle="([^"]*)"/.test(attrs)) {
+      attrs = attrs.replace(/\bstyle="([^"]*)"/, (_m, prev: string) => {
+        const sep = prev.trim().length > 0 && !prev.trim().endsWith(';') ? ';' : ''
+        return `style="${prev}${sep}${addition}"`
+      })
+    } else {
+      attrs += ` style="${addition}"`
+    }
+  }
+  return `<${tag}${attrs}>${html.slice(match[0].length)}`
 }
 
 export function renderDocument(
@@ -588,7 +782,7 @@ export function renderDocument(
   let words = 0
   const toc: { id: string; level: 1 | 2 | 3; text: string }[] = []
   const extraStyles: string[] = []
-  const html = doc.blocks.map(block => {
+  const renderedBlocks = doc.blocks.map((block, blockIdx) => {
     const body = validateBody(block)
     const base = canonical(body)
     bytes += encoder.encode(base).length
@@ -597,7 +791,7 @@ export function renderDocument(
       extraStyles.push(body.html)
       total += encoder.encode(body.html).length
       check(total <= 48 * 1024 * 1024, 'too-large')
-      return ''
+      return { block, body, output: '', tocId: undefined as string | undefined, skip: true }
     }
     let output = body.kind === 'image'
       ? serialize(body, assetUrl)
@@ -609,12 +803,20 @@ export function renderDocument(
       ? htmlBlockText(body.html)
       : leaves(body).map(leafText).join(' ')
     words += plain.replace(/\s+/g, '').length
-    if (body.kind === 'heading' && (body.level === 1 || body.level === 2 || body.level === 3)) {
+    let tocId: string | undefined
+    if (body.kind === 'slide') {
+      tocId = `sec-${toc.length + 1}`
+      const next = doc.blocks[blockIdx + 1]
+      const nextHeading = next && next.kind === 'heading' ? leafText(next.leaf).trim() : ''
+      const label = nextHeading ? `Slide ${body.index} · ${nextHeading.slice(0, 24)}` : `Slide ${body.index}`
+      toc.push({ id: tocId, level: 1, text: label })
+      if (doc.format !== 'pptx') output = `<span id="${tocId}" class="doc-anchor"></span>${output}`
+    } else if (body.kind === 'heading' && doc.format !== 'pptx' && (body.level === 1 || body.level === 2 || body.level === 3)) {
       const headingText = leafText(body.leaf).trim()
       if (headingText.length > 0) {
-        const id = `sec-${toc.length + 1}`
-        toc.push({ id, level: body.level, text: headingText })
-        output = `<span id="${id}" class="doc-anchor"></span>${output}`
+        tocId = `sec-${toc.length + 1}`
+        toc.push({ id: tocId, level: body.level, text: headingText })
+        output = `<span id="${tocId}" class="doc-anchor"></span>${output}`
       }
     } else if (body.kind === 'html') {
       // A styled heading (`<h2><span class="num">01</span>…</h2>`) is a kept
@@ -622,15 +824,98 @@ export function renderDocument(
       const heading = /^<h([123])[\s>]/.exec(body.html)
       const headingText = heading ? decode(body.html.replace(/<[^>]+>/g, '')).trim() : ''
       if (heading && headingText.length > 0) {
-        const id = `sec-${toc.length + 1}`
-        toc.push({ id, level: Number(heading[1]) as 1 | 2 | 3, text: headingText })
-        output = `<span id="${id}" class="doc-anchor"></span>${output}`
+        tocId = `sec-${toc.length + 1}`
+        toc.push({ id: tocId, level: Number(heading[1]) as 1 | 2 | 3, text: headingText })
+        output = `<span id="${tocId}" class="doc-anchor"></span>${output}`
       }
     }
     total += encoder.encode(output).length
     check(total <= 48 * 1024 * 1024, 'too-large')
-    return output
-  }).join('')
+    return { block, body, output, tocId, skip: false }
+  })
+
+  const slideCount = doc.format === 'pptx' ? doc.blocks.filter(b => b.kind === 'slide').length : 0
+  let html: string
+  if (doc.format === 'pptx') {
+    type SlideGroup = {
+      header?: { block: DocBlock; body: Extract<Body, { kind: 'slide' }>; tocId?: string }
+      items: Array<{ block: DocBlock; body: Body; output: string }>
+    }
+    const groups: SlideGroup[] = []
+    for (const entry of renderedBlocks) {
+      if (entry.skip) continue
+      if (entry.body.kind === 'slide') {
+        groups.push({ header: { block: entry.block, body: entry.body, tocId: entry.tocId }, items: [] })
+      } else {
+        if (groups.length === 0) groups.push({ items: [] })
+        groups.at(-1)!.items.push({ block: entry.block, body: entry.body, output: entry.output })
+      }
+    }
+    const padNum = (n: number) => String(n).padStart(2, '0')
+    const totalLabel = padNum(Math.max(1, slideCount || groups.length))
+    html = groups.map((group, gIdx) => {
+      const slide = group.header?.body
+      const slideBlockId = group.header?.block.id ?? `sld-auto-${gIdx + 1}`
+      const slideId = slide?.slideId ?? String(256 + gIdx)
+      const slideIndex = slide?.index ?? (gIdx + 1)
+      const bgHex = slide?.bg ?? 'FFFFFF'
+      const tone = hexLuminance(bgHex) < 0.5 ? 'dark' : 'light'
+      const ratio = slide?.ratio ?? 1.7778
+      const layoutTag = slide?.layout ? `<span class="doc-slide-layout">${escape(slide.layout)}</span>` : ''
+      const swatch = slide?.bg ? `<span class="doc-slide-swatch" style="background:#${escape(slide.bg)}" title="背景 #${escape(slide.bg)}"></span>` : ''
+      const headerAttrs = annotate && group.header
+        ? ` data-block="${escape(slideBlockId)}" data-slide="true"`
+        : ''
+      const anchorHtml = group.header?.tocId ? `<span id="${group.header.tocId}" class="doc-anchor"></span>` : ''
+      const itemById = new Map(group.items.map(it => [it.block.id, it]))
+      const placed = new Set<string>()
+      const boxesHtml = (slide?.boxes ?? []).map(box => {
+        const isDeco = box.blockIds.length === 0
+        const singleItem = box.blockIds.length === 1 ? itemById.get(box.blockIds[0]!) : undefined
+        const isMedia = singleItem?.body.kind === 'image'
+        const isTable = singleItem?.body.kind === 'table'
+        const classes = ['doc-slide-box']
+        if (isDeco) classes.push('doc-slide-deco')
+        if (box.fill || box.border) classes.push('doc-slide-box-card')
+        if (box.rounded) classes.push('doc-slide-box-round')
+        if (isMedia) classes.push('doc-slide-box-media')
+        if (isTable) classes.push('doc-slide-box-table')
+        const clampedW = box.x >= 0 && box.x < 100 ? Math.min(box.w, Math.round((100 - box.x) * 100) / 100) : box.w
+        const styleParts = [
+          `left:${box.x}%`,
+          `top:${box.y}%`,
+          `width:${clampedW}%`,
+          isDeco || isMedia ? `height:${box.h}%` : `min-height:${box.h}%`,
+        ]
+        if (box.fill) styleParts.push(`background:#${escape(box.fill)}`)
+        if (box.border) styleParts.push(`border:1px solid #${escape(box.border)}`)
+        if (box.valign) {
+          styleParts.push(`justify-content:${box.valign === 'ctr' ? 'center' : box.valign === 'b' ? 'flex-end' : 'flex-start'}`)
+        }
+        const toneAttr = box.fill ? ` data-tone="${hexLuminance(box.fill) < 0.5 ? 'dark' : 'light'}"` : ''
+        const inner = box.blockIds.map((bid, idx) => {
+          const item = itemById.get(bid)
+          if (!item) return ''
+          placed.add(bid)
+          return decorateSlideBlockHtml(item.output, box.paraMeta?.[idx])
+        }).join('')
+        return `<div class="${classes.join(' ')}"${toneAttr} style="${styleParts.join(';')}">${inner}</div>`
+      }).join('')
+      const unplaced = group.items.filter(it => !placed.has(it.block.id))
+      const isCover = /title|cover|section/i.test(slide?.layout ?? '') && !/two|content|obj/i.test(slide?.layout ?? '')
+      const flowHtml = unplaced.length > 0
+        ? `<div class="doc-slide-flow" data-slide-cover="${isCover ? 'true' : 'false'}">${unplaced.map(it => it.output).join('')}</div>`
+        : ''
+      const notesHtml = slide?.notes
+        ? `<details class="doc-slide-notes"><summary>演讲者备注</summary><p>${escape(slide.notes)}</p></details>`
+        : ''
+      const frameAttr = ` data-slide-frame="${escape(slideBlockId)}"`
+      return `<section class="doc-slide-card"${frameAttr}>${anchorHtml}<div class="doc-slide-header"${headerAttrs} data-slide-id="${escape(slideId)}" data-slide-index="${slideIndex}"><div class="doc-slide-bar"><span class="doc-slide-num">${padNum(slideIndex)} / ${totalLabel}</span>${layoutTag}${swatch}</div></div><div class="doc-slide-stage" data-slide-stage="${escape(slideId)}" data-tone="${tone}" style="--slide-bg:#${escape(bgHex)};--slide-ratio:${ratio}">${boxesHtml}${flowHtml}</div>${notesHtml}</section>`
+    }).join('')
+  } else {
+    html = renderedBlocks.filter(e => !e.skip).map(e => e.output).join('')
+  }
+
   const zhDoc = doc.lang.toLowerCase().startsWith('zh')
   const minutes = Math.max(1, Math.ceil(words / 400))
   const first = doc.blocks.find(block => !(block.kind === 'html' && /^<style[\s>]/i.test(block.html)))
@@ -642,21 +927,29 @@ export function renderDocument(
   const tocLinks = toc.map(item =>
     `<a href="#${item.id}" data-lv="${item.level}">${escape(item.text)}</a>`,
   ).join('')
+  const tocLabel = doc.format === 'pptx'
+    ? (zhDoc ? '幻灯片目录' : 'Slides')
+    : (zhDoc ? '目录大纲' : 'Contents')
+  const tocSummary = doc.format === 'pptx'
+    ? (zhDoc ? `共 ${toc.length} 页幻灯片` : `${toc.length} slides`)
+    : (zhDoc ? `目录大纲 · ${toc.length} 节` : `Contents · ${toc.length} sections`)
   const sidebarToc = hasToc
-    ? `<nav class="doc-toc" aria-label="${zhDoc ? '文档目录' : 'Table of contents'}"><div class="doc-toc-label">${zhDoc ? '目录大纲' : 'Contents'}</div>${tocLinks}</nav>`
+    ? `<nav class="doc-toc" aria-label="${zhDoc ? '文档目录' : 'Table of contents'}"><div class="doc-toc-label">${tocLabel}</div>${tocLinks}</nav>`
     : ''
   const inlineToc = hasToc
-    ? `<details class="doc-toc-inline"><summary>${zhDoc ? `目录大纲 · ${toc.length} 节` : `Contents · ${toc.length} sections`}</summary><div class="doc-toc-links">${tocLinks}</div></details>`
+    ? `<details class="doc-toc-inline"><summary>${tocSummary}</summary><div class="doc-toc-links">${tocLinks}</div></details>`
     : ''
-  const badgeLabel = doc.format === 'docx' ? 'DOCX' : 'HTML'
+  const badgeLabel = doc.format === 'docx' ? 'DOCX' : doc.format === 'pptx' ? 'PPTX' : 'HTML'
   const meta = `<header class="doc-meta"><span class="doc-badge">${badgeLabel}</span><span>${
-    zhDoc ? `约 ${minutes} 分钟阅读 · ${words} 字` : `${minutes} min read · ${words} chars`
+    doc.format === 'pptx'
+      ? (zhDoc ? `共 ${slideCount} 页 · ${words} 字` : `${slideCount} slides · ${words} chars`)
+      : (zhDoc ? `约 ${minutes} 分钟阅读 · ${words} 字` : `${minutes} min read · ${words} chars`)
   }</span></header>`
-  const leadTitle = !hasLeadH1 && title.trim().length > 0
+  const leadTitle = doc.format !== 'pptx' && !hasLeadH1 && title.trim().length > 0
     ? `<h1 class="doc-doc-title">${escape(title)}</h1>`
     : ''
   const shell = `<div class="doc-shell" data-toc="${hasToc ? 'true' : 'false'}">${sidebarToc}<article class="doc-sheet">${meta}${leadTitle}${inlineToc}<div class="doc-content">${html}</div></article></div>`
-  const formatAttr = doc.format === 'docx' ? ' data-doc-format="docx"' : ''
+  const formatAttr = doc.format === 'docx' ? ' data-doc-format="docx"' : doc.format === 'pptx' ? ' data-doc-format="pptx"' : ''
   const result = `<!doctype html><html lang="${escape(doc.lang)}"${theme ? ` data-doc-style="${theme}"` : ''}${formatAttr}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escape(title)}</title><style>${css}</style>${extraStyles.join('')}</head><body>${shell}</body></html>`
   check(fits(result, 48 * 1024 * 1024), 'too-large')
   return result
@@ -1404,7 +1697,7 @@ export function validateSelection(doc: DocDocument, s: DocSelection): void {
     }
     const block = blocks.get(a.blockId)
     check(block && block.revision === a.baseRevision, 'stale')
-    check(block.kind !== 'opaque', 'invalid')
+    check(block.kind !== 'opaque' && block.kind !== 'slide', 'invalid')
     if (block.kind === 'html') {
       check(a.leafId === block.id, 'stale')
       if (a.table && (a.table.scope === 'row' || a.table.scope === 'col' || a.table.scope === 'cell')) {

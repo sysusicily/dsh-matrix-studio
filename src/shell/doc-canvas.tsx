@@ -155,6 +155,30 @@ function Workspace({ api, work, onBack, onWork, zh, beforeLeave, renderChat }: P
   const [view, setView] = useState(readDocView)
   const [pane, setPane] = useState<'interactive' | 'read' | 'source' | 'paged'>('read')
   const [pdfPreview, setPdfPreview] = useState<{ revision: number; status: 'loading' | 'ready' | 'unavailable'; url?: string; missingFonts?: string[] }>()
+  const [pptxPreview, setPptxPreview] = useState<{
+    revision: number
+    status: 'loading' | 'ready' | 'unavailable'
+    mode?: 'images' | 'pdf'
+    slides?: { page: number; url: string; width: number; height: number }[]
+    pdfUrl?: string
+    missingFonts?: string[]
+  }>()
+  const [activeSlideIdx, setActiveSlideIdx] = useState(0)
+  const pdfPreviewRef = useRef(pdfPreview)
+  pdfPreviewRef.current = pdfPreview
+  const pptxPreviewRef = useRef(pptxPreview)
+  pptxPreviewRef.current = pptxPreview
+  const pptxPreviewPaneRef = useRef<HTMLDivElement>(null)
+  useEffect(() => () => {
+    if (pdfPreviewRef.current?.url) URL.revokeObjectURL(pdfPreviewRef.current.url)
+    pptxPreviewRef.current?.slides?.forEach(s => URL.revokeObjectURL(s.url))
+    if (pptxPreviewRef.current?.pdfUrl) URL.revokeObjectURL(pptxPreviewRef.current.pdfUrl)
+  }, [])
+  useEffect(() => {
+    if (pane === 'paged' && draft?.current.format === 'pptx' && pptxPreview?.status === 'ready' && pptxPreview.mode === 'images') {
+      pptxPreviewPaneRef.current?.focus({ preventScroll: true })
+    }
+  }, [pane, draft?.current.format, pptxPreview?.status, pptxPreview?.mode])
   const [pickMode, setPickMode] = useState(false)
   const [layoutIssues, setLayoutIssues] = useState<LayoutIssue[]>([])
   const [runtimeError, setRuntimeError] = useState('')
@@ -222,7 +246,8 @@ function Workspace({ api, work, onBack, onWork, zh, beforeLeave, renderChat }: P
     if (!stage) return
     const native = stage.querySelector<HTMLElement>('.ms-doc-chat-native')
     let tracked: HTMLElement | undefined
-    const ro = typeof ResizeObserver === 'function' ? new ResizeObserver(() => measure()) : undefined
+    let raf: number | undefined
+    const ro = typeof ResizeObserver === 'function' ? new ResizeObserver(() => scheduleMeasure()) : undefined
     const measure = () => {
       const composer = findComposer(stage)
       if (!composer) { setRefsDock(undefined); return }
@@ -240,16 +265,23 @@ function Workspace({ api, work, onBack, onWork, zh, beforeLeave, renderChat }: P
       setRefsDock(prev => (prev && prev.bottom === bottom && prev.left === left && prev.right === right)
         ? prev : { bottom, left, right })
     }
+    const scheduleMeasure = () => {
+      if (raf !== undefined) return
+      raf = requestAnimationFrame(() => {
+        raf = undefined
+        measure()
+      })
+    }
     measure()
     ro?.observe(stage)
     if (native) ro?.observe(native)
-    const mo = typeof MutationObserver === 'function' ? new MutationObserver(() => measure()) : undefined
+    const mo = typeof MutationObserver === 'function' ? new MutationObserver(() => scheduleMeasure()) : undefined
     mo?.observe(stage, { childList: true, subtree: true })
-    window.addEventListener('resize', measure)
-    const raf = requestAnimationFrame(measure)
+    window.addEventListener('resize', scheduleMeasure)
+    scheduleMeasure()
     return () => {
-      cancelAnimationFrame(raf)
-      window.removeEventListener('resize', measure)
+      if (raf !== undefined) cancelAnimationFrame(raf)
+      window.removeEventListener('resize', scheduleMeasure)
       ro?.disconnect()
       mo?.disconnect()
     }
@@ -465,21 +497,29 @@ function Workspace({ api, work, onBack, onWork, zh, beforeLeave, renderChat }: P
       await review(proposal, current)
     }
 
-    const syncFromStore = async () => {
-      const latest = await api.readDoc(id)
-      const liveDraft = live.current
-      if (liveDraft && latest.revision !== liveDraft.current.revision) {
-        liveDraft.remember(latest)
-        liveDraft.reset(latest)
-        setRanges([])
-        setImages([])
-        setContext(undefined)
-        setPatch(undefined)
-        setPending(undefined)
-        if (liveDraft.undo.length) setUndoAt(latest.revision)
-        return true
+    let syncing: Promise<boolean> | undefined
+    const syncFromStore = async (): Promise<boolean> => {
+      if (syncing) return syncing
+      const task = (async () => {
+        const latest = await api.readDoc(id)
+        const liveDraft = live.current
+        if (liveDraft && (latest.revision !== liveDraft.current.revision || latest.updatedAt !== liveDraft.current.updatedAt)) {
+          liveDraft.remember(latest)
+          liveDraft.reset(latest)
+          setRanges([])
+          setImages([])
+          setContext(undefined)
+          setPatch(undefined)
+          setPending(undefined)
+          if (liveDraft.undo.length) setUndoAt(latest.revision)
+          return true
+        }
+        return false
+      })()
+      syncing = task
+      try { return await task } finally {
+        if (syncing === task) syncing = undefined
       }
-      return false
     }
 
     const write = async (found: LatestWrite, opId: string, current: DocDocument) => {
@@ -494,6 +534,9 @@ function Workspace({ api, work, onBack, onWork, zh, beforeLeave, renderChat }: P
           return
         }
         if ('mode' in found.proposal) {
+          // Always check whether the host already committed this tool edit first
+          // (even when `tool/result` omitted `data.meta.applied === true`).
+          if (await syncFromStore()) return
           // Fallback when a host without DocStore-backed tool execution returns a mode proposal.
           if (found.proposal.mode === 'regenerate') {
             const checked = validateDocHtml(found.proposal.html)
@@ -608,9 +651,9 @@ function Workspace({ api, work, onBack, onWork, zh, beforeLeave, renderChat }: P
       // Always check whether the host already updated the document during this turn
       // (e.g. via `matrix_studio_edit_docx` or another tool) before treating prose as a draft.
       if (await syncFromStore()) return
-      // Word (.docx) documents are updated directly via `matrix_studio_edit_docx`;
+      // Word (.docx) & PPT (.pptx) documents are updated directly via their host tools;
       // never show a manual "写入正文" confirmation banner for the closing summary prose.
-      if (current.format === 'docx') return
+      if (current.format === 'docx' || current.format === 'pptx') return
       // Prose is the ambiguous case: a question and a draft read the same. So it
       // is written on its own only where there is nothing to overwrite — the
       // first draft into an empty document. Anything else is one click away,
@@ -675,28 +718,62 @@ function Workspace({ api, work, onBack, onWork, zh, beforeLeave, renderChat }: P
           })
         }
       }
-      // Immediately sync live tool commits (e.g. `matrix_studio_edit_docx` / `matrix_studio_edit_doc`)
+      // Immediately sync live tool commits (e.g. `matrix_studio_edit_pptx` / `matrix_studio_edit_docx` / `matrix_studio_edit_doc`)
       // as soon as their `tool/result` arrives, without waiting for `turn/end`.
       if (!current.dirty) {
-        let highestAppliedRev = current.current.revision
+        let liveKey: string | undefined
+        const callNames = new Map<string, string>()
+        for (let i = 0; i < entries.length; i++) {
+          const ev = entries[i]?.event
+          if (!ev || ev.type !== 'tool/call') continue
+          if (ev.sessionId !== undefined && ev.sessionId !== sessionId) continue
+          const data = ev.data as { callId?: unknown; toolName?: unknown; name?: unknown } | undefined
+          const name = data?.toolName ?? data?.name
+          if (typeof data?.callId === 'string' && typeof name === 'string') callNames.set(data.callId, name)
+        }
+        const isEditToolName = (n: unknown) => n === 'matrix_studio_edit_doc' || n === 'matrix_studio_edit_docx' || n === 'matrix_studio_edit_pptx' || n === '提出文档编辑'
+        const metaFrom = (raw: unknown): { applied?: unknown; revision?: unknown; workId?: unknown } | undefined => {
+          if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+            return raw as { applied?: unknown; revision?: unknown; workId?: unknown }
+          }
+          return undefined
+        }
         for (let i = entries.length - 1; i >= 0; i--) {
           const ev = entries[i]?.event
-          if (!ev || ev.type !== 'tool/result') continue
+          if (!ev) continue
           if (ev.sessionId !== undefined && ev.sessionId !== sessionId) continue
-          const data = ev.data as { meta?: { applied?: unknown; revision?: unknown; workId?: unknown } } | undefined
-          const meta = data?.meta
-          if (meta?.applied === true && typeof meta.revision === 'number' && meta.revision > highestAppliedRev
-            && (meta.workId === undefined || meta.workId === id)) {
-            highestAppliedRev = meta.revision
-            break
+          if (ev.type === 'tool/result') {
+            const data = ev.data as {
+              callId?: unknown; toolName?: unknown; name?: unknown
+              meta?: unknown; result?: unknown
+              source?: { toolName?: unknown; callId?: unknown }
+              message?: { toolCallId?: unknown; name?: unknown; toolName?: unknown; source?: { toolName?: unknown; callId?: unknown }; result?: unknown }
+              error?: unknown; isError?: unknown; ok?: unknown; success?: unknown
+            } | undefined
+            if (data?.error !== undefined || data?.isError === true || data?.ok === false || data?.success === false) continue
+            const meta = metaFrom(data?.meta) ?? metaFrom(data?.result) ?? metaFrom(data?.message?.result)
+            if (meta?.applied === true && typeof meta.revision === 'number' && meta.revision > current.current.revision
+              && (meta.workId === undefined || meta.workId === id)) {
+              liveKey = `live-applied:${meta.revision}`
+              break
+            }
+            const callId = typeof data?.message?.toolCallId === 'string' ? data.message.toolCallId
+              : typeof data?.message?.source?.callId === 'string' ? data.message.source.callId
+                : typeof data?.source?.callId === 'string' ? data.source.callId
+                  : typeof data?.callId === 'string' ? data.callId : undefined
+            const name = data?.source?.toolName ?? data?.message?.source?.toolName ?? data?.toolName ?? data?.message?.name ?? data?.message?.toolName
+              ?? (callId ? callNames.get(callId) : undefined)
+            if (isEditToolName(name)) {
+              liveKey = `live-tool-result:${typeof ev.seq === 'number' ? ev.seq : i}`
+              break
+            }
           }
         }
-        if (highestAppliedRev > current.current.revision) {
-          const liveKey = `live-applied:${highestAppliedRev}`
-          if (!seenWrites.current.has(liveKey)) {
-            seenWrites.current.add(liveKey)
-            void syncFromStore().catch(fail)
-          }
+        if (liveKey && !seenWrites.current.has(liveKey)) {
+          const keyToRecord = liveKey
+          void syncFromStore().then(() => {
+            seenWrites.current.add(keyToRecord)
+          }).catch(fail)
         }
       }
       const found = latestWrite(entries, sessionId)
@@ -729,7 +806,7 @@ function Workspace({ api, work, onBack, onWork, zh, beforeLeave, renderChat }: P
         // refresh silently with no confirmation banner; the prose is just a summary.
         void (async () => {
           if (await syncFromStore()) return
-          if (current.current.format === 'docx') return
+          if (current.current.format === 'docx' || current.current.format === 'pptx') return
           offerAnswer(found.text, opId,
             t('这条回答没有指明要改哪一段。可以放进正文，或选中文字再说一次。',
               'That answer did not name a passage. Keep it in the document, or select the text and ask again.'))
@@ -1126,7 +1203,7 @@ function Workspace({ api, work, onBack, onWork, zh, beforeLeave, renderChat }: P
               if (title.trim() && title.trim() !== work.title) void api.renameWork(id, title.trim()).then(onWork, fail)
               setTitle(undefined)
             }} />}
-        <span className="ms-doc-format" data-format={doc.format}>{doc.format === 'docx' ? 'DOCX' : 'HTML'}</span>
+        <span className="ms-doc-format" data-format={doc.format}>{doc.format === 'docx' ? 'DOCX' : doc.format === 'pptx' ? 'PPTX' : 'HTML'}</span>
         <span className="ms-doc-status" role="status" data-dirty={draft.dirty ? 'true' : 'false'}>{draft.error ? t('未保存', 'Unsaved') : draft.dirty
           ? t('正在保存…', 'Saving…') : t('已保存', 'Saved')}</span>
       </div>
@@ -1158,6 +1235,53 @@ function Workspace({ api, work, onBack, onWork, zh, beforeLeave, renderChat }: P
                 })
               }, () => setPdfPreview({ revision: doc.revision, status: 'unavailable' }))
             }}>{t('分页预览', 'Pages')}</button>
+          </> : doc.format === 'pptx' ? <>
+            <button role="tab" aria-selected={pane === 'read'} onClick={() => setPane('read')}>{t('协作编辑', 'Edit')}</button>
+            <button role="tab" aria-selected={pane === 'paged'} onClick={() => {
+              setPickMode(false)
+              setPane('paged')
+              if (pptxPreview?.revision === doc.revision && pptxPreview.status !== 'loading') return
+              if (!api.renderPptxPreview) {
+                setPptxPreview({ revision: doc.revision, status: 'unavailable' })
+                return
+              }
+              setPptxPreview({ revision: doc.revision, status: 'loading' })
+              setActiveSlideIdx(0)
+              void api.renderPptxPreview(id, doc.revision).then(res => {
+                if (!res.available) {
+                  setPptxPreview({ revision: doc.revision, status: 'unavailable' })
+                  return
+                }
+                if (res.mode === 'images' && res.slides && res.slides.length > 0) {
+                  const slides = res.slides.map(s => {
+                    const raw = atob(s.pngBase64)
+                    const bytes = new Uint8Array(raw.length)
+                    for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i)
+                    const url = URL.createObjectURL(new Blob([bytes], { type: 'image/png' }))
+                    return { page: s.page, url, width: s.width, height: s.height }
+                  })
+                  setPptxPreview(prev => {
+                    prev?.slides?.forEach(s => URL.revokeObjectURL(s.url))
+                    if (prev?.pdfUrl) URL.revokeObjectURL(prev.pdfUrl)
+                    return { revision: doc.revision, status: 'ready', mode: 'images', slides, missingFonts: res.missingFonts }
+                  })
+                  return
+                }
+                if (res.pdfBase64) {
+                  const raw = atob(res.pdfBase64)
+                  const bytes = new Uint8Array(raw.length)
+                  for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i)
+                  const pdfUrl = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }))
+                  setPptxPreview(prev => {
+                    prev?.slides?.forEach(s => URL.revokeObjectURL(s.url))
+                    if (prev?.pdfUrl) URL.revokeObjectURL(prev.pdfUrl)
+                    return { revision: doc.revision, status: 'ready', mode: 'pdf', pdfUrl, missingFonts: res.missingFonts }
+                  })
+                  return
+                }
+                setPptxPreview({ revision: doc.revision, status: 'unavailable' })
+              }, () => setPptxPreview({ revision: doc.revision, status: 'unavailable' }))
+            }}>{t('幻灯片预览', 'Slides')}</button>
           </> : <>
             {hasInteractive && <button role="tab" aria-selected={pane === 'interactive'} onClick={() => setPane('interactive')}>{t('交互预览', 'Interactive')}</button>}
             <button role="tab" aria-selected={pane === 'read'} onClick={() => setPane('read')}>{t('阅读', 'Read')}</button>
@@ -1187,7 +1311,7 @@ function Workspace({ api, work, onBack, onWork, zh, beforeLeave, renderChat }: P
             <button type="button" disabled={busy || !draft.redo.length} title={t('重做', 'Redo')} aria-label={t('重做', 'Redo')} onClick={() => void restore('redo')}>↷</button>
           </span>
         </>}
-        {doc.format !== 'docx' && (
+        {doc.format !== 'docx' && doc.format !== 'pptx' && (
           <button className="ms-doc-open" disabled={busy} onClick={() => void openBrowser()}
             title={t('在浏览器中打开这一页', 'Open this page in a browser')}>
             <span aria-hidden="true">↗</span><span className="ms-doc-open-label">{t('在浏览器打开', 'Open in browser')}</span>
@@ -1405,7 +1529,74 @@ function Workspace({ api, work, onBack, onWork, zh, beforeLeave, renderChat }: P
                     {' → '}{t('建议', 'Proposed')} <ins>{edit.replacementText || t('删除', 'Delete')}</ins></p>
                 })}
         </aside>}
-        {pane === 'source' && doc.format !== 'docx' && <Source doc={doc} title={work.title} zh={zh} />}
+        {pane === 'source' && doc.format !== 'docx' && doc.format !== 'pptx' && <Source doc={doc} title={work.title} zh={zh} />}
+        {pane === 'paged' && doc.format === 'pptx' && (
+          <div
+            ref={pptxPreviewPaneRef}
+            className="ms-doc-paper-pane ms-pptx-preview"
+            tabIndex={0}
+            style={{ display: 'flex', flexDirection: 'column', gap: 10, padding: 14, outline: 'none', overflow: 'hidden' }}
+            onKeyDown={e => {
+              const count = pptxPreview?.slides?.length ?? 0
+              if (count <= 1) return
+              if (e.key === 'ArrowLeft') { e.preventDefault(); setActiveSlideIdx(i => Math.max(0, i - 1)) }
+              if (e.key === 'ArrowRight') { e.preventDefault(); setActiveSlideIdx(i => Math.min(count - 1, i + 1)) }
+            }}
+          >
+            {pptxPreview?.missingFonts && pptxPreview.missingFonts.length > 0 && (
+              <div className="ms-doc-note" role="status">
+                {t(`以下字体未安装已自动替换：${pptxPreview.missingFonts.join('、')}（导出 .pptx 原字体设置不变）`, `Missing fonts substituted: ${pptxPreview.missingFonts.join(', ')} (original .pptx fonts preserved on export)`)}
+              </div>
+            )}
+            {pptxPreview?.status === 'loading' && <p role="status">{t('正在通过宿主引擎渲染幻灯片预览…', 'Rendering slide preview…')}</p>}
+            {pptxPreview?.status === 'unavailable' && (
+              <div className="ms-doc-note" role="status">
+                {t('当前环境未启用幻灯片渲染引擎（officeKit），请使用「协作编辑」或直接导出 .pptx 查看真实排版。', 'Slide preview is unavailable without officeKit. Continue editing or export .pptx.')}
+              </div>
+            )}
+            {pptxPreview?.status === 'ready' && pptxPreview.mode === 'images' && pptxPreview.slides && pptxPreview.slides.length > 0 && (() => {
+              const list = pptxPreview.slides!
+              const safeIdx = Math.min(activeSlideIdx, list.length - 1)
+              const currentSlide = list[safeIdx]!
+              return (
+                <>
+                  <div style={{ flex: 1, minHeight: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'var(--dsw-alias-bg-layer-2, #f1f5f9)', borderRadius: 10, padding: 12 }}>
+                    <img
+                      src={currentSlide.url}
+                      alt={t(`第 ${currentSlide.page} 页幻灯片`, `Slide ${currentSlide.page}`)}
+                      style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain', borderRadius: 6, boxShadow: '0 8px 28px rgba(15,23,42,.18)', background: '#fff' }}
+                    />
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 12, fontSize: 13 }}>
+                    <button type="button" disabled={safeIdx <= 0} onClick={() => setActiveSlideIdx(i => Math.max(0, i - 1))}>{t('上一页', 'Prev')}</button>
+                    <span role="status">{t(`第 ${safeIdx + 1} / ${list.length} 页`, `Slide ${safeIdx + 1} / ${list.length}`)}</span>
+                    <button type="button" disabled={safeIdx >= list.length - 1} onClick={() => setActiveSlideIdx(i => Math.min(list.length - 1, i + 1))}>{t('下一页', 'Next')}</button>
+                  </div>
+                  <div style={{ display: 'flex', gap: 8, overflowX: 'auto', paddingBottom: 4 }}>
+                    {list.map((s, idx) => (
+                      <button
+                        key={s.page}
+                        type="button"
+                        aria-current={idx === safeIdx ? 'true' : undefined}
+                        onClick={() => setActiveSlideIdx(idx)}
+                        style={{
+                          flex: 'none', padding: 2, borderRadius: 6, background: '#fff',
+                          border: idx === safeIdx ? '2px solid #d24726' : '1px solid var(--ms-line, #e2e8f0)',
+                          cursor: 'pointer',
+                        }}
+                      >
+                        <img src={s.url} alt={`${s.page}`} style={{ display: 'block', width: 96, height: 54, objectFit: 'cover', borderRadius: 4 }} />
+                      </button>
+                    ))}
+                  </div>
+                </>
+              )
+            })()}
+            {pptxPreview?.status === 'ready' && pptxPreview.mode === 'pdf' && pptxPreview.pdfUrl && (
+              <iframe title={t('PPT 分页预览', 'PPT PDF preview')} src={pptxPreview.pdfUrl} style={{ flex: 1, width: '100%', border: 0, borderRadius: 8 }} />
+            )}
+          </div>
+        )}
         {pane === 'paged' && doc.format === 'docx' && (
           <div className="ms-doc-paper-pane" style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: 12 }}>
             {pdfPreview?.missingFonts && pdfPreview.missingFonts.length > 0 && (

@@ -20,7 +20,7 @@ export declare function OpenDocDialog({ t, api, works, onCancel, onOpened }: {
     onCancel: () => void;
     onOpened: (work: Work) => void;
 }): ReactNode;
-export declare function DocList({ t, works, controls, canvas, loading, failed, notice, selectedId, status, statusSource, mirror, onOpen, onCopy, onReload }: {
+export declare function DocList({ t, works, controls, canvas, loading, failed, notice, selectedId, statusSource, mirror, onOpen, onCopy, onReload }: {
     t: Translate;
     works: Work[];
     controls: WorkControls;
@@ -29,7 +29,6 @@ export declare function DocList({ t, works, controls, canvas, loading, failed, n
     failed: boolean;
     notice?: string;
     selectedId?: string;
-    status: (work: Work) => string;
     statusSource?: SessionStatusSource;
     mirror?: MirrorPort;
     onOpen: (id: string) => void;

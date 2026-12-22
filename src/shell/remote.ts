@@ -41,6 +41,15 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
     'studio/uploadDocFileChunk'(handle: string, chunk: string, signal?: AbortSignal): Promise<RemoteResult<string>>
     'studio/importDocxWork'(opId: string, title: string, uploadHandle: string, ext: string, sessionId: string, signal?: AbortSignal): Promise<RemoteResult<{ work: Work; document: DocDocument }>>
     'studio/renderDocxPdf'(workId: string, revision: number, signal?: AbortSignal): Promise<RemoteResult<{ available: boolean; pdfBase64?: string; missingFonts?: string[] }>>
+    'studio/importPptxWork'(opId: string, title: string, uploadHandle: string, ext: string, sessionId: string, signal?: AbortSignal): Promise<RemoteResult<{ work: Work; document: DocDocument }>>
+    'studio/renderPptxPreview'(workId: string, revision: number, signal?: AbortSignal): Promise<RemoteResult<{
+      available: boolean
+      mode?: 'images' | 'pdf'
+      pageCount?: number
+      slides?: { page: number; pngBase64: string; width: number; height: number }[]
+      pdfBase64?: string
+      missingFonts?: string[]
+    }>>
     'studio/readDoc'(workId: string, signal?: AbortSignal): Promise<RemoteResult<DocDocument>>
     'studio/saveDocBlocks'(workId: string, edit: DocEdit, signal?: AbortSignal): Promise<RemoteResult<CommitResult>>
     'studio/saveDocStructure'(workId: string, opId: string, epoch: number, baseDocRevision: number, blocks: DocBlock[], signal?: AbortSignal): Promise<RemoteResult<CommitResult>>
@@ -347,6 +356,33 @@ export const studioRemote: TypertRemoteContribution = {
     ],
     cancellation: { parameter: 'signal' },
     result: identity('dsh-matrix-studio#renderDocxPdfResult'),
+  }, {
+    id: 'dsh-matrix-studio#studio/importPptxWork',
+    service: 'studio',
+    namespace: 'studio',
+    method: 'importPptxWork',
+    invocation: { kind: 'direct' },
+    parameters: [
+      { name: 'opId', wire: 'opId', source: 'json', codec: stringCodec },
+      { name: 'title', wire: 'title', source: 'json', codec: stringCodec },
+      { name: 'uploadHandle', wire: 'uploadHandle', source: 'json', codec: stringCodec },
+      { name: 'ext', wire: 'ext', source: 'json', codec: stringCodec },
+      { name: 'sessionId', wire: 'sessionId', source: 'json', codec: stringCodec },
+    ],
+    cancellation: { parameter: 'signal' },
+    result: identity('dsh-matrix-studio#createDocWorkResult'),
+  }, {
+    id: 'dsh-matrix-studio#studio/renderPptxPreview',
+    service: 'studio',
+    namespace: 'studio',
+    method: 'renderPptxPreview',
+    invocation: { kind: 'direct' },
+    parameters: [
+      { name: 'workId', wire: 'workId', source: 'json', codec: stringCodec },
+      { name: 'revision', wire: 'revision', source: 'json', codec: numberCodec },
+    ],
+    cancellation: { parameter: 'signal' },
+    result: identity('dsh-matrix-studio#renderPptxPreviewResult'),
   }, {
     id: 'dsh-matrix-studio#studio/readDoc',
     service: 'studio',
