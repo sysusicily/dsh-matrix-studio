@@ -258,7 +258,7 @@ export async function documentHtml(
   api: StudioApi,
   doc: DocDocument,
   title: string,
-  options?: { annotate?: boolean },
+  options?: { annotate?: boolean; trusted?: boolean },
 ): Promise<string> {
   if (doc.rawHtml !== undefined && !options?.annotate) return doc.rawHtml
   const assetIds = extractManagedAssets(doc.blocks)
@@ -804,7 +804,139 @@ function syncElementSlot(
   }
 }
 
-function diffContentChildren(curContent: HTMLElement, nextContent: HTMLElement, idoc: Document): void {
+const TRANSIENT_ATTRS_RE = /\sdata-(?:attached|picked)(?:="[^"]*")?/g
+
+function normalizedOuterHtml(el: HTMLElement): string {
+  return el.outerHTML.replace(TRANSIENT_ATTRS_RE, '')
+}
+
+function sameBlockElement(
+  existing: HTMLElement,
+  nextEl: HTMLElement,
+  prevBlockRevs?: ReadonlyMap<string, number>,
+  nextBlockRevs?: ReadonlyMap<string, number>,
+): boolean {
+  const blockId = existing.dataset?.block
+  if (blockId && prevBlockRevs && nextBlockRevs) {
+    const prevRev = prevBlockRevs.get(blockId)
+    const nextRev = nextBlockRevs.get(blockId)
+    if (prevRev !== undefined && prevRev === nextRev && existing.tagName === nextEl.tagName) {
+      return true
+    }
+  }
+  if (existing.outerHTML === nextEl.outerHTML) return true
+  return normalizedOuterHtml(existing) === normalizedOuterHtml(nextEl)
+}
+
+function syncElementAttributes(cur: HTMLElement, next: HTMLElement): void {
+  const nextNames = new Set<string>()
+  for (const attr of Array.from(next.attributes)) {
+    if (attr.name === 'data-attached' || attr.name === 'data-picked') continue
+    nextNames.add(attr.name)
+    if (cur.getAttribute(attr.name) !== attr.value) cur.setAttribute(attr.name, attr.value)
+  }
+  for (const attr of Array.from(cur.attributes)) {
+    if (attr.name === 'data-attached' || attr.name === 'data-picked') continue
+    if (!nextNames.has(attr.name)) cur.removeAttribute(attr.name)
+  }
+}
+
+/** Patch a PPTX `<section class="doc-slide-card">` in place without tearing down unchanged blocks/images. */
+function patchSlideCardInPlace(
+  existing: HTMLElement,
+  nextEl: HTMLElement,
+  idoc: Document,
+  prevBlockRevs?: ReadonlyMap<string, number>,
+  nextBlockRevs?: ReadonlyMap<string, number>,
+): boolean {
+  const curStage = existing.querySelector<HTMLElement>('.doc-slide-stage')
+  const nextStage = nextEl.querySelector<HTMLElement>('.doc-slide-stage')
+  if (!curStage || !nextStage) return false
+
+  syncElementAttributes(existing, nextEl)
+
+  // Update slide number badge textContent in place (so adding/deleting slides never rebuilds untouched slides)
+  const curNum = existing.querySelector<HTMLElement>('.doc-slide-num')
+  const nextNum = nextEl.querySelector<HTMLElement>('.doc-slide-num')
+  if (curNum && nextNum && curNum.textContent !== nextNum.textContent) {
+    curNum.textContent = nextNum.textContent
+  }
+
+  // Sync topbar metadata (e.g. layout badge, bg dot) without disturbing slide stage
+  const curTop = existing.querySelector<HTMLElement>('.doc-slide-topbar')
+  const nextTop = nextEl.querySelector<HTMLElement>('.doc-slide-topbar')
+  if (curTop && nextTop && normalizedOuterHtml(curTop) !== normalizedOuterHtml(nextTop)) {
+    if (curNum && nextNum && curTop.children.length === nextTop.children.length) {
+      for (let i = 0; i < curTop.children.length; i++) {
+        const c = curTop.children[i] as HTMLElement
+        const n = nextTop.children[i] as HTMLElement
+        if (c === curNum) continue
+        if (normalizedOuterHtml(c) !== normalizedOuterHtml(n)) {
+          c.replaceWith(idoc.importNode(n, true))
+        }
+      }
+    } else {
+      curTop.replaceWith(idoc.importNode(nextTop, true))
+    }
+  }
+
+  // Sync stage attributes (background, aspect-ratio, etc.) and diff inner .doc-slide-box / .doc-slide-flow / [data-block]
+  syncElementAttributes(curStage, nextStage)
+  const stageChildKey = (el: HTMLElement, idx: number): string => {
+    if (el.classList.contains('doc-slide-flow')) return 'flow'
+    if (el.dataset?.block) return `blk:${el.dataset.block}`
+    const firstBlock = el.querySelector<HTMLElement>('[data-block]')?.dataset.block
+    if (el.classList.contains('doc-slide-box')) return firstBlock ? `box:${firstBlock}` : `box-idx:${idx}`
+    return `idx:${idx}`
+  }
+  const existingStageChildren = new Map<string, HTMLElement>()
+  Array.from(curStage.children).forEach((child, idx) => {
+    const el = child as HTMLElement
+    existingStageChildren.set(stageChildKey(el, idx), el)
+  })
+  let curStageNode: ChildNode | null = curStage.firstChild
+  Array.from(nextStage.childNodes).forEach((nextChild, idx) => {
+    if (nextChild.nodeType === 1) {
+      const nextElChild = nextChild as HTMLElement
+      const key = stageChildKey(nextElChild, idx)
+      const existingChild = existingStageChildren.get(key)
+      if (existingChild) {
+        existingStageChildren.delete(key)
+        if ((existingChild.classList.contains('doc-slide-box') && nextElChild.classList.contains('doc-slide-box'))
+          || (existingChild.classList.contains('doc-slide-flow') && nextElChild.classList.contains('doc-slide-flow'))) {
+          syncElementAttributes(existingChild, nextElChild)
+          diffContentChildren(existingChild, nextElChild, idoc, prevBlockRevs, nextBlockRevs)
+          if (existingChild === curStageNode) curStageNode = curStageNode.nextSibling
+          else curStage.insertBefore(existingChild, curStageNode)
+          return
+        }
+        if (sameBlockElement(existingChild, nextElChild, prevBlockRevs, nextBlockRevs)) {
+          if (existingChild === curStageNode) curStageNode = curStageNode.nextSibling
+          else curStage.insertBefore(existingChild, curStageNode)
+          return
+        }
+      }
+    }
+    curStage.insertBefore(idoc.importNode(nextChild, true), curStageNode)
+  })
+  while (curStageNode) {
+    const n = curStageNode.nextSibling
+    curStage.removeChild(curStageNode)
+    curStageNode = n
+  }
+
+  // Sync speaker notes footer in place
+  syncElementSlot(existing, '.doc-slide-notes', nextEl, null, idoc)
+  return true
+}
+
+function diffContentChildren(
+  curContent: HTMLElement,
+  nextContent: HTMLElement,
+  idoc: Document,
+  prevBlockRevs?: ReadonlyMap<string, number>,
+  nextBlockRevs?: ReadonlyMap<string, number>,
+): void {
   const existingByKey = new Map<string, HTMLElement>()
   for (const child of Array.from(curContent.children)) {
     const el = child as HTMLElement
@@ -819,17 +951,26 @@ function diffContentChildren(curContent: HTMLElement, nextContent: HTMLElement, 
       const key = nextEl.dataset?.block ?? nextEl.dataset?.slideFrame
       if (key) {
         const existing = existingByKey.get(key)
-        if (existing && existing.outerHTML === nextEl.outerHTML) {
-          existingByKey.delete(key)
-          if (existing === curNode) {
-            curNode = curNode.nextSibling
-          } else {
-            curContent.insertBefore(existing, curNode)
+        if (existing) {
+          if (existing.dataset?.slideFrame && nextEl.dataset?.slideFrame) {
+            if (patchSlideCardInPlace(existing, nextEl, idoc, prevBlockRevs, nextBlockRevs)) {
+              existingByKey.delete(key)
+              if (existing === curNode) curNode = curNode.nextSibling
+              else curContent.insertBefore(existing, curNode)
+              continue
+            }
+          } else if (sameBlockElement(existing, nextEl, prevBlockRevs, nextBlockRevs)) {
+            existingByKey.delete(key)
+            if (existing === curNode) {
+              curNode = curNode.nextSibling
+            } else {
+              curContent.insertBefore(existing, curNode)
+            }
+            continue
           }
-          continue
         }
       }
-      if (curNode && curNode.nodeType === 1 && (curNode as Element).outerHTML === nextEl.outerHTML) {
+      if (curNode && curNode.nodeType === 1 && sameBlockElement(curNode as HTMLElement, nextEl, prevBlockRevs, nextBlockRevs)) {
         curNode = curNode.nextSibling
         continue
       }
@@ -847,7 +988,12 @@ function diffContentChildren(curContent: HTMLElement, nextContent: HTMLElement, 
   }
 }
 
-export function patchIframeDocument(idoc: Document, nextHtml: string): boolean {
+export function patchIframeDocument(
+  idoc: Document,
+  nextHtml: string,
+  prevBlockRevs?: ReadonlyMap<string, number>,
+  nextBlockRevs?: ReadonlyMap<string, number>,
+): boolean {
   if (typeof DOMParser === 'undefined' || !idoc.head || !idoc.body) return false
   const curShell = idoc.querySelector<HTMLElement>('.doc-shell')
   const curSheet = curShell?.querySelector<HTMLElement>('.doc-sheet')
@@ -917,7 +1063,7 @@ export function patchIframeDocument(idoc: Document, nextHtml: string): boolean {
   syncElementSlot(curSheet, ':scope > .doc-doc-title', nextSheet, afterMeta, idoc)
   const afterTitle = curSheet.querySelector(':scope > .doc-doc-title')?.nextSibling ?? afterMeta
   syncElementSlot(curSheet, ':scope > .doc-toc-inline', nextSheet, afterTitle, idoc)
-  diffContentChildren(curContent, nextContent, idoc)
+  diffContentChildren(curContent, nextContent, idoc, prevBlockRevs, nextBlockRevs)
 
   // 5. Restore viewport position so the reader stays anchored without jumping.
   if (win && typeof win.scrollTo === 'function') {
@@ -1113,12 +1259,15 @@ export const DocReader = React.forwardRef<DocReaderHandle, Props>(function DocRe
     },
   }))
 
+  const prevBlockRevsRef = useRef<Map<string, number>>(new Map())
+
   useEffect(() => {
     let alive = true
     const sameWork = loadedWorkIdRef.current === doc.workId
       && stateRef.current !== 'loading'
       && stateRef.current !== 'error'
     if (!sameWork) {
+      prevBlockRevsRef.current = new Map()
       setState('loading')
       setBar(undefined)
       setSameLevel(false)
@@ -1129,7 +1278,8 @@ export const DocReader = React.forwardRef<DocReaderHandle, Props>(function DocRe
       setPickedBlock(undefined)
       setPickedTable(undefined)
     }
-    void documentHtml(api, doc, title, { annotate: true }).then(
+    const nextBlockRevs = new Map(doc.blocks.map(b => [b.id, b.revision]))
+    void documentHtml(api, doc, title, { annotate: true, trusted: true }).then(
       html => {
         if (!alive) return
         const nextHtml = prepareReaderHtml(html, doc, zh)
@@ -1144,7 +1294,8 @@ export const DocReader = React.forwardRef<DocReaderHandle, Props>(function DocRe
           setPickedBlock(undefined)
           setPickedTable(undefined)
           const idoc = frameDoc()
-          if (idoc && patchIframeDocument(idoc, nextHtml)) {
+          if (idoc && patchIframeDocument(idoc, nextHtml, prevBlockRevsRef.current, nextBlockRevs)) {
+            prevBlockRevsRef.current = nextBlockRevs
             bindFrameRef.current()
             return
           }
@@ -1156,11 +1307,13 @@ export const DocReader = React.forwardRef<DocReaderHandle, Props>(function DocRe
           }
         }
         loadedWorkIdRef.current = doc.workId
+        prevBlockRevsRef.current = nextBlockRevs
         setState(nextHtml)
       },
       () => {
         if (!alive) return
         loadedWorkIdRef.current = undefined
+        prevBlockRevsRef.current = new Map()
         setState('error')
       },
     )

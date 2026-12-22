@@ -6,7 +6,7 @@
  * and styles survive byte-for-byte intact.
  */
 import { createHash } from 'node:crypto'
-import { unzipSync, zipSync } from 'fflate'
+import { unzip, unzipSync, zip, zipSync, type Zippable } from 'fflate'
 import { DOMParser, XMLSerializer, type Document as XmlDocument, type Element as XmlElement, type Node as XmlNode } from '@xmldom/xmldom'
 import type { DocxAlign, DocxBlockInput } from '../../shared/docx-proposal.js'
 import {
@@ -160,21 +160,89 @@ function normalizeTextSpaces(xmlDoc: XmlDocument): void {
   }
 }
 
-/**
- * Run the 5 pre-commit OOXML integrity gates before packing:
- * 1. XML well-formedness on core parts
- * 2. Required OPC parts present
- * 3. `word/_rels/document.xml.rels` internal media targets exist in package
- * 4. Unique 8-hex non-zero `w14:paraId` on all paragraphs
- * 5. Size <= 20 MB, no NUL bytes, `xml:space="preserve"` normalized
- */
-export function validateAndPackDocx(parts: Record<string, Uint8Array>): Uint8Array {
+const PRECOMPRESSED_MEDIA_RE = /\.(?:png|jpe?g|webp|gif|mp4|mp3|m4a|zip)$/i
+const ASYNC_ZIP_THRESHOLD = 512 * 1024
+
+function buildZipInput(parts: Record<string, Uint8Array>): { input: Zippable; totalBytes: number } {
+  const input: Zippable = {}
+  let totalBytes = 0
+  for (const [name, data] of Object.entries(parts)) {
+    totalBytes += data.byteLength
+    input[name] = PRECOMPRESSED_MEDIA_RE.test(name) ? [data, { level: 0 }] : [data, { level: 1 }]
+  }
+  return { input, totalBytes }
+}
+
+async function packPartsAsync(parts: Record<string, Uint8Array>): Promise<Uint8Array> {
+  const { input, totalBytes } = buildZipInput(parts)
+  if (totalBytes <= ASYNC_ZIP_THRESHOLD) return zipSync(input)
+  return new Promise<Uint8Array>((resolve, reject) => {
+    zip(input, (err, data) => {
+      if (err) reject(err)
+      else resolve(data)
+    })
+  })
+}
+
+export async function unpackDocxAsync(bytes: Uint8Array): Promise<Record<string, Uint8Array>> {
+  if (!(bytes instanceof Uint8Array) || bytes.length < 4) {
+    throw new DocxError('invalid', '不是有效的 .docx 文件')
+  }
+  if (bytes.length > MAX_DOCX_BYTES) {
+    throw new DocxError('too-large', 'Word 文件超出 20 MB 上限')
+  }
+  if (bytes[0] !== 0x50 || bytes[1] !== 0x4b) {
+    throw new DocxError('invalid', '文件头不是有效的 ZIP/.docx 魔数')
+  }
+  if (bytes.byteLength <= ASYNC_ZIP_THRESHOLD) return unpackDocx(bytes)
+  let parts: Record<string, Uint8Array>
+  try {
+    parts = await new Promise<Record<string, Uint8Array>>((resolve, reject) => {
+      unzip(bytes, (err, data) => {
+        if (err) reject(err)
+        else resolve(data)
+      })
+    })
+  } catch {
+    throw new DocxError('invalid', '无法解压 .docx 归档文件')
+  }
+  let totalUnzipped = 0
+  for (const [name, data] of Object.entries(parts)) {
+    if (name.includes('..') || name.startsWith('/')) {
+      throw new DocxError('unsafe', `归档包含非法路径：${name}`)
+    }
+    totalUnzipped += data.length
+    if (totalUnzipped > MAX_UNZIPPED_BYTES) {
+      throw new DocxError('too-large', '解压体积超出 100 MB 安全上限')
+    }
+  }
+  if (bytes.length > 0 && totalUnzipped / bytes.length > MAX_ZIP_RATIO) {
+    throw new DocxError('unsafe', '检测到异常压缩比（疑似 Zip Bomb）')
+  }
+  for (const required of ['[Content_Types].xml', '_rels/.rels', 'word/document.xml']) {
+    if (!parts[required]) {
+      throw new DocxError('invalid', `缺少必需的 OOXML 部件：${required}`)
+    }
+  }
+  return parts
+}
+
+export interface ValidateDocxOptions {
+  /** Pre-parsed `word/document.xml` DOM to avoid re-parsing after surgical edits. */
+  docXml?: XmlDocument
+  /** When true on an already-validated package, skip re-parsing untouched `[Content_Types].xml` / `_rels/.rels`. */
+  incremental?: boolean
+}
+
+function validateDocxParts(parts: Record<string, Uint8Array>, options?: ValidateDocxOptions): XmlDocument {
   for (const required of ['[Content_Types].xml', '_rels/.rels', 'word/document.xml']) {
     if (!parts[required]) throw new DocxError('invalid', `缺少必需部件：${required}`)
   }
-  parseXmlStrict(decoder.decode(parts['[Content_Types].xml']), '[Content_Types].xml')
-  parseXmlStrict(decoder.decode(parts['_rels/.rels']), '_rels/.rels')
-  const docXml = parseXmlStrict(decoder.decode(parts['word/document.xml']), 'word/document.xml')
+  if (!options?.incremental) {
+    parseXmlStrict(decoder.decode(parts['[Content_Types].xml']), '[Content_Types].xml')
+    parseXmlStrict(decoder.decode(parts['_rels/.rels']), '_rels/.rels')
+  }
+  const docXml = options?.docXml ?? parseXmlStrict(decoder.decode(parts['word/document.xml']), 'word/document.xml')
   getBody(docXml)
   normalizeTextSpaces(docXml)
 
@@ -205,7 +273,31 @@ export function validateAndPackDocx(parts: Record<string, Uint8Array>): Uint8Arr
   }
 
   parts['word/document.xml'] = encoder.encode(serializeXml(docXml))
-  const zipped = zipSync(parts, { level: 6 })
+  return docXml
+}
+
+/**
+ * Run the 5 pre-commit OOXML integrity gates before packing:
+ * 1. XML well-formedness on core parts
+ * 2. Required OPC parts present
+ * 3. `word/_rels/document.xml.rels` internal media targets exist in package
+ * 4. Unique 8-hex non-zero `w14:paraId` on all paragraphs
+ * 5. Size <= 20 MB, no NUL bytes, `xml:space="preserve"` normalized
+ */
+export function validateAndPackDocx(parts: Record<string, Uint8Array>, options?: ValidateDocxOptions): Uint8Array {
+  validateDocxParts(parts, options)
+  const { input } = buildZipInput(parts)
+  const zipped = zipSync(input)
+  if (zipped.length > MAX_DOCX_BYTES) {
+    throw new DocxError('too-large', '打包后的 .docx 超出 20 MB 上限')
+  }
+  return zipped
+}
+
+/** Async variant of `validateAndPackDocx` using non-blocking `fflate.zip` for large archives. */
+export async function validateAndPackDocxAsync(parts: Record<string, Uint8Array>, options?: ValidateDocxOptions): Promise<Uint8Array> {
+  validateDocxParts(parts, options)
+  const zipped = await packPartsAsync(parts)
   if (zipped.length > MAX_DOCX_BYTES) {
     throw new DocxError('too-large', '打包后的 .docx 超出 20 MB 上限')
   }
@@ -340,9 +432,22 @@ export function replaceParagraphText(xmlDoc: XmlDocument, para: XmlElement, repl
   spliceParagraphText(xmlDoc, para, 0, full.length, full, replacement)
 }
 
+/** Build a `paraId -> <w:p>` index map once for O(1) lookup across multi-edit turns. */
+export function indexParagraphsById(xmlDoc: XmlDocument): Map<string, XmlElement> {
+  const map = new Map<string, XmlElement>()
+  const paras = xmlDoc.getElementsByTagNameNS(W_NS, 'p')
+  for (let i = 0; i < paras.length; i++) {
+    const p = paras[i]!
+    const id = getParaId(p)
+    if (id && !map.has(id)) map.set(id, p)
+  }
+  return map
+}
+
 /** Find a `<w:p>` anywhere inside `word/document.xml` by its `w14:paraId`. */
-export function findParagraphById(xmlDoc: XmlDocument, paraId: string): XmlElement | undefined {
+export function findParagraphById(xmlDoc: XmlDocument, paraId: string, index?: ReadonlyMap<string, XmlElement>): XmlElement | undefined {
   const target = paraId.toUpperCase()
+  if (index) return index.get(target)
   const paras = xmlDoc.getElementsByTagNameNS(W_NS, 'p')
   for (let i = 0; i < paras.length; i++) {
     const p = paras[i]!

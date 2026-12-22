@@ -153,7 +153,7 @@ export function createDocxToolDefinition(docs?: DocStore): HostToolDefinition {
       if (!parsed.ok) throw new DocProposalError(parsed.reason)
       if (!docs) return parsed.proposal
       const sessionId = sessionIdFromExec(exec)
-      const outcome = await docs.applyDocxToolEdit(parsed.proposal, sessionId)
+      const outcome = await docs.applyDocxToolEdit(parsed.proposal, sessionId, true)
       if (!outcome.ok) throw new DocProposalError(outcome.reason)
       return {
         ...parsed.proposal,

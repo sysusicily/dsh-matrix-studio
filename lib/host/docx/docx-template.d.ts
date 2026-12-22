@@ -10,6 +10,8 @@ export declare const XML_NS = "http://www.w3.org/XML/1998/namespace";
 export declare const DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
 /** Generate a non-zero 8-hex-digit Word `w14:paraId`. */
 export declare function newParaId(used?: Set<string>): string;
+/** Build in-memory OPC parts for a valid minimal `.docx` with one initial paragraph (no zip). */
+export declare function createBlankDocxParts(initialText?: string): Record<string, Uint8Array>;
 /** Create a valid minimal `.docx` binary with one initial paragraph. */
 export declare function createBlankDocx(initialText?: string): Uint8Array;
 export interface DocxBuildHelpers {

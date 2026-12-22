@@ -6,7 +6,7 @@
  * so every `[data-block]` stays a direct child of `.doc-content`.
  */
 import { createHash } from 'node:crypto'
-import type { Element as XmlElement } from '@xmldom/xmldom'
+import type { Document as XmlDocument, Element as XmlElement } from '@xmldom/xmldom'
 import type { Body, DocAuthor, DocBlock, Leaf, Mark, PptxParaMeta, PptxShapeBox, Run } from '../../shared/doc.js'
 import { validateBody } from '../../shared/doc-sanitize.js'
 import {
@@ -23,6 +23,10 @@ export interface ProjectPptxOptions {
   updatedAt?: string
   previous?: DocBlock[]
   registerImage?: (bytes: Uint8Array, mime: 'image/png' | 'image/jpeg' | 'image/webp') => Promise<string>
+  /** Shared XML DOM cache populated during editing/gating to avoid re-parsing slides. */
+  domCache?: Map<string, XmlDocument>
+  /** When set on local edits with `previous`, only re-project these slideIds and reuse unchanged slides verbatim. */
+  dirtySlideIds?: ReadonlySet<string>
 }
 
 function parseThemeColors(parts: Record<string, Uint8Array>): Map<string, string> {
@@ -283,18 +287,53 @@ function layoutDisplayName(parts: Record<string, Uint8Array>, slidePartPath: str
   return undefined
 }
 
-/** Project `.pptx` bytes into a flat `DocBlock[]` list compatible with `DocReader`. */
-export async function projectPptx(bytes: Uint8Array, options: ProjectPptxOptions = {}): Promise<DocBlock[]> {
-  const parts = unpackPptx(bytes)
+/** Project `.pptx` bytes or already-unpacked `parts` into a flat `DocBlock[]` list compatible with `DocReader`. */
+export async function projectPptx(
+  source: Uint8Array | Record<string, Uint8Array>,
+  options: ProjectPptxOptions = {},
+): Promise<DocBlock[]> {
+  const parts = source instanceof Uint8Array ? unpackPptx(source) : source
   const slides = listSlides(parts)
+  const domCache = options.domCache
+  const dirtySlideIds = options.dirtySlideIds
+
+  // Fast incremental slide-slice reuse when only specific slides were mutated
+  const prevBySlideId = new Map<string, DocBlock[]>()
+  if (dirtySlideIds && options.previous && options.previous.length > 0) {
+    let curId: string | undefined
+    let curSlice: DocBlock[] = []
+    for (const blk of options.previous) {
+      if (blk.kind === 'slide') {
+        if (curId !== undefined) prevBySlideId.set(curId, curSlice)
+        curId = blk.slideId
+        curSlice = [blk]
+      } else if (curId !== undefined) {
+        curSlice.push(blk)
+      }
+    }
+    if (curId !== undefined) prevBySlideId.set(curId, curSlice)
+  }
+
   const themeColors = parseThemeColors(parts)
   const slideSize = parseSlideSize(parts)
   const prevById = new Map((options.previous ?? []).map(b => [b.id, b]))
   const author = options.author ?? 'import'
   const updatedAt = options.updatedAt ?? new Date().toISOString()
-  const rawBlocks: Array<{ id: string; body: Body }> = []
+  const rawBlocks: Array<{ id: string; body: Body; reused?: DocBlock }> = []
   const usedIds = new Set<string>()
   const registeredByMedia = new Map<string, string>()
+  const layoutNameCache = new Map<string, string | undefined>()
+  const cachedLayoutName = (slidePartPath: string, rels: Map<string, { target: string; type: string; external: boolean }>): string | undefined => {
+    for (const rel of rels.values()) {
+      if (rel.external || rel.type !== REL_LAYOUT) continue
+      const layoutPath = resolvePartTarget(slidePartPath, rel.target)
+      if (layoutNameCache.has(layoutPath)) return layoutNameCache.get(layoutPath)
+      const name = layoutDisplayName(parts, slidePartPath, rels)
+      layoutNameCache.set(layoutPath, name)
+      return name
+    }
+    return undefined
+  }
   const uniqueId = (base: string): string => {
     let id = base
     let n = 2
@@ -304,11 +343,23 @@ export async function projectPptx(bytes: Uint8Array, options: ProjectPptxOptions
   }
 
   for (const slide of slides) {
+    if (dirtySlideIds && !dirtySlideIds.has(slide.slideId)) {
+      const prevSlice = prevBySlideId.get(slide.slideId)
+      const header = prevSlice?.[0]
+      if (prevSlice && header?.kind === 'slide' && header.index === slide.index) {
+        for (const blk of prevSlice) {
+          usedIds.add(blk.id)
+          const { id, revision: _r, author: _a, updatedAt: _u, ...body } = blk
+          rawBlocks.push({ id, body: body as Body, reused: blk })
+        }
+        continue
+      }
+    }
     const rawSlide = parts[slide.partPath]
     if (!rawSlide) continue
-    const slideDoc = parseXmlStrict(dec.decode(rawSlide), slide.partPath)
+    const slideDoc = domCache?.get(slide.partPath) ?? parseXmlStrict(dec.decode(rawSlide), slide.partPath)
     const rels = slideRelsEntries(parts, slide.partPath)
-    const layout = layoutDisplayName(parts, slide.partPath, rels)
+    const layout = cachedLayoutName(slide.partPath, rels)
     const bg = resolveSlideBgHex(slideDoc, themeColors)
     const notes = readSlideNotes(parts, slide.partPath)
 
@@ -528,12 +579,13 @@ export async function projectPptx(bytes: Uint8Array, options: ProjectPptxOptions
     })
   }
 
-  return rawBlocks.map(({ id, body }) => {
+  return rawBlocks.map(({ id, body, reused }) => {
+    if (reused) return reused
     const clean = validateBody(body)
     const prev = prevById.get(id)
     if (prev) {
       const { id: _i, revision: _r, author: _a, updatedAt: _u, ...prevBody } = prev
-      if (JSON.stringify(validateBody(prevBody)) === JSON.stringify(clean)) {
+      if (JSON.stringify(prevBody) === JSON.stringify(clean)) {
         return prev
       }
     }

@@ -594,8 +594,8 @@ const THEME_XML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>`
   + `</a:fmtScheme>`
   + `</a:themeElements></a:theme>`
 
-/** Create a complete, valid 16:9 Chinese widescreen `.pptx` package in memory. */
-export function createBlankPptx(title?: string, theme: PptxTheme = 'business'): Uint8Array {
+/** Build all in-memory OPC parts for a 16:9 Chinese widescreen `.pptx` package without zipping. */
+export function createBlankPptxParts(title?: string, theme: PptxTheme = 'business'): Record<string, Uint8Array> {
   const slide1 = buildSlideXml({
     layout: 'title',
     title: title?.trim() || '未命名演示文稿',
@@ -691,5 +691,10 @@ export function createBlankPptx(title?: string, theme: PptxTheme = 'business'): 
     files[`ppt/slideLayouts/slideLayout${l.idx}.xml`] = enc.encode(slideLayoutXml(l.name, l.type))
     files[`ppt/slideLayouts/_rels/slideLayout${l.idx}.xml.rels`] = enc.encode(LAYOUT_REL_XML)
   }
-  return zipSync(files, { level: 6 })
+  return files
+}
+
+/** Create a complete, valid 16:9 Chinese widescreen `.pptx` package in memory. */
+export function createBlankPptx(title?: string, theme: PptxTheme = 'business'): Uint8Array {
+  return zipSync(createBlankPptxParts(title, theme), { level: 1 })
 }

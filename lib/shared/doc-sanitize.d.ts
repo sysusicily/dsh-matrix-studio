@@ -10,6 +10,7 @@ type AssetUrl = (id: string) => string;
 export declare function renderBody(body: Body, assetUrl?: AssetUrl): string;
 export declare function renderDocument(doc: DocDocument, title: string, assetUrl?: AssetUrl, options?: {
     annotate?: boolean;
+    trusted?: boolean;
 }): string;
 /**
  * Assert that one HTML string is a single element this package may store.

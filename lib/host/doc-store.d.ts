@@ -10,7 +10,24 @@ export declare class DocStore {
     private readonly pendingTurns;
     /** Latest active frozen turn per session, so tool calls do not need to echo requestId. */
     private readonly activeTurns;
+    /** In-process sessionId -> workId index so turns & multi-step tool calls avoid scanning worksDir. */
+    private readonly sessionToWorkId;
+    /** Bounded LRU cache of latest HEAD + DocDocument, validated by HEAD.json mtime/size. */
+    private readonly docCache;
+    /** Bounded LRU cache of unpacked binary OOXML parts for hot documents. */
+    private readonly partsCache;
+    private partsCacheBytes;
     constructor(worksDir: string | undefined, readWork: (dir: string, id: string) => Promise<Work>);
+    private putDocCache;
+    private putPartsCache;
+    private getPartsCache;
+    private evictCaches;
+    /** Expose cache metrics for unit tests & diagnostics. */
+    cacheStats(): {
+        docCacheSize: number;
+        partsCacheSize: number;
+        partsCacheBytes: number;
+    };
     private get works();
     private get root();
     private dir;
@@ -18,6 +35,11 @@ export declare class DocStore {
     private workFile;
     private version;
     private exclusive;
+    /** Lock-free snapshot read on immutable atomic-renamed files (retries once on transient ENOENT). */
+    private readOnly;
+    private isDocCacheFresh;
+    private recordDocCache;
+    private readHeadAndLatest;
     private access;
     private head;
     private publish;
@@ -99,7 +121,7 @@ export declare class DocStore {
      * Executes replace/insert/delete/style/document directly on the `.docx` XML DOM,
      * runs all 5 pre-commit OOXML integrity gates, and commits atomically (`author: 'agent'`).
      */
-    applyDocxToolEdit(input: DocxProposal, sessionId?: string): Promise<{
+    applyDocxToolEdit(input: DocxProposal, sessionId?: string, preParsed?: boolean): Promise<{
         ok: true;
         workId: string;
         revision: number;
@@ -114,7 +136,7 @@ export declare class DocStore {
      * update_slide / replace / style directly on the `.pptx` package DOM, runs all
      * 6 OPC/XML integrity gates, and commits atomically (`author: 'agent'`).
      */
-    applyPptxToolEdit(input: PptxProposal, sessionId?: string): Promise<{
+    applyPptxToolEdit(input: PptxProposal, sessionId?: string, preParsed?: boolean): Promise<{
         ok: true;
         workId: string;
         revision: number;

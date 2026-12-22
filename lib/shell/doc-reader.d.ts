@@ -45,6 +45,7 @@ export declare function clearDocThumbnailCache(): void;
 /** Render the whole standalone page, with stored images inlined. */
 export declare function documentHtml(api: StudioApi, doc: DocDocument, title: string, options?: {
     annotate?: boolean;
+    trusted?: boolean;
 }): Promise<string>;
 export declare function prepareInteractiveHtml(rawHtml: string, nonce?: string): string;
 export interface DocInteractivePreviewHandle {
@@ -73,7 +74,7 @@ export declare const DocInteractivePreview: React.ForwardRefExoticComponent<{
  * The blob URL is kept alive long enough for the new tab to load it.
  */
 export declare function openDocument(html: string): void;
-export declare function patchIframeDocument(idoc: Document, nextHtml: string): boolean;
+export declare function patchIframeDocument(idoc: Document, nextHtml: string, prevBlockRevs?: ReadonlyMap<string, number>, nextBlockRevs?: ReadonlyMap<string, number>): boolean;
 export declare const DocReader: React.ForwardRefExoticComponent<Props & React.RefAttributes<DocReaderHandle>>;
 export {};
 //# sourceMappingURL=doc-reader.d.ts.map

@@ -18,6 +18,13 @@ export declare function getParaId(el: XmlElement): string | undefined;
 /** Ensure `xmlns:w14` is declared and every `<w:p>` has a unique 8-hex `w14:paraId`. */
 export declare function ensureParaIds(xmlDoc: XmlDocument): Set<string>;
 export declare function getBody(xmlDoc: XmlDocument): XmlElement;
+export declare function unpackDocxAsync(bytes: Uint8Array): Promise<Record<string, Uint8Array>>;
+export interface ValidateDocxOptions {
+    /** Pre-parsed `word/document.xml` DOM to avoid re-parsing after surgical edits. */
+    docXml?: XmlDocument;
+    /** When true on an already-validated package, skip re-parsing untouched `[Content_Types].xml` / `_rels/.rels`. */
+    incremental?: boolean;
+}
 /**
  * Run the 5 pre-commit OOXML integrity gates before packing:
  * 1. XML well-formedness on core parts
@@ -26,7 +33,9 @@ export declare function getBody(xmlDoc: XmlDocument): XmlElement;
  * 4. Unique 8-hex non-zero `w14:paraId` on all paragraphs
  * 5. Size <= 20 MB, no NUL bytes, `xml:space="preserve"` normalized
  */
-export declare function validateAndPackDocx(parts: Record<string, Uint8Array>): Uint8Array;
+export declare function validateAndPackDocx(parts: Record<string, Uint8Array>, options?: ValidateDocxOptions): Uint8Array;
+/** Async variant of `validateAndPackDocx` using non-blocking `fflate.zip` for large archives. */
+export declare function validateAndPackDocxAsync(parts: Record<string, Uint8Array>, options?: ValidateDocxOptions): Promise<Uint8Array>;
 /** Extract visible flat text of a `<w:p>` (matching projection offsets: `<w:br/>` -> `\n`, `<w:tab/>` -> `\t`). */
 export declare function paragraphFlatText(para: XmlElement): string;
 /**
@@ -37,8 +46,10 @@ export declare function paragraphFlatText(para: XmlElement): string;
 export declare function spliceParagraphText(xmlDoc: XmlDocument, para: XmlElement, start: number, end: number, expectedQuote: string, replacement: string): void;
 /** Replace the entire visible text of a paragraph while keeping its `<w:pPr>` and first run's `<w:rPr>`. */
 export declare function replaceParagraphText(xmlDoc: XmlDocument, para: XmlElement, replacement: string): void;
+/** Build a `paraId -> <w:p>` index map once for O(1) lookup across multi-edit turns. */
+export declare function indexParagraphsById(xmlDoc: XmlDocument): Map<string, XmlElement>;
 /** Find a `<w:p>` anywhere inside `word/document.xml` by its `w14:paraId`. */
-export declare function findParagraphById(xmlDoc: XmlDocument, paraId: string): XmlElement | undefined;
+export declare function findParagraphById(xmlDoc: XmlDocument, paraId: string, index?: ReadonlyMap<string, XmlElement>): XmlElement | undefined;
 /** Deterministic table ID derived from its first cell's `w14:paraId`. */
 export declare function tableBlockId(tbl: XmlElement, fallbackIndex: number): string;
 export declare function findTableById(xmlDoc: XmlDocument, tblId: string): XmlElement | undefined;

@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { access, mkdir, open, readFile, readdir, rename, rm } from 'node:fs/promises'
+import { access, mkdir, open, readFile, readdir, rename, rm, stat } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { isDeepStrictEqual } from 'node:util'
@@ -22,22 +22,22 @@ import { hasInteractiveScript, prepareImportedHtml } from '../shared/doc-import.
 import { inspectRawHtmlSlice } from '../shared/doc-raw.js'
 import { assertWorkId, newWork, parseWork, withDocFormat, withSession, withTitle, WorkStoreError, type Work, type WorkFileError } from '../shared/work.js'
 import { DocAssets } from './doc-assets.js'
-import { createBlankDocx, DOCX_MIME, newParaId } from './docx/docx-template.js'
+import { createBlankDocx, createBlankDocxParts, DOCX_MIME, newParaId } from './docx/docx-template.js'
 import {
-  applyStyleToParagraph, applyStyleToTableCells, DocxError, ensureParaIds, findParagraphById, findTableById, insertBlocksInBody,
-  paragraphFlatText, parseXmlStrict, replaceBodyWithBlocks, replaceImageInParagraph, replaceParagraphText, serializeXml,
-  spliceParagraphText, unpackDocx, updateTableCells, validateAndPackDocx,
+  applyStyleToParagraph, applyStyleToTableCells, DocxError, ensureParaIds, findParagraphById, findTableById, indexParagraphsById,
+  insertBlocksInBody, paragraphFlatText, parseXmlStrict, replaceBodyWithBlocks, replaceImageInParagraph, replaceParagraphText, serializeXml,
+  spliceParagraphText, unpackDocx, unpackDocxAsync, updateTableCells, validateAndPackDocx, validateAndPackDocxAsync,
 } from './docx/docx-ooxml.js'
 import { projectDocx } from './docx/docx-project.js'
-import { buildSlideXml, createBlankPptx, layoutIndexFor } from './pptx/pptx-template.js'
+import { buildSlideXml, createBlankPptx, createBlankPptxParts, layoutIndexFor } from './pptx/pptx-template.js'
 import {
-  A_NS, addSlideToDeck, applyStyleToPptxParagraph, applyStyleToPptxShape, applyStyleToPptxTableCells,
+  A_NS, addSlidesBatchToDeck, addSlideToDeck, applyStyleToPptxParagraph, applyStyleToPptxShape, applyStyleToPptxTableCells,
   deleteSlideFromDeck, directChildren as pptxChildren, duplicateSlideInDeck, findPicByShapeId,
   findShapeById, findTableByShapeId, firstDirectChild as pptxFirstChild, getShapeParagraphs, listSlides,
-  P_NS, parseXmlStrict as parsePptxXml, PptxError, registerPptxImage, reorderSlidesInDeck,
+  P_NS, parseXmlStrict as parsePptxXml, PptxError, registerPptxImage, relsPathFor, reorderSlidesInDeck,
   drawingParagraphFlatText, replaceDrawingParagraphText, replacePptxImage, serializeXml as serializePptxXml,
-  setSlideBackground, setSlideNotes, spliceDrawingParagraphText, unpackPptx, updatePptxTableCells,
-  validateAndPackPptx,
+  setSlideBackground, setSlideNotes, spliceDrawingParagraphText, unpackPptx, unpackPptxAsync, updatePptxTableCells,
+  validateAndPackPptx, validateAndPackPptxAsync,
 } from './pptx/pptx-ooxml.js'
 import { projectPptx } from './pptx/pptx-project.js'
 
@@ -82,7 +82,7 @@ async function exists(file: string) {
   }
 }
 
-async function atomic(file: string, data: string | Uint8Array) {
+async function atomicNoDirSync(file: string, data: string | Uint8Array) {
   const dir = dirname(file)
   await mkdir(dir, { recursive: true })
   const tmp = join(dir, `.${randomUUID()}.tmp`)
@@ -93,11 +93,19 @@ async function atomic(file: string, data: string | Uint8Array) {
       await handle.sync()
     } finally { await handle.close() }
     await rename(tmp, file)
-    if (process.platform !== 'win32') {
-      const directory = await open(dir, 'r')
-      try { await directory.sync() } finally { await directory.close() }
-    }
   } finally { await rm(tmp, { force: true }) }
+}
+
+async function syncDir(dir: string) {
+  if (process.platform !== 'win32') {
+    const directory = await open(dir, 'r')
+    try { await directory.sync() } finally { await directory.close() }
+  }
+}
+
+async function atomic(file: string, data: string | Uint8Array) {
+  await atomicNoDirSync(file, data)
+  await syncDir(dirname(file))
 }
 
 // A separate OS-backed lock per work, outside the tree removed on deletion.
@@ -271,17 +279,96 @@ function editBlocks(doc: DocDocument, changes: DocEdit['changes'], author: DocAu
   return [...index.values()]
 }
 
+interface CachedDocEntry {
+  mtimeMs: number
+  size: number
+  versionMtimeMs: number
+  versionSize: number
+  head: Head
+  doc: DocDocument
+}
+
+interface CachedPartsEntry {
+  revision: number
+  format: 'docx' | 'pptx'
+  bytes: number
+  parts: Record<string, Uint8Array>
+}
+
+const MAX_DOC_CACHE = 32
+const MAX_PARTS_CACHE_DOCS = 3
+const MAX_PARTS_CACHE_BYTES = 64 * 1024 * 1024
+
 export class DocStore {
   private readonly turns = new Map<string, Turn>()
   /** Latest unconsumed selection turn per session, injected silently by pre-step. */
   private readonly pendingTurns = new Map<string, string>()
   /** Latest active frozen turn per session, so tool calls do not need to echo requestId. */
   private readonly activeTurns = new Map<string, string>()
+  /** In-process sessionId -> workId index so turns & multi-step tool calls avoid scanning worksDir. */
+  private readonly sessionToWorkId = new Map<string, string>()
+  /** Bounded LRU cache of latest HEAD + DocDocument, validated by HEAD.json mtime/size. */
+  private readonly docCache = new Map<string, CachedDocEntry>()
+  /** Bounded LRU cache of unpacked binary OOXML parts for hot documents. */
+  private readonly partsCache = new Map<string, CachedPartsEntry>()
+  private partsCacheBytes = 0
 
   constructor(
     private readonly worksDir: string | undefined,
     private readonly readWork: (dir: string, id: string) => Promise<Work>,
   ) {}
+
+  private putDocCache(id: string, entry: CachedDocEntry) {
+    this.docCache.delete(id)
+    if (this.docCache.size >= MAX_DOC_CACHE) {
+      const oldest = this.docCache.keys().next().value
+      if (oldest !== undefined) this.docCache.delete(oldest)
+    }
+    this.docCache.set(id, entry)
+  }
+
+  private putPartsCache(id: string, revision: number, format: 'docx' | 'pptx', parts: Record<string, Uint8Array>) {
+    let total = 0
+    for (const buf of Object.values(parts)) total += buf.byteLength
+    const existing = this.partsCache.get(id)
+    if (existing) {
+      this.partsCacheBytes -= existing.bytes
+      this.partsCache.delete(id)
+    }
+    if (total > MAX_PARTS_CACHE_BYTES) return
+    while (this.partsCache.size >= MAX_PARTS_CACHE_DOCS || this.partsCacheBytes + total > MAX_PARTS_CACHE_BYTES) {
+      const oldest = this.partsCache.keys().next().value
+      if (oldest === undefined) break
+      const evicted = this.partsCache.get(oldest)
+      if (evicted) this.partsCacheBytes -= evicted.bytes
+      this.partsCache.delete(oldest)
+    }
+    this.partsCache.set(id, { revision, format, bytes: total, parts: { ...parts } })
+    this.partsCacheBytes += total
+  }
+
+  private getPartsCache(id: string, revision: number, format: 'docx' | 'pptx'): Record<string, Uint8Array> | undefined {
+    const hit = this.partsCache.get(id)
+    if (!hit || hit.revision !== revision || hit.format !== format) return undefined
+    // Refresh LRU position and return shallow copy so callers can mutate keys safely
+    this.partsCache.delete(id)
+    this.partsCache.set(id, hit)
+    return { ...hit.parts }
+  }
+
+  private evictCaches(id: string) {
+    this.docCache.delete(id)
+    const hit = this.partsCache.get(id)
+    if (hit) {
+      this.partsCacheBytes -= hit.bytes
+      this.partsCache.delete(id)
+    }
+  }
+
+  /** Expose cache metrics for unit tests & diagnostics. */
+  cacheStats() {
+    return { docCacheSize: this.docCache.size, partsCacheSize: this.partsCache.size, partsCacheBytes: this.partsCacheBytes }
+  }
 
   private get works() {
     if (!this.worksDir) throw new WorkStoreError('no-profile')
@@ -303,6 +390,80 @@ export class DocStore {
       check(typeof id === 'string')
       return await locked(join(root, '.locks', assertWorkId(id)), run)
     } catch (error) { throw failure(error) }
+  }
+
+  /** Lock-free snapshot read on immutable atomic-renamed files (retries once on transient ENOENT). */
+  private async readOnly<T>(id: string, run: (work: Work) => Promise<T>): Promise<T> {
+    const works = this.works
+    try {
+      check(typeof id === 'string')
+      const workId = assertWorkId(id)
+      const attempt = async () => {
+        const work = await this.readWork(works, workId)
+        check(work.channel === 'doc' && !work.blocks.length)
+        return run(work)
+      }
+      try {
+        return await attempt()
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') {
+          return await attempt()
+        }
+        throw err
+      }
+    } catch (error) { throw failure(error) }
+  }
+
+  private async isDocCacheFresh(id: string, cached: CachedDocEntry): Promise<boolean> {
+    const headPath = join(this.dir(id), 'HEAD.json')
+    const latestEntry = cached.head.history[cached.head.revision - 1]
+    if (!latestEntry) return false
+    const verPath = `${this.version(id, latestEntry)}.json`
+    const [headInfo, verInfo] = await Promise.all([
+      stat(headPath).catch(() => undefined),
+      stat(verPath).catch(() => undefined),
+    ])
+    return Boolean(
+      headInfo && verInfo
+      && cached.mtimeMs === headInfo.mtimeMs && cached.size === headInfo.size
+      && cached.versionMtimeMs === verInfo.mtimeMs && cached.versionSize === verInfo.size,
+    )
+  }
+
+  private async recordDocCache(id: string, head: Head, doc: DocDocument): Promise<void> {
+    const headPath = join(this.dir(id), 'HEAD.json')
+    const latestEntry = head.history[head.revision - 1]
+    if (!latestEntry) { this.docCache.delete(id); return }
+    const verPath = `${this.version(id, latestEntry)}.json`
+    const [headInfo, verInfo] = await Promise.all([
+      stat(headPath).catch(() => undefined),
+      stat(verPath).catch(() => undefined),
+    ])
+    if (headInfo && verInfo) {
+      this.putDocCache(id, {
+        mtimeMs: headInfo.mtimeMs,
+        size: headInfo.size,
+        versionMtimeMs: verInfo.mtimeMs,
+        versionSize: verInfo.size,
+        head: structuredClone(head),
+        doc,
+      })
+    } else {
+      this.docCache.delete(id)
+    }
+  }
+
+  private async readHeadAndLatest(work: Work): Promise<{ head: Head; doc: DocDocument }> {
+    const cached = this.docCache.get(work.id)
+    if (cached && await this.isDocCacheFresh(work.id, cached)) {
+      this.docCache.delete(work.id)
+      this.docCache.set(work.id, cached)
+      return { head: cached.head, doc: cached.doc }
+    }
+    const head = await this.head(work.id)
+    const doc = await this.snapshot(work, head)
+    await this.recordDocCache(work.id, head, doc)
+    return { head, doc }
   }
 
   private async access<T>(id: string, run: (work: Work) => Promise<T>) {
@@ -355,7 +516,6 @@ export class DocStore {
         rawHtml = data.rawHtml ?? undefined
       }
     }
-    validateBlocks(blocks)
     if (rawHtml !== undefined) check(typeof rawHtml === 'string' && fits(rawHtml, DOC_BYTES), 'io-error')
     const format: DocFormat = head.format ?? 'html'
     const doc: DocDocument = {
@@ -414,8 +574,9 @@ export class DocStore {
     author: DocAuthor,
     old?: DocDocument,
     docxBytes?: Uint8Array,
+    trustedBlocks = false,
   ) {
-    validateBlocks(doc.blocks)
+    if (!trustedBlocks) validateBlocks(doc.blocks)
     const isBinary = doc.format === 'docx' || doc.format === 'pptx'
     const binExt = doc.format === 'pptx' ? 'pptx' : 'docx'
     const html = isBinary ? undefined : await this.project(doc, work.title)
@@ -436,14 +597,19 @@ export class DocStore {
     const text = JSON.stringify(data)
     const hash = digest(text)
     const file = this.version(work.id, op)
-    await atomic(`${file}.json`, text)
     if (isBinary) {
       check(docxBytes instanceof Uint8Array && docxBytes.length > 0, 'io-error')
-      await atomic(`${file}.${binExt}`, docxBytes)
-      check(digest(await readFile(`${file}.json`, 'utf8')) === hash && await exists(`${file}.${binExt}`), 'io-error')
+      await Promise.all([
+        atomicNoDirSync(`${file}.json`, text),
+        atomicNoDirSync(`${file}.${binExt}`, docxBytes),
+      ])
+      await syncDir(dirname(file))
     } else {
-      await atomic(`${file}.html`, html!)
-      check(digest(await readFile(`${file}.json`, 'utf8')) === hash && await readFile(`${file}.html`, 'utf8') === html, 'io-error')
+      await Promise.all([
+        atomicNoDirSync(`${file}.json`, text),
+        atomicNoDirSync(`${file}.html`, html!),
+      ])
+      await syncDir(dirname(file))
     }
     head.history.push({ ...summary, full, hash })
     const assets = new Set(head.assets)
@@ -458,6 +624,7 @@ export class DocStore {
       head.retired = [...retired]
     } else head.retired = []
     await this.publish(head)
+    await this.recordDocCache(work.id, head, doc)
   }
 
   async listDocFormats() {
@@ -666,6 +833,7 @@ export class DocStore {
       await this.append(work, head, document, { opId, requestHash, revision: 1 }, from ? origin : 'create', author, undefined, docxBytes)
       work.updatedAt = updatedAt
       await atomic(this.workFile(id), JSON.stringify(work))
+      if (work.sessionId) this.sessionToWorkId.set(work.sessionId, id)
       await rm(intent, { force: true })
       return { work, document }
     })
@@ -706,7 +874,11 @@ export class DocStore {
       const next = parseWork(update(work))
       check(next.channel === 'doc' && next.id === id && !next.blocks.length)
       await atomic(this.workFile(id), JSON.stringify(next))
-      if (work.sessionId !== next.sessionId) this.invalidate(id)
+      if (work.sessionId !== next.sessionId) {
+        if (work.sessionId && this.sessionToWorkId.get(work.sessionId) === id) this.sessionToWorkId.delete(work.sessionId)
+        if (next.sessionId) this.sessionToWorkId.set(next.sessionId, id)
+        this.invalidate(id)
+      }
       return next
     })
   }
@@ -722,6 +894,10 @@ export class DocStore {
 
   private async finishRemoval(id: string) {
     this.invalidate(id)
+    this.evictCaches(id)
+    for (const [sid, wid] of this.sessionToWorkId) {
+      if (wid === id) this.sessionToWorkId.delete(sid)
+    }
     await atomic(join(this.root, '.deleted', id), '')
     await rm(this.dir(id), { force: true, recursive: true })
     await rm(join(this.root, '.deleting', id), { force: true })
@@ -730,12 +906,22 @@ export class DocStore {
   async readDoc(id: string): Promise<DocDocument>
   async readDoc(id: string, knownRevision: number): Promise<DocDocument | { unchanged: true; revision: number }>
   async readDoc(id: string, knownRevision?: number): Promise<DocDocument | { unchanged: true; revision: number }> {
-    return this.access(id, async work => {
+    return this.readOnly(id, async work => {
+      const cached = this.docCache.get(id)
+      if (cached && await this.isDocCacheFresh(id, cached)) {
+        this.docCache.delete(id)
+        this.docCache.set(id, cached)
+        if (knownRevision !== undefined && knownRevision > 0 && cached.head.revision === knownRevision) {
+          return { unchanged: true as const, revision: cached.head.revision }
+        }
+        return cached.doc
+      }
       const head = await this.head(id)
       if (knownRevision !== undefined && knownRevision > 0 && head.revision === knownRevision) {
         return { unchanged: true as const, revision: head.revision }
       }
       const doc = await this.snapshot(work, head)
+      await this.recordDocCache(id, head, doc)
       if (doc.updatedAt !== work.updatedAt) await this.touch(work, doc)
       return doc
     })
@@ -747,7 +933,7 @@ export class DocStore {
   }
 
   async listDocVersions(id: string, cursor?: number): Promise<DocVersion[]> {
-    return this.access(id, async () => {
+    return this.readOnly(id, async () => {
       const head = await this.head(id)
       check(cursor === undefined || positive(cursor))
       const end = cursor === undefined ? head.revision : Math.min(cursor - 1, head.revision)
@@ -757,11 +943,11 @@ export class DocStore {
   }
 
   async getDocVersion(id: string, revision: number) {
-    return this.access(id, async work => this.snapshot(work, await this.head(id), revision))
+    return this.readOnly(id, async work => this.snapshot(work, await this.head(id), revision))
   }
 
   async readDocxBytes(id: string, revision?: number): Promise<{ bytes: Uint8Array; revision: number; title: string }> {
-    return this.access(id, async work => {
+    return this.readOnly(id, async work => {
       const head = await this.head(id)
       check(head.format === 'docx', 'invalid')
       const targetRev = revision ?? head.revision
@@ -773,7 +959,7 @@ export class DocStore {
   }
 
   async readPptxBytes(id: string, revision?: number): Promise<{ bytes: Uint8Array; revision: number; title: string }> {
-    return this.access(id, async work => {
+    return this.readOnly(id, async work => {
       const head = await this.head(id)
       check(head.format === 'pptx', 'invalid')
       const targetRev = revision ?? head.revision
@@ -821,7 +1007,7 @@ export class DocStore {
     source: string,
     payload: unknown,
     change: Change,
-    options: { requestId?: string; author?: DocAuthor; reset?: boolean; rawHtml?: () => string | undefined; docxBytes?: () => Uint8Array | undefined } = {},
+    options: { requestId?: string; author?: DocAuthor; reset?: boolean; rawHtml?: () => string | undefined; docxBytes?: () => Uint8Array | undefined; nextParts?: () => Record<string, Uint8Array> | undefined } = {},
   ): Promise<CommitResult> {
     const { requestId } = options
     // An answer is written from a conversation window that always holds the
@@ -850,14 +1036,16 @@ export class DocStore {
         // every anchor held against the old words is void. A localized write keeps
         // the epoch, which is what lets a stale suggestion stay comparable.
         const reset = options.reset === true || source === 'restore' || source === 'document'
-        const blocksSame = reset
-          ? isDeepStrictEqual(blocks.map(content), old.blocks.map(content))
-          : isDeepStrictEqual(blocks, old.blocks)
         const nextRawHtml = options.rawHtml ? options.rawHtml() : undefined
         const nextDocx = options.docxBytes ? options.docxBytes() : undefined
         const same = nextDocx !== undefined
           ? false
-          : (options.rawHtml ? (blocksSame && nextRawHtml === old.rawHtml) : blocksSame)
+          : (() => {
+            const blocksSame = reset
+              ? isDeepStrictEqual(blocks.map(content), old.blocks.map(content))
+              : isDeepStrictEqual(blocks, old.blocks)
+            return options.rawHtml ? (blocksSame && nextRawHtml === old.rawHtml) : blocksSame
+          })()
         const revision = same ? old.revision : old.revision + 1
         const op = { opId, requestHash, revision }
         let document = old
@@ -875,8 +1063,14 @@ export class DocStore {
             ...(nextRawHtml !== undefined && { rawHtml: nextRawHtml }),
           }
           const author = options.author ?? (requestId ? 'agent' : 'human')
-          await this.append(work, head, document, op, source, author, old, nextDocx)
+          await this.append(work, head, document, op, source, author, old, nextDocx, nextDocx !== undefined)
           await this.touch(work, document)
+          const updatedParts = options.nextParts ? options.nextParts() : undefined
+          if (updatedParts && (document.format === 'docx' || document.format === 'pptx')) {
+            this.putPartsCache(id, document.revision, document.format, updatedParts)
+          } else if (document.format === 'docx' || document.format === 'pptx') {
+            this.partsCache.delete(id)
+          }
           if (reset) this.invalidate(id)
         }
         if (requestId) this.consume(requestId)
@@ -929,9 +1123,8 @@ export class DocStore {
             }
           }
         }
-        parts['word/document.xml'] = new TextEncoder().encode(serializeXml(xmlDoc))
-        nextDocxBytes = validateAndPackDocx(parts)
-        return projectDocx(nextDocxBytes, { author: 'human', updatedAt: new Date().toISOString(), previous: doc.blocks })
+        nextDocxBytes = await validateAndPackDocxAsync(parts, { docXml: xmlDoc, incremental: true })
+        return projectDocx(parts, { author: 'human', updatedAt: new Date().toISOString(), previous: doc.blocks, xmlDoc })
       }
       if (doc.format === 'pptx') {
         const entry = head.history[head.revision - 1]!
@@ -1004,8 +1197,8 @@ export class DocStore {
         for (const [partPath, sDoc] of loadedDocs) {
           parts[partPath] = new TextEncoder().encode(serializePptxXml(sDoc))
         }
-        nextDocxBytes = validateAndPackPptx(parts)
-        return projectPptx(nextDocxBytes, { author: 'human', updatedAt: new Date().toISOString(), previous: doc.blocks })
+        nextDocxBytes = await validateAndPackPptxAsync(parts, { dirtyParts: new Set(loadedDocs.keys()), domCache: loadedDocs })
+        return projectPptx(parts, { author: 'human', updatedAt: new Date().toISOString(), previous: doc.blocks, domCache: loadedDocs })
       }
       return editBlocks(doc, input.changes, 'human')
     }, { docxBytes: () => nextDocxBytes })
@@ -1082,10 +1275,16 @@ export class DocStore {
   async applyDocxToolEdit(
     input: DocxProposal,
     sessionId?: string,
+    preParsed = false,
   ): Promise<{ ok: true; workId: string; revision: number } | { ok: false; reason: string; code: string }> {
-    const parsedResult = parseDocxProposalResult(structuredClone(input))
-    if (!parsedResult.ok) return { ok: false, code: 'invalid', reason: parsedResult.reason }
-    const proposal = parsedResult.proposal
+    let proposal: DocxProposal
+    if (preParsed) {
+      proposal = input
+    } else {
+      const parsedResult = parseDocxProposalResult(structuredClone(input))
+      if (!parsedResult.ok) return { ok: false, code: 'invalid', reason: parsedResult.reason }
+      proposal = parsedResult.proposal
+    }
     const turn = await this.resolveOrRefreshTurn(proposal.requestId, sessionId)
     if (!turn) {
       return { ok: false, code: 'no-turn', reason: '未找到当前会话的活跃 Word 编辑上下文，请重新发起编辑或刷新页面。' }
@@ -1095,6 +1294,7 @@ export class DocStore {
     const opId = `docx_${requestId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 100)}_${Date.now().toString(36)}`
     let diagnostic: string | undefined
     let nextDocxBytes: Uint8Array | undefined
+    let editedParts: Record<string, Uint8Array> | undefined
 
     const loadImageBytes = async (src: string): Promise<{ bytes: Uint8Array; mime: 'image/png' | 'image/jpeg' | 'image/webp'; width: number; height: number; assetId: string }> => {
       const assets = this.assets(workId)
@@ -1125,10 +1325,13 @@ export class DocStore {
       }
 
       const entry = head.history[head.revision - 1]!
-      const currentBytes = new Uint8Array(await readFile(`${this.version(work.id, entry)}.docx`))
-      const parts = unpackDocx(currentBytes)
+      const parts = proposal.mode === 'document'
+        ? createBlankDocxParts('')
+        : (this.getPartsCache(work.id, head.revision, 'docx')
+          ?? await unpackDocxAsync(new Uint8Array(await readFile(`${this.version(work.id, entry)}.docx`))))
       const xmlDoc = parseXmlStrict(new TextDecoder().decode(parts['word/document.xml']), 'word/document.xml')
       const usedParaIds = ensureParaIds(xmlDoc)
+      const paraIndex = indexParagraphsById(xmlDoc)
       let nextDocPrId = 100
       const buildHelpers = {
         allocateParaId: () => newParaId(usedParaIds),
@@ -1149,7 +1352,7 @@ export class DocStore {
           return tbl
         }
         const paraId = (leafId && leafId !== blockId ? leafId : blockId).replace(/-L$/, '').replace(/^list-/, '')
-        const p = findParagraphById(xmlDoc, paraId)
+        const p = findParagraphById(xmlDoc, paraId, paraIndex)
         if (!p) { diagnostic = `未找到目标段落：${paraId}`; throw new FailureError('missing') }
         return p
       }
@@ -1289,21 +1492,25 @@ export class DocStore {
         throw err
       }
 
-      parts['word/document.xml'] = new TextEncoder().encode(serializeXml(xmlDoc))
       try {
-        nextDocxBytes = validateAndPackDocx(parts)
+        nextDocxBytes = await validateAndPackDocxAsync(parts, {
+          docXml: xmlDoc,
+          incremental: proposal.mode !== 'document',
+        })
+        editedParts = parts
       } catch (err) {
         diagnostic = err instanceof Error ? err.message : 'OOXML 预校验未通过'
         throw new FailureError('invalid')
       }
       const assets = this.assets(workId)
-      return projectDocx(nextDocxBytes, {
+      return projectDocx(parts, {
         author: 'agent',
         updatedAt: new Date().toISOString(),
         previous: proposal.mode === 'document' ? undefined : doc.blocks,
         registerImage: async (bytes, mime) => (await assets.importBytes(bytes, mime)).assetId,
+        xmlDoc,
       })
-    }, { requestId, author: 'agent', reset: proposal.mode === 'document', docxBytes: () => nextDocxBytes })
+    }, { requestId, author: 'agent', reset: proposal.mode === 'document', docxBytes: () => nextDocxBytes, nextParts: () => editedParts })
 
     if (result.status === 'accepted' || result.status === 'unchanged') {
       return { ok: true, workId, revision: result.revision }
@@ -1324,10 +1531,16 @@ export class DocStore {
   async applyPptxToolEdit(
     input: PptxProposal,
     sessionId?: string,
+    preParsed = false,
   ): Promise<{ ok: true; workId: string; revision: number } | { ok: false; reason: string; code: string }> {
-    const parsedResult = parsePptxProposalResult(structuredClone(input))
-    if (!parsedResult.ok) return { ok: false, code: 'invalid', reason: parsedResult.reason }
-    const proposal = parsedResult.proposal
+    let proposal: PptxProposal
+    if (preParsed) {
+      proposal = input
+    } else {
+      const parsedResult = parsePptxProposalResult(structuredClone(input))
+      if (!parsedResult.ok) return { ok: false, code: 'invalid', reason: parsedResult.reason }
+      proposal = parsedResult.proposal
+    }
     const turn = await this.resolveOrRefreshTurn(proposal.requestId, sessionId)
     if (!turn) {
       return { ok: false, code: 'no-turn', reason: '未找到当前会话的活跃 PPT 编辑上下文，请重新发起编辑或刷新页面。' }
@@ -1337,6 +1550,7 @@ export class DocStore {
     const opId = `pptx_${requestId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 100)}_${Date.now().toString(36)}`
     let diagnostic: string | undefined
     let nextPptxBytes: Uint8Array | undefined
+    let editedParts: Record<string, Uint8Array> | undefined
 
     const loadImageBytes = async (src: string) => {
       const assets = this.assets(workId)
@@ -1369,12 +1583,39 @@ export class DocStore {
       }
 
       const entry = head.history[head.revision - 1]!
-      const currentBytes = new Uint8Array(await readFile(`${this.version(work.id, entry)}.pptx`))
-      let parts = unpackPptx(currentBytes)
+      let parts: Record<string, Uint8Array> = proposal.mode === 'deck'
+        ? createBlankPptxParts(work.title, proposal.theme ?? 'business')
+        : (this.getPartsCache(work.id, head.revision, 'pptx')
+          ?? await unpackPptxAsync(new Uint8Array(await readFile(`${this.version(work.id, entry)}.pptx`))))
 
-      const loadSlideDocByPath = (partPath: string) => parsePptxXml(new TextDecoder().decode(parts[partPath]!), partPath)
+      const domCache = new Map<string, ReturnType<typeof parsePptxXml>>()
+      const dirtyParts = new Set<string>()
+      const dirtySlideIds = new Set<string>()
+      const pathToSlideId = new Map<string, string>()
+      if (proposal.mode !== 'deck') {
+        for (const s of listSlides(parts)) pathToSlideId.set(s.partPath, s.slideId)
+      }
+      const markSlideDirty = (partPath: string, withRels = false) => {
+        dirtyParts.add(partPath)
+        if (withRels) {
+          dirtyParts.add(relsPathFor(partPath))
+          dirtyParts.add('[Content_Types].xml')
+        }
+        const sid = pathToSlideId.get(partPath)
+        if (sid) dirtySlideIds.add(sid)
+      }
+      const loadSlideDocByPath = (partPath: string) => {
+        let sDoc = domCache.get(partPath)
+        if (!sDoc) {
+          sDoc = parsePptxXml(new TextDecoder().decode(parts[partPath]!), partPath)
+          domCache.set(partPath, sDoc)
+        }
+        return sDoc
+      }
       const saveSlideDoc = (partPath: string, sDoc: ReturnType<typeof parsePptxXml>) => {
+        domCache.set(partPath, sDoc)
         parts[partPath] = new TextEncoder().encode(serializePptxXml(sDoc))
+        markSlideDirty(partPath, true)
       }
 
       const buildAndInsertSlide = async (
@@ -1406,7 +1647,6 @@ export class DocStore {
             throw new FailureError('stale')
           }
           const theme = proposal.theme ?? 'business'
-          parts = unpackPptx(createBlankPptx(work.title, theme))
           // Replace the blank cover slide with the requested slides
           const firstInput = proposal.slides[0]!
           const firstImg = firstInput.imageSrc ? await loadImageBytes(firstInput.imageSrc) : undefined
@@ -1416,8 +1656,23 @@ export class DocStore {
             ...(firstRel ? { imageRId: firstRel.rId, imageCx: firstImg!.width || 640, imageCy: firstImg!.height || 400 } : {}),
           }))
           if (firstInput.notes && firstInput.notes.trim()) setSlideNotes(parts, firstPart, firstInput.notes.trim())
-          for (let i = 1; i < proposal.slides.length; i++) {
-            await buildAndInsertSlide(proposal.slides[i]!, theme, 'end')
+          if (proposal.slides.length > 1) {
+            const batchSpecs = proposal.slides.slice(1).map(sInput => ({
+              slideXml: buildSlideXml({ ...sInput, imageSrc: undefined }, theme),
+              layoutIndex: layoutIndexFor(sInput.layout),
+              notes: sInput.notes,
+            }))
+            const inserted = addSlidesBatchToDeck(parts, 'end', undefined, batchSpecs)
+            for (let i = 0; i < inserted.length; i++) {
+              const sInput = proposal.slides[i + 1]!
+              if (sInput.imageSrc) {
+                const img = await loadImageBytes(sInput.imageSrc)
+                const { rId } = registerPptxImage(parts, inserted[i]!.partPath, img.bytes, img.mime)
+                parts[inserted[i]!.partPath] = new TextEncoder().encode(buildSlideXml(sInput, theme, {
+                  imageRId: rId, imageCx: img.width || 640, imageCy: img.height || 400,
+                }))
+              }
+            }
           }
         } else if (proposal.mode === 'add_slide') {
           const slides = listSlides(parts)
@@ -1625,20 +1880,25 @@ export class DocStore {
         throw err
       }
 
+      const isLocalSlideEdit = (proposal.mode === 'replace' || proposal.mode === 'style' || proposal.mode === 'update_slide')
+        && dirtyParts.size > 0
       try {
-        nextPptxBytes = validateAndPackPptx(parts)
+        nextPptxBytes = await validateAndPackPptxAsync(parts, isLocalSlideEdit ? { dirtyParts, domCache } : { domCache })
+        editedParts = parts
       } catch (err) {
         diagnostic = err instanceof Error ? err.message : 'PPTX OOXML 预校验未通过'
         throw new FailureError('invalid')
       }
       const assets = this.assets(workId)
-      return projectPptx(nextPptxBytes, {
+      return projectPptx(parts, {
         author: 'agent',
         updatedAt: new Date().toISOString(),
         previous: isReset ? undefined : doc.blocks,
         registerImage: async (bytes, mime) => (await assets.importBytes(bytes, mime)).assetId,
+        domCache,
+        ...(isLocalSlideEdit && dirtySlideIds.size > 0 ? { dirtySlideIds } : {}),
       })
-    }, { requestId, author: 'agent', reset: isReset, docxBytes: () => nextPptxBytes })
+    }, { requestId, author: 'agent', reset: isReset, docxBytes: () => nextPptxBytes, nextParts: () => editedParts })
 
     if (result.status === 'accepted' || result.status === 'unchanged') {
       return { ok: true, workId, revision: result.revision }
@@ -2346,7 +2606,14 @@ export class DocStore {
   }
 
   /** Find the doc work that owns one conversation, so a turn can be contextualized. */
-  async findDocWorkBySession(sessionId: string): Promise<Work | undefined> {    if (!this.worksDir || typeof sessionId !== 'string' || sessionId.length === 0) return undefined
+  async findDocWorkBySession(sessionId: string): Promise<Work | undefined> {
+    if (!this.worksDir || typeof sessionId !== 'string' || sessionId.length === 0) return undefined
+    const cachedId = this.sessionToWorkId.get(sessionId)
+    if (cachedId !== undefined) {
+      const work = await this.readWork(this.worksDir, cachedId).catch(() => undefined)
+      if (work !== undefined && work.channel === 'doc' && work.sessionId === sessionId) return work
+      this.sessionToWorkId.delete(sessionId)
+    }
     const names = await readdir(this.worksDir).catch(() => [] as string[])
     let found: Work | undefined
     for (const name of names.sort()) {
@@ -2359,6 +2626,7 @@ export class DocStore {
         if (found === undefined || (work.updatedAt ?? '') > (found.updatedAt ?? '')) found = work
       }
     }
+    if (found !== undefined) this.sessionToWorkId.set(sessionId, found.id)
     return found
   }
 
@@ -2367,27 +2635,23 @@ export class DocStore {
   }
 
   async getDocAsset(id: string, assetId: string) {
-    return this.access(id, async () => this.assets(id).read(assetId))
+    return this.readOnly(id, async () => this.assets(id).read(assetId))
   }
 
   async getDocThumbnail(id: string, assetId: string) {
-    try {
-      check(typeof id === 'string')
-      const work = await this.readWork(this.works, assertWorkId(id))
-      check(work.channel === 'doc' && !work.blocks.length)
-      return await this.assets(id).url(assetId, true)
-    } catch (error) { throw failure(error) }
+    return this.readOnly(id, async () => this.assets(id).url(assetId, true))
   }
 
   async checkDocTurn(id: string, requestId: string) {
-    await this.access(id, async work => {
-      await this.frozen(work, await this.snapshot(work, await this.head(id)), requestId)
+    await this.readOnly(id, async work => {
+      const { doc } = await this.readHeadAndLatest(work)
+      await this.frozen(work, doc, requestId)
     })
   }
 
   async prepareDocImages(id: string, requestId: string) {
-    return this.access(id, async work => {
-      const doc = await this.snapshot(work, await this.head(id))
+    return this.readOnly(id, async work => {
+      const { doc } = await this.readHeadAndLatest(work)
       const scope = await this.frozen(work, doc, requestId)
       if (scope.mode === 'document') return []
       const assets = this.assets(id)

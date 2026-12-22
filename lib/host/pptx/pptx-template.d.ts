@@ -31,6 +31,8 @@ export declare function buildSlideRelsXml(layoutIndex?: number, extras?: Array<{
     type: string;
     target: string;
 }>): string;
+/** Build all in-memory OPC parts for a 16:9 Chinese widescreen `.pptx` package without zipping. */
+export declare function createBlankPptxParts(title?: string, theme?: PptxTheme): Record<string, Uint8Array>;
 /** Create a complete, valid 16:9 Chinese widescreen `.pptx` package in memory. */
 export declare function createBlankPptx(title?: string, theme?: PptxTheme): Uint8Array;
 //# sourceMappingURL=pptx-template.d.ts.map

@@ -125,32 +125,6 @@ export function documentTurn(doc: DocDocument, work: Work): TurnContext | undefi
 }
 
 /**
- * Remember which work one conversation belongs to.
- *
- * Without this the lookup would read every work file on every turn; with it, a
- * turn costs one small file read. A cached id is still verified on every use,
- * so a rebound session or a copied work cannot keep answering for the old one.
- */
-class SessionIndex {
-  private readonly known = new Map<string, string>()
-
-  constructor(private readonly docs: DocStore) {}
-
-  /** Resolve the doc work owning one conversation, scanning only when unsure. */
-  async find(sessionId: string): Promise<Work | undefined> {
-    const cached = this.known.get(sessionId)
-    if (cached !== undefined) {
-      const work = await this.docs.readWorkById(cached).catch(() => undefined)
-      if (work !== undefined && work.channel === 'doc' && work.sessionId === sessionId) return work
-      this.known.delete(sessionId)
-    }
-    const found = await this.docs.findDocWorkBySession(sessionId)
-    if (found !== undefined) this.known.set(sessionId, found.id)
-    return found
-  }
-}
-
-/**
  * Install the per-turn document context.
  *
  * Only the first step of a turn is contextualized, and only when that step has
@@ -167,7 +141,6 @@ class SessionIndex {
 export function installDocContext(ctx: Context, docs: DocStore): (() => void) | undefined {
   const events = ctx as unknown as Partial<EventContext>
   if (typeof events.on !== 'function') return undefined
-  const index = new SessionIndex(docs)
 
   const listener: StepListener = async (payload, next) => {
     const decision = await next()
@@ -179,7 +152,7 @@ export function installDocContext(ctx: Context, docs: DocStore): (() => void) | 
     let work: Work | undefined
     let doc: DocDocument
     try {
-      work = await index.find(sessionId)
+      work = await docs.findDocWorkBySession(sessionId)
       if (work === undefined) return decision
       doc = await docs.readDoc(work.id)
     } catch {

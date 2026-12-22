@@ -209,8 +209,8 @@ const SETTINGS_XML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
   </w:compat>
 </w:settings>`
 
-/** Create a valid minimal `.docx` binary with one initial paragraph. */
-export function createBlankDocx(initialText = ''): Uint8Array {
+/** Build in-memory OPC parts for a valid minimal `.docx` with one initial paragraph (no zip). */
+export function createBlankDocxParts(initialText = ''): Record<string, Uint8Array> {
   const paraId = newParaId()
   const runXml = initialText.length > 0
     ? `<w:r><w:t xml:space="preserve">${escapeXml(initialText)}</w:t></w:r>`
@@ -226,7 +226,7 @@ export function createBlankDocx(initialText = ''): Uint8Array {
   </w:body>
 </w:document>`
 
-  return zipSync({
+  return {
     '[Content_Types].xml': encoder.encode(CONTENT_TYPES_XML),
     '_rels/.rels': encoder.encode(ROOT_RELS_XML),
     'word/_rels/document.xml.rels': encoder.encode(DOCUMENT_RELS_XML),
@@ -234,7 +234,12 @@ export function createBlankDocx(initialText = ''): Uint8Array {
     'word/numbering.xml': encoder.encode(NUMBERING_XML),
     'word/settings.xml': encoder.encode(SETTINGS_XML),
     'word/document.xml': encoder.encode(documentXml),
-  }, { level: 6 })
+  }
+}
+
+/** Create a valid minimal `.docx` binary with one initial paragraph. */
+export function createBlankDocx(initialText = ''): Uint8Array {
+  return zipSync(createBlankDocxParts(initialText), { level: 1 })
 }
 
 export interface DocxBuildHelpers {

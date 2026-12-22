@@ -29,6 +29,7 @@ export declare function directChildren(parent: XmlNode, ns: string, localName: s
 export declare function firstDirectChild(parent: XmlNode, ns: string, localName: string): XmlElement | undefined;
 /** Parse XML strictly, rejecting DOCTYPE/ENTITY (XXE) and syntax errors. */
 export declare function parseXmlStrict(xml: string, label?: string): XmlDocument;
+export declare function unpackPptxAsync(bytes: Uint8Array): Promise<Record<string, Uint8Array>>;
 export declare function serializeXml(doc: XmlDocument): string;
 /** Safely unpack a `.pptx` ZIP archive with magic-byte and zip-bomb guards. */
 export declare function unpackPptx(bytes: Uint8Array): Record<string, Uint8Array>;
@@ -83,6 +84,20 @@ export declare function registerPptxImage(parts: Record<string, Uint8Array>, sli
 };
 /** Replace an embedded image in a `<p:pic>` while keeping its exact `<a:xfrm>` geometry. */
 export declare function replacePptxImage(parts: Record<string, Uint8Array>, slidePartPath: string, picEl: XmlElement, imageBytes: Uint8Array, mime: 'image/png' | 'image/jpeg' | 'image/webp', alt?: string): void;
+/** Batch-insert multiple slides in one pass, serializing presentation/rels/Content_Types once. */
+export declare function addSlidesBatchToDeck(parts: Record<string, Uint8Array>, position: 'before' | 'after' | 'end', targetSlideIndex: number | undefined, items: Array<{
+    slideXml: string;
+    layoutIndex?: number;
+    notes?: string;
+    extraRels?: Array<{
+        id: string;
+        type: string;
+        target: string;
+    }>;
+}>): Array<{
+    slideId: string;
+    partPath: string;
+}>;
 /** Insert a new slide XML part into the deck and update presentation/rels/Content_Types. */
 export declare function addSlideToDeck(parts: Record<string, Uint8Array>, position: 'before' | 'after' | 'end', targetSlideIndex: number | undefined, slideXml: string, opts?: {
     layoutIndex?: number;
@@ -109,9 +124,17 @@ export declare function reorderSlidesInDeck(parts: Record<string, Uint8Array>, o
     from?: number;
     to?: number;
 }): void;
+export interface ValidatePptxOptions {
+    /** Only re-parse these modified/added XML parts in Gate 2 & Gate 4 (imports omit this for full-archive validation). */
+    dirtyParts?: ReadonlySet<string>;
+    /** Shared DOM cache populated/reused across edit, gates, and projection. */
+    domCache?: Map<string, XmlDocument>;
+}
 /**
  * 6-gate pre-commit OPC/XML integrity check before packing `.pptx`.
  * Throws `PptxError` on any violation so `HEAD.json` is never polluted.
  */
-export declare function validateAndPackPptx(parts: Record<string, Uint8Array>): Uint8Array;
+export declare function validateAndPackPptx(parts: Record<string, Uint8Array>, options?: ValidatePptxOptions): Uint8Array;
+/** Async variant of `validateAndPackPptx` using non-blocking `fflate.zip` for large archives. */
+export declare function validateAndPackPptxAsync(parts: Record<string, Uint8Array>, options?: ValidatePptxOptions): Promise<Uint8Array>;
 //# sourceMappingURL=pptx-ooxml.d.ts.map

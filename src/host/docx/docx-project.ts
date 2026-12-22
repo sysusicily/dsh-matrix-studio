@@ -3,7 +3,7 @@
  * `docContextText`, using native `w14:paraId` as stable block/leaf IDs.
  */
 import { createHash } from 'node:crypto'
-import type { Element as XmlElement } from '@xmldom/xmldom'
+import type { Document as XmlDocument, Element as XmlElement } from '@xmldom/xmldom'
 import type { Body, DocAuthor, DocBlock, Leaf, Mark, OoxmlOpaqueKind, Run } from '../../shared/doc.js'
 import { validateBody } from '../../shared/doc-sanitize.js'
 import { A_NS, R_NS, W_NS, WP_NS } from './docx-template.js'
@@ -24,6 +24,8 @@ export interface ProjectDocxOptions {
   previous?: readonly DocBlock[]
   /** Optional callback to persist extracted embedded images into `DocAssets`. */
   registerImage?: (bytes: Uint8Array, mime: 'image/png' | 'image/jpeg' | 'image/webp') => Promise<string>
+  /** Pre-parsed `word/document.xml` DOM (with `w14:paraId` already ensured) to avoid re-parsing. */
+  xmlDoc?: XmlDocument
 }
 
 interface RelEntry {
@@ -111,17 +113,32 @@ function parseStyleHeadings(parts: Record<string, Uint8Array>): Map<string, 1 | 
 }
 
 function detectOpaqueKind(para: XmlElement): { kind: OoxmlOpaqueKind; summary: string } | undefined {
-  if (para.getElementsByTagNameNS(C_NS, 'chart').length > 0) {
-    return { kind: 'chart', summary: '原生 Word 图表 · 只读保护，导出 .docx 完整保留矢量图表与数据' }
+  let hasDrawing = false
+  let hasBlip = false
+  const stack: XmlElement[] = []
+  for (let c = para.firstChild; c; c = c.nextSibling) {
+    if (c.nodeType === 1) stack.push(c as XmlElement)
   }
-  if (para.getElementsByTagNameNS(M_NS, 'oMath').length > 0 || para.getElementsByTagNameNS(M_NS, 'oMathPara').length > 0) {
-    return { kind: 'math', summary: '原生 OMML 数学公式 · 只读保护，导出 .docx 完整保留' }
+  while (stack.length > 0) {
+    const el = stack.pop()!
+    const ns = el.namespaceURI
+    const name = el.localName
+    if (ns === C_NS && name === 'chart') {
+      return { kind: 'chart', summary: '原生 Word 图表 · 只读保护，导出 .docx 完整保留矢量图表与数据' }
+    }
+    if (ns === M_NS && (name === 'oMath' || name === 'oMathPara')) {
+      return { kind: 'math', summary: '原生 OMML 数学公式 · 只读保护，导出 .docx 完整保留' }
+    }
+    if (ns === DGM_NS && name === 'relIds') {
+      return { kind: 'smartart', summary: '原生 SmartArt 图形 · 只读保护，导出 .docx 完整保留' }
+    }
+    if (ns === W_NS && name === 'drawing') hasDrawing = true
+    else if (ns === A_NS && name === 'blip') hasBlip = true
+    for (let c = el.firstChild; c; c = c.nextSibling) {
+      if (c.nodeType === 1) stack.push(c as XmlElement)
+    }
   }
-  if (para.getElementsByTagNameNS(DGM_NS, 'relIds').length > 0) {
-    return { kind: 'smartart', summary: '原生 SmartArt 图形 · 只读保护，导出 .docx 完整保留' }
-  }
-  const drawings = para.getElementsByTagNameNS(W_NS, 'drawing')
-  if (drawings.length > 0 && para.getElementsByTagNameNS(A_NS, 'blip').length === 0) {
+  if (hasDrawing && !hasBlip) {
     return { kind: 'drawing', summary: '原生矢量/浮动图形 · 只读保护，导出 .docx 完整保留' }
   }
   return undefined
@@ -213,11 +230,14 @@ function mimeFromTarget(target: string): 'image/png' | 'image/jpeg' | 'image/web
   return undefined
 }
 
-/** Project a `.docx` binary into structured `DocBlock[]` for `DocReader` & AI context. */
-export async function projectDocx(bytes: Uint8Array, options: ProjectDocxOptions = {}): Promise<DocBlock[]> {
-  const parts = unpackDocx(bytes)
-  const xmlDoc = parseXmlStrict(decoder.decode(parts['word/document.xml']), 'word/document.xml')
-  ensureParaIds(xmlDoc)
+/** Project a `.docx` binary or already-unpacked `parts` into structured `DocBlock[]` for `DocReader` & AI context. */
+export async function projectDocx(
+  source: Uint8Array | Record<string, Uint8Array>,
+  options: ProjectDocxOptions = {},
+): Promise<DocBlock[]> {
+  const parts = source instanceof Uint8Array ? unpackDocx(source) : source
+  const xmlDoc = options.xmlDoc ?? parseXmlStrict(decoder.decode(parts['word/document.xml']), 'word/document.xml')
+  if (!options.xmlDoc) ensureParaIds(xmlDoc)
   const rels = parseRelationships(parts)
   const orderedNums = parseOrderedNumIds(parts)
   const styleHeadings = parseStyleHeadings(parts)

@@ -215,8 +215,11 @@ export function exact(value: unknown, keys: string[]): value is Record<string, u
     && Object.keys(value).length === keys.length && keys.every(k => Object.hasOwn(value, k))
 }
 
+const sharedTextEncoder = new TextEncoder()
+
 export function fits(value: string, bytes: number): boolean {
-  return value.length <= bytes && new TextEncoder().encode(value).length <= bytes
+  if (value.length * 3 <= bytes) return true
+  return value.length <= bytes && sharedTextEncoder.encode(value).length <= bytes
 }
 
 /**
@@ -596,22 +599,38 @@ export function documentOutline(doc: DocDocument, limit = 6000, priority?: Reado
   // The blocks this turn is about get the budget first, then everything else in
   // reading order. Emitting is by document position at the end, so the outline
   // always reads like the document.
-  const keep = doc.blocks.flatMap((block, i) => priority?.has(block.id) === true ? [i] : [])
-  const order = [...keep, ...doc.blocks.keys()].filter((index, at, all) => all.indexOf(index) === at)
-  const chosen = new Set<number>()
+  const keep: number[] = []
+  const keepSet = new Set<number>()
+  if (priority && priority.size > 0) {
+    for (let i = 0; i < doc.blocks.length; i++) {
+      if (priority.has(doc.blocks[i]!.id)) {
+        keep.push(i)
+        keepSet.add(i)
+      }
+    }
+  }
+  const chosenLines = new Map<number, string>()
   let used = 0
-  for (const index of order) {
+  for (const index of keep) {
     const line = outlineLine(doc.blocks[index]!, index + 1)
     if (used + line.length > limit) continue
-    chosen.add(index)
+    chosenLines.set(index, line)
     used += line.length + 1
   }
-  const lines = [...chosen].sort((left, right) => left - right).map(index => outlineLine(doc.blocks[index]!, index + 1))
+  for (let index = 0; index < doc.blocks.length; index++) {
+    if (used >= limit) break
+    if (keepSet.has(index)) continue
+    const line = outlineLine(doc.blocks[index]!, index + 1)
+    if (used + line.length > limit) continue
+    chosenLines.set(index, line)
+    used += line.length + 1
+  }
+  const lines = [...chosenLines.keys()].sort((left, right) => left - right).map(index => chosenLines.get(index)!)
   const total = doc.blocks.length
-  return chosen.size === total
+  return chosenLines.size === total
     ? { text: lines.join('\n'), truncated: false }
     : {
-      text: [...lines, JSON.stringify({ n: total, note: `省略 ${total - chosen.size} 段，未列出的段落不可改`, total })].join('\n'),
+      text: [...lines, JSON.stringify({ n: total, note: `省略 ${total - chosenLines.size} 段，未列出的段落不可改`, total })].join('\n'),
       truncated: true,
     }
 }

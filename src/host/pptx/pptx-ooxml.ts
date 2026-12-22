@@ -6,7 +6,7 @@
  * are mutated, and every write passes 6 OPC/XML integrity gates before packing.
  */
 import { createHash } from 'node:crypto'
-import { unzipSync, zipSync } from 'fflate'
+import { unzip, unzipSync, zip, zipSync, type Zippable } from 'fflate'
 import { DOMParser, XMLSerializer, type Document as XmlDocument, type Element as XmlElement, type Node as XmlNode } from '@xmldom/xmldom'
 import { buildNotesSlideXml, buildSlideRelsXml } from './pptx-template.js'
 import type { PptxAlign } from '../../shared/pptx-proposal.js'
@@ -131,8 +131,92 @@ export function parseXmlStrict(xml: string, label = 'xml'): XmlDocument {
   return doc
 }
 
+const sharedSerializer = new XMLSerializer()
+const PRECOMPRESSED_MEDIA_RE = /\.(?:png|jpe?g|webp|gif|mp4|mp3|m4a|zip)$/i
+const ASYNC_ZIP_THRESHOLD = 512 * 1024
+
+function buildZipInput(parts: Record<string, Uint8Array>): { input: Zippable; totalBytes: number } {
+  const input: Zippable = {}
+  let totalBytes = 0
+  for (const [name, data] of Object.entries(parts)) {
+    totalBytes += data.byteLength
+    input[name] = PRECOMPRESSED_MEDIA_RE.test(name) ? [data, { level: 0 }] : [data, { level: 1 }]
+  }
+  return { input, totalBytes }
+}
+
+function packPartsSync(parts: Record<string, Uint8Array>): Uint8Array {
+  const { input } = buildZipInput(parts)
+  return zipSync(input)
+}
+
+async function packPartsAsync(parts: Record<string, Uint8Array>): Promise<Uint8Array> {
+  const { input, totalBytes } = buildZipInput(parts)
+  if (totalBytes <= ASYNC_ZIP_THRESHOLD) return zipSync(input)
+  return new Promise<Uint8Array>((resolve, reject) => {
+    zip(input, (err, data) => {
+      if (err) reject(err)
+      else resolve(data)
+    })
+  })
+}
+
+export async function unpackPptxAsync(bytes: Uint8Array): Promise<Record<string, Uint8Array>> {
+  if (!(bytes instanceof Uint8Array) || bytes.length < 4) {
+    throw new PptxError('invalid', '文件不是有效的 PPTX 压缩包。')
+  }
+  if (bytes.length > MAX_ZIP_BYTES) {
+    throw new PptxError('too-large', 'PPTX 文件超过 20 MB 限制。')
+  }
+  if (bytes[0] !== 0x50 || bytes[1] !== 0x4b || bytes[2] !== 0x03 || bytes[3] !== 0x04) {
+    throw new PptxError('invalid', '文件魔数不匹配，请上传有效的 .pptx 文件。')
+  }
+  if (bytes.byteLength <= ASYNC_ZIP_THRESHOLD) return unpackPptx(bytes)
+  let entries = 0
+  let totalUncompressed = 0
+  let rawParts: Record<string, Uint8Array>
+  try {
+    rawParts = await new Promise<Record<string, Uint8Array>>((resolve, reject) => {
+      unzip(bytes, {
+        filter(file) {
+          entries++
+          if (entries > MAX_ENTRIES) throw new PptxError('too-large', `PPTX 包内文件数超过上限（${MAX_ENTRIES}）。`)
+          totalUncompressed += file.originalSize || 0
+          if (totalUncompressed > MAX_UNCOMPRESSED_BYTES) throw new PptxError('too-large', 'PPTX 解压后体积超过 100 MB 安全上限。')
+          return true
+        },
+      }, (err, data) => {
+        if (err) reject(err)
+        else resolve(data)
+      })
+    })
+  } catch (err) {
+    if (err instanceof PptxError) throw err
+    throw new PptxError('invalid', 'PPTX ZIP 解压失败，文件可能已损坏。')
+  }
+  const actualTotal = Object.values(rawParts).reduce((sum, buf) => sum + buf.byteLength, 0)
+  if (actualTotal > MAX_UNCOMPRESSED_BYTES) {
+    throw new PptxError('too-large', 'PPTX 解压后体积超过 100 MB 安全上限。')
+  }
+  if (bytes.length > 0 && actualTotal / bytes.length > MAX_RATIO && actualTotal > 1024 * 1024) {
+    throw new PptxError('too-large', 'PPTX 压缩比异常，已触发安全拦截。')
+  }
+  const normalized: Record<string, Uint8Array> = {}
+  for (const [k, v] of Object.entries(rawParts)) {
+    const clean = k.replace(/^\/+/, '')
+    if (!clean || clean.includes('..') || clean.endsWith('/')) continue
+    normalized[clean] = v
+  }
+  for (const req of MANDATORY_PARTS) {
+    if (!normalized[req]) {
+      throw new PptxError('invalid', `PPTX 缺少必备部件：${req}`)
+    }
+  }
+  return normalized
+}
+
 export function serializeXml(doc: XmlDocument): string {
-  return new XMLSerializer().serializeToString(doc)
+  return sharedSerializer.serializeToString(doc)
 }
 
 /** Safely unpack a `.pptx` ZIP archive with magic-byte and zip-bomb guards. */
@@ -893,6 +977,94 @@ function ensureSldIdLst(presDoc: XmlDocument): XmlElement {
   return sldIdLst
 }
 
+/** Batch-insert multiple slides in one pass, serializing presentation/rels/Content_Types once. */
+export function addSlidesBatchToDeck(
+  parts: Record<string, Uint8Array>,
+  position: 'before' | 'after' | 'end',
+  targetSlideIndex: number | undefined,
+  items: Array<{ slideXml: string; layoutIndex?: number; notes?: string; extraRels?: Array<{ id: string; type: string; target: string }> }>,
+): Array<{ slideId: string; partPath: string }> {
+  if (items.length === 0) return []
+  const presDoc = parseXmlStrict(dec.decode(parts['ppt/presentation.xml']!), 'ppt/presentation.xml')
+  const presRelsDoc = parseXmlStrict(dec.decode(parts['ppt/_rels/presentation.xml.rels']!), 'ppt/_rels/presentation.xml.rels')
+  const ctDoc = parseXmlStrict(dec.decode(parts['[Content_Types].xml']!), '[Content_Types].xml')
+  const ctRoot = rootOf(ctDoc)
+  const existingOverrides = new Set(directChildren(ctRoot, CT_NS, 'Override').map(o => o.getAttribute('PartName') ?? ''))
+  const sldIdLst = ensureSldIdLst(presDoc)
+  const existingIds = directChildren(sldIdLst, P_NS, 'sldId')
+
+  let insertRef: XmlElement | null = null
+  if (position === 'before' && targetSlideIndex !== undefined && targetSlideIndex >= 1 && targetSlideIndex <= existingIds.length) {
+    insertRef = existingIds[targetSlideIndex - 1]!
+  } else if (position === 'after' && targetSlideIndex !== undefined && targetSlideIndex >= 1 && targetSlideIndex < existingIds.length) {
+    insertRef = existingIds[targetSlideIndex]!
+  }
+
+  let maxSlideId = 255
+  for (const el of existingIds) {
+    const n = Number.parseInt(el.getAttribute('id') ?? '', 10)
+    if (Number.isFinite(n)) maxSlideId = Math.max(maxSlideId, n)
+  }
+  let maxRelNum = 0
+  for (const rel of directChildren(rootOf(presRelsDoc), PKG_REL_NS, 'Relationship')) {
+    const m = /^rId(\d+)$/.exec(rel.getAttribute('Id') ?? '')
+    if (m) maxRelNum = Math.max(maxRelNum, Number.parseInt(m[1]!, 10))
+  }
+  let nextSlideNum = nextNumberedPart(parts, 'ppt/slides/slide', '.xml')
+
+  const added: Array<{ slideId: string; partPath: string }> = []
+  for (const item of items) {
+    const partPath = `ppt/slides/slide${nextSlideNum++}.xml`
+    const slideId = String(++maxSlideId)
+    const rId = `rId${++maxRelNum}`
+    parts[partPath] = enc.encode(item.slideXml)
+    parts[relsPathFor(partPath)] = enc.encode(buildSlideRelsXml(item.layoutIndex ?? 2, item.extraRels ?? []))
+    const overrideName = `/${partPath}`
+    if (!existingOverrides.has(overrideName)) {
+      const ov = ctDoc.createElementNS(CT_NS, 'Override')
+      ov.setAttribute('PartName', overrideName)
+      ov.setAttribute('ContentType', 'application/vnd.openxmlformats-officedocument.presentationml.slide+xml')
+      ctRoot.appendChild(ov)
+      existingOverrides.add(overrideName)
+    }
+    const relEl = presRelsDoc.createElementNS(PKG_REL_NS, 'Relationship')
+    relEl.setAttribute('Id', rId)
+    relEl.setAttribute('Type', REL_SLIDE)
+    relEl.setAttribute('Target', `slides/${partPath.slice('ppt/slides/'.length)}`)
+    rootOf(presRelsDoc).appendChild(relEl)
+
+    const sldIdEl = presDoc.createElementNS(P_NS, 'p:sldId')
+    sldIdEl.setAttribute('id', slideId)
+    sldIdEl.setAttributeNS(R_NS, 'r:id', rId)
+    if (insertRef) sldIdLst.insertBefore(sldIdEl, insertRef)
+    else sldIdLst.appendChild(sldIdEl)
+
+    if (item.notes && item.notes.trim()) {
+      setSlideNotes(parts, partPath, item.notes.trim())
+    }
+    added.push({ slideId, partPath })
+  }
+
+  parts['ppt/presentation.xml'] = enc.encode(serializeXml(presDoc))
+  parts['ppt/_rels/presentation.xml.rels'] = enc.encode(serializeXml(presRelsDoc))
+  // Re-merge any notes overrides added by setSlideNotes into ctDoc only if no notes were added; otherwise ctDoc already updated
+  const currentCt = parseXmlStrict(dec.decode(parts['[Content_Types].xml']!), '[Content_Types].xml')
+  const curOverrides = new Set(directChildren(rootOf(currentCt), CT_NS, 'Override').map(o => o.getAttribute('PartName') ?? ''))
+  let ctChanged = false
+  for (const { partPath } of added) {
+    const name = `/${partPath}`
+    if (!curOverrides.has(name)) {
+      const ov = currentCt.createElementNS(CT_NS, 'Override')
+      ov.setAttribute('PartName', name)
+      ov.setAttribute('ContentType', 'application/vnd.openxmlformats-officedocument.presentationml.slide+xml')
+      rootOf(currentCt).appendChild(ov)
+      ctChanged = true
+    }
+  }
+  if (ctChanged) parts['[Content_Types].xml'] = enc.encode(serializeXml(currentCt))
+  return added
+}
+
 /** Insert a new slide XML part into the deck and update presentation/rels/Content_Types. */
 export function addSlideToDeck(
   parts: Record<string, Uint8Array>,
@@ -1093,30 +1265,51 @@ export function reorderSlidesInDeck(
   parts['ppt/presentation.xml'] = enc.encode(serializeXml(presDoc))
 }
 
-/**
- * 6-gate pre-commit OPC/XML integrity check before packing `.pptx`.
- * Throws `PptxError` on any violation so `HEAD.json` is never polluted.
- */
-export function validateAndPackPptx(parts: Record<string, Uint8Array>): Uint8Array {
+export interface ValidatePptxOptions {
+  /** Only re-parse these modified/added XML parts in Gate 2 & Gate 4 (imports omit this for full-archive validation). */
+  dirtyParts?: ReadonlySet<string>
+  /** Shared DOM cache populated/reused across edit, gates, and projection. */
+  domCache?: Map<string, XmlDocument>
+}
+
+function validatePptxParts(parts: Record<string, Uint8Array>, options?: ValidatePptxOptions): void {
+  const domCache = options?.domCache ?? new Map<string, XmlDocument>()
+  const dirtyParts = options?.dirtyParts
+  const getXml = (name: string): XmlDocument => {
+    const cached = domCache.get(name)
+    if (cached) return cached
+    const parsed = parseXmlStrict(dec.decode(parts[name]!), name)
+    domCache.set(name, parsed)
+    return parsed
+  }
+
   // Gate 1: Mandatory OPC parts
   for (const req of MANDATORY_PARTS) {
     if (!parts[req]) throw new PptxError('invalid', `门禁校验失败：缺少必备部件 ${req}`)
   }
 
-  // Gate 2: All XML & .rels parts strictly well-formed
+  // Gate 2: XML & .rels well-formedness (incremental on dirtyParts when provided, full otherwise)
   const entryNames = Object.keys(parts)
   if (entryNames.length > MAX_ENTRIES) {
     throw new PptxError('too-large', `门禁校验失败：归档条目数超出上限（${MAX_ENTRIES}）。`)
   }
-  for (const name of entryNames) {
+  const xmlTargets = dirtyParts ? Array.from(dirtyParts).filter(n => parts[n] !== undefined) : entryNames
+  for (const name of xmlTargets) {
     if (name.endsWith('.xml') || name.endsWith('.rels')) {
-      parseXmlStrict(dec.decode(parts[name]!), name)
+      getXml(name)
     }
   }
 
   // Gate 3: Unique p:sldId and resolvable presentation.xml.rels slide targets
-  const presDoc = parseXmlStrict(dec.decode(parts['ppt/presentation.xml']!), 'ppt/presentation.xml')
-  const presRels = parseRelsMap(parts, 'ppt/_rels/presentation.xml.rels')
+  const presDoc = getXml('ppt/presentation.xml')
+  const presRelsDoc = getXml('ppt/_rels/presentation.xml.rels')
+  const presRels = new Map<string, { target: string; type: string; external: boolean }>()
+  for (const el of directChildren(rootOf(presRelsDoc), PKG_REL_NS, 'Relationship')) {
+    const id = el.getAttribute('Id')
+    const target = el.getAttribute('Target')
+    const type = el.getAttribute('Type') ?? ''
+    if (id && target) presRels.set(id, { target, type, external: el.getAttribute('TargetMode') === 'External' })
+  }
   const sldIdLst = firstDirectChild(rootOf(presDoc), P_NS, 'sldIdLst')
   const sldIds = sldIdLst ? directChildren(sldIdLst, P_NS, 'sldId') : []
   if (sldIds.length === 0) {
@@ -1142,10 +1335,21 @@ export function validateAndPackPptx(parts: Record<string, Uint8Array>): Uint8Arr
     slidePaths.push(target)
   }
 
-  // Gate 4: Every slide's r:embed / layout relationship resolves inside the ZIP
+  // Gate 4: Slide r:embed / layout relationship resolution (only dirty slides when dirtyParts provided)
   for (const sp of slidePaths) {
-    const sDoc = parseXmlStrict(dec.decode(parts[sp]!), sp)
-    const sRels = parseRelsMap(parts, relsPathFor(sp))
+    const spRelsPath = relsPathFor(sp)
+    if (dirtyParts && !dirtyParts.has(sp) && !dirtyParts.has(spRelsPath)) continue
+    const sDoc = getXml(sp)
+    const sRels = new Map<string, { target: string; type: string; external: boolean }>()
+    if (parts[spRelsPath]) {
+      const sRelsDoc = getXml(spRelsPath)
+      for (const el of directChildren(rootOf(sRelsDoc), PKG_REL_NS, 'Relationship')) {
+        const id = el.getAttribute('Id')
+        const target = el.getAttribute('Target')
+        const type = el.getAttribute('Type') ?? ''
+        if (id && target) sRels.set(id, { target, type, external: el.getAttribute('TargetMode') === 'External' })
+      }
+    }
     for (const rel of sRels.values()) {
       if (rel.external) continue
       const target = resolvePartTarget(sp, rel.target)
@@ -1175,7 +1379,7 @@ export function validateAndPackPptx(parts: Record<string, Uint8Array>): Uint8Arr
   }
 
   // Gate 5: [Content_Types].xml Overrides for slides/notes and Defaults for media extensions
-  const ctDoc = parseXmlStrict(dec.decode(parts['[Content_Types].xml']!), '[Content_Types].xml')
+  const ctDoc = getXml('[Content_Types].xml')
   const overrides = new Set(directChildren(rootOf(ctDoc), CT_NS, 'Override').map(o => o.getAttribute('PartName') ?? ''))
   const defaults = new Set(directChildren(rootOf(ctDoc), CT_NS, 'Default').map(d => (d.getAttribute('Extension') ?? '').toLowerCase()))
   for (const sp of slidePaths) {
@@ -1195,9 +1399,26 @@ export function validateAndPackPptx(parts: Record<string, Uint8Array>): Uint8Arr
       }
     }
   }
+}
 
+/**
+ * 6-gate pre-commit OPC/XML integrity check before packing `.pptx`.
+ * Throws `PptxError` on any violation so `HEAD.json` is never polluted.
+ */
+export function validateAndPackPptx(parts: Record<string, Uint8Array>, options?: ValidatePptxOptions): Uint8Array {
+  validatePptxParts(parts, options)
   // Gate 6: Archive size limit
-  const packed = zipSync(parts, { level: 6 })
+  const packed = packPartsSync(parts)
+  if (packed.byteLength > MAX_PACK_BYTES) {
+    throw new PptxError('too-large', '门禁校验失败：生成的 PPTX 超过 25 MB 限制。')
+  }
+  return packed
+}
+
+/** Async variant of `validateAndPackPptx` using non-blocking `fflate.zip` for large archives. */
+export async function validateAndPackPptxAsync(parts: Record<string, Uint8Array>, options?: ValidatePptxOptions): Promise<Uint8Array> {
+  validatePptxParts(parts, options)
+  const packed = await packPartsAsync(parts)
   if (packed.byteLength > MAX_PACK_BYTES) {
     throw new PptxError('too-large', '门禁校验失败：生成的 PPTX 超过 25 MB 限制。')
   }
