@@ -5,3 +5,8 @@ docs
 node_modules/
 *.tsbuildinfo
 lib/**/*.map
+.DS_Store
+.e2e-office-state.json
+e2e-artifacts
+test-results
+playwright-report 

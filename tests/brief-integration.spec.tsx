@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { StudioApi } from '../src/shell/api.ts'
 import { zh, type StudioKey } from '../src/shell/locales.ts'
 import { Studio } from '../src/shell/Studio.tsx'
+import { mediaEntries } from './capability-entries.ts'
 import { studioStorage, writeStudioView } from '../src/shell/view-state.ts'
 import type { AdapterOutcome } from '../src/shared/adapter.ts'
 import { acceptPatch } from '../src/shared/patch.ts'
@@ -161,7 +162,7 @@ describe('topic card inside the studio', () => {
 
   it('opens the card on a WeChat work that has no body', async () => {
     const api = memoryApi([emptyWork()])
-    const view = mount(<Studio t={translate} api={api} width={1200} />)
+    const view = mount(<Studio t={translate} api={api} width={1200} entries={mediaEntries} />)
     roots.push(view.root)
     await flush()
     await openFirstWork(view.host)
@@ -170,7 +171,7 @@ describe('topic card inside the studio', () => {
 
   it('saves a topic through the host api', async () => {
     const api = memoryApi([emptyWork()])
-    const view = mount(<Studio t={translate} api={api} width={1200} />)
+    const view = mount(<Studio t={translate} api={api} width={1200} entries={mediaEntries} />)
     roots.push(view.root)
     await flush()
     await openFirstWork(view.host)
@@ -187,7 +188,7 @@ describe('topic card inside the studio', () => {
 
   it('collapses once the work has body text', async () => {
     const api = memoryApi([withBrief(workWithBody(), { topic: '春季上新' }, at)])
-    const view = mount(<Studio t={translate} api={api} width={1200} />)
+    const view = mount(<Studio t={translate} api={api} width={1200} entries={mediaEntries} />)
     roots.push(view.root)
     await flush()
     await openFirstWork(view.host)
@@ -200,7 +201,7 @@ describe('topic card inside the studio', () => {
     note.sessionId = 'session-xhs'
     note.blocks = [createBlock('title', 'title', '先量水槽')]
     const api = memoryApi([note])
-    const view = mount(<Studio t={translate} api={api} width={1200} />)
+    const view = mount(<Studio t={translate} api={api} width={1200} entries={mediaEntries} />)
     roots.push(view.root)
     await flush()
     // Switch to Xiaohongshu before opening.

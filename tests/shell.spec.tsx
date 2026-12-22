@@ -204,9 +204,11 @@ describe('studio shell', () => {
     expect(buttonNamed(view.host, '创作')?.getAttribute('aria-current')).toBe('true')
     expect(buttonNamed(view.host, '新建文档')).toBeTruthy()
     const tree = [...view.host.querySelectorAll('.dsh-matrix-studio-tree > li')]
-    expect(tree.map(node => node.getAttribute('data-node'))).toEqual(['office', 'media', 'stock'])
+    expect(tree.map(node => node.getAttribute('data-node'))).toEqual(['office'])
     expect(view.host.querySelector('[data-node="office"]')?.getAttribute('aria-expanded')).toBe('true')
-    expect(view.host.querySelector('[data-node="media"]')?.getAttribute('aria-expanded')).toBe('false')
+    expect(view.host.querySelector('[data-node="media"]')).toBeNull()
+    expect(view.host.querySelector('[data-node="stock"]')).toBeNull()
+    expect(view.host.querySelector('[data-node="commerce"]')).toBeNull()
     expect(view.host.querySelector('[data-path]')?.getAttribute('data-path')).toBe('工作台 / 创作')
   })
 
@@ -222,11 +224,10 @@ describe('studio shell', () => {
     expect(catalog!.compareDocumentPosition(desk!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     const path = view.host.querySelector('[data-path]')
     expect(path?.getAttribute('data-path')).toBe('工作台 / 创作')
-    expect([...view.host.querySelectorAll('.dsh-matrix-studio-tree > li')].map(node => node.getAttribute('data-node'))).toEqual(['office', 'media', 'stock'])
+    expect([...view.host.querySelectorAll('.dsh-matrix-studio-tree > li')].map(node => node.getAttribute('data-node'))).toEqual(['office'])
     const office = view.host.querySelector('[data-node="office"]') as HTMLElement
-    const media = view.host.querySelector('[data-node="media"]') as HTMLElement
     expect(office.getAttribute('aria-expanded')).toBe('true')
-    expect(media.getAttribute('aria-expanded')).toBe('false')
+    expect(view.host.querySelector('[data-node="media"]')).toBeNull()
     expect(view.host.querySelector('[data-node="wx"]')).toBeNull()
     const leaves = [...office.querySelectorAll('[data-page-tab]')]
     expect(leaves.map(leaf => leaf.getAttribute('data-page-tab'))).toEqual(['create'])
@@ -239,7 +240,7 @@ describe('studio shell', () => {
     work.status = '创作中'
     work.blocks = [createBlock('block1', 'title', '先量水槽')]
     const api = memoryApi([work])
-    const view = mount(<Studio t={translate('zh')} api={api} width={COMPACT_MIN_PX} />)
+    const view = mount(<Studio t={translate('zh')} api={api} width={COMPACT_MIN_PX} entries={allEntries} />)
     roots.push(view.root)
     await flush()
     await expandMedia(view.host)
@@ -260,7 +261,7 @@ describe('studio shell', () => {
     const work = newWork('xhs', 'work1', '先量水槽')
     work.blocks = [createBlock('block1', 'title', '先量水槽')]
     const api = memoryApi([work])
-    const view = mount(<Studio t={translate('zh')} api={api} width={COMPACT_MIN_PX} />)
+    const view = mount(<Studio t={translate('zh')} api={api} width={COMPACT_MIN_PX} entries={allEntries} />)
     roots.push(view.root)
     await flush()
     await expandMedia(view.host)
@@ -281,7 +282,7 @@ describe('studio shell', () => {
     const drafting = newWork('xhs', 'work2', '先量水槽')
     drafting.status = '创作中'
     const api = memoryApi([pending, drafting])
-    const view = mount(<Studio t={translate('zh')} api={api} width={COMPACT_MIN_PX} />)
+    const view = mount(<Studio t={translate('zh')} api={api} width={COMPACT_MIN_PX} entries={allEntries} />)
     roots.push(view.root)
     await flush()
     await expandMedia(view.host)
@@ -357,7 +358,7 @@ describe('studio shell', () => {
 
   it('expands channels independently and opens the page last used on that channel', async () => {
     const api = memoryApi()
-    const view = mount(<Studio t={translate('zh')} api={api} width={900} />)
+    const view = mount(<Studio t={translate('zh')} api={api} width={900} entries={allEntries} />)
     roots.push(view.root)
     await flush()
     await openWechat(view.host)
@@ -428,7 +429,7 @@ describe('studio shell', () => {
 
   it('collapses a domain on a second click of its own triangle', async () => {
     const api = memoryApi()
-    const view = mount(<Studio t={translate('zh')} api={api} width={900} />)
+    const view = mount(<Studio t={translate('zh')} api={api} width={900} entries={allEntries} />)
     roots.push(view.root)
     await flush()
     await openWechat(view.host)
@@ -445,7 +446,7 @@ describe('studio shell', () => {
 
   it('collapses a channel on a second click of its own triangle', async () => {
     const api = memoryApi()
-    const view = mount(<Studio t={translate('zh')} api={api} width={900} />)
+    const view = mount(<Studio t={translate('zh')} api={api} width={900} entries={allEntries} />)
     roots.push(view.root)
     await flush()
     await openWechat(view.host)
@@ -460,7 +461,7 @@ describe('studio shell', () => {
 
   it('collapses the current channel when its name is clicked again', async () => {
     const api = memoryApi()
-    const view = mount(<Studio t={translate('zh')} api={api} width={900} />)
+    const view = mount(<Studio t={translate('zh')} api={api} width={900} entries={allEntries} />)
     roots.push(view.root)
     await flush()
     await openWechat(view.host)
@@ -508,7 +509,7 @@ describe('studio shell', () => {
     const work = newWork('xhs', 'work1', '先量水槽')
     work.blocks = [createBlock('block1', 'paragraph', '原文')]
     const api = memoryApi([work])
-    const view = mount(<Studio t={translate('zh')} api={api} width={900} />)
+    const view = mount(<Studio t={translate('zh')} api={api} width={900} entries={allEntries} />)
     roots.push(view.root)
     await flush()
     await expandMedia(view.host)
@@ -529,7 +530,7 @@ describe('studio shell', () => {
       createBlock('block2', 'paragraph', '原文'),
     ]
     const api = memoryApi([work])
-    const view = mount(<Studio t={translate('zh')} api={api} width={900} />)
+    const view = mount(<Studio t={translate('zh')} api={api} width={900} entries={allEntries} />)
     roots.push(view.root)
     await flush()
     await expandMedia(view.host)
@@ -546,7 +547,7 @@ describe('studio shell', () => {
     const fetchSpy = vi.fn(() => { throw new Error('external request') })
     vi.stubGlobal('fetch', fetchSpy)
     const api = memoryApi([], [{ id: 'broken', message: 'invalid' }])
-    const view = mount(<Studio t={translate('en')} api={api} width={900} />)
+    const view = mount(<Studio t={translate('en')} api={api} width={900} entries={allEntries} />)
     roots.push(view.root)
     await flush()
     await openWechat(view.host)
@@ -570,7 +571,7 @@ describe('studio shell', () => {
         return base.createWork(channel)
       },
     }
-    const view = mount(<Studio t={translate('zh')} api={api} width={900} />)
+    const view = mount(<Studio t={translate('zh')} api={api} width={900} entries={allEntries} />)
     roots.push(view.root)
     await flush()
     await openWechat(view.host)
@@ -593,6 +594,7 @@ describe('studio shell', () => {
     const face = {
       t: translate('zh'),
       ...base,
+      entries: allEntries,
       createSession: minted,
       async createWork(channel: ChannelId, _accountId?: string, sessionId?: string) {
         seen.push(sessionId)
@@ -612,7 +614,7 @@ describe('studio shell', () => {
   it('keeps the new work when the host cannot mint a session at all', async () => {
     const base = memoryApi()
     const api = { ...base, createSession: async () => undefined }
-    const view = mount(<Studio t={translate('zh')} api={api} width={900} />)
+    const view = mount(<Studio t={translate('zh')} api={api} width={900} entries={allEntries} />)
     roots.push(view.root)
     await flush()
     await openWechat(view.host)
@@ -626,7 +628,7 @@ describe('studio shell', () => {
     const work = newWork('xhs', 'work1', '先量水槽')
     work.blocks = [createBlock('block1', 'paragraph', '原文')]
     const api = memoryApi([work])
-    const view = mount(<Studio t={translate('zh')} api={api} width={900} />)
+    const view = mount(<Studio t={translate('zh')} api={api} width={900} entries={allEntries} />)
     roots.push(view.root)
     await flush()
     await openWechat(view.host)
@@ -662,7 +664,7 @@ describe('studio shell', () => {
       excerpt: '水槽宽度',
     }]
     const api = memoryApi([work])
-    const view = mount(<Studio t={translate('zh')} api={api} width={900} />)
+    const view = mount(<Studio t={translate('zh')} api={api} width={900} entries={allEntries} />)
     roots.push(view.root)
     await flush()
     await expandMedia(view.host)

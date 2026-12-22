@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { StudioApi } from '../src/shell/api.ts'
 import { zh, type StudioKey } from '../src/shell/locales.ts'
 import { Studio } from '../src/shell/Studio.tsx'
+import { mediaEntries } from './capability-entries.ts'
 import { studioStorage, writeStudioView } from '../src/shell/view-state.ts'
 import type { AdapterOutcome, WxAccountSummary } from '../src/shared/adapter.ts'
 import { newWork, type Work } from '../src/shared/work.ts'
@@ -108,7 +109,7 @@ describe('official account switcher', () => {
       [work('work-a', '甲的作品', 'acct-a'), work('work-b', '乙的作品', 'acct-b')],
       { status: 'ready', loggedIn: true, reason: 'ok', accounts, accountId: 'acct-a' },
     )
-    const view = mount(<Studio t={translate} api={api} width={900} />)
+    const view = mount(<Studio t={translate} api={api} width={900} entries={mediaEntries} />)
     roots.push(view.root)
     await flush()
     expect(view.host.querySelector('[data-work-id="work-a"]')).toBeTruthy()
@@ -134,7 +135,7 @@ describe('official account switcher', () => {
     const api = memoryApi([work('work-a', '甲的作品', 'acct-a')], {
       status: 'ready', loggedIn: true, reason: 'ok', accounts, accountId: 'acct-a',
     })
-    const view = mount(<Studio t={translate} api={api} width={900} />)
+    const view = mount(<Studio t={translate} api={api} width={900} entries={mediaEntries} />)
     roots.push(view.root)
     await flush()
     const trigger = view.host.querySelector('[data-action="account-menu"]')
@@ -151,7 +152,7 @@ describe('official account switcher', () => {
 
   it('offers add-account when the roster is empty and hides the switcher on Xiaohongshu', async () => {
     const api = memoryApi([], { status: 'unconfigured', loggedIn: false, reason: 'unconfigured', accounts: [] })
-    const view = mount(<Studio t={translate} api={api} width={900} />)
+    const view = mount(<Studio t={translate} api={api} width={900} entries={mediaEntries} />)
     roots.push(view.root)
     await flush()
     expect(view.host.querySelector('[data-account-switch]')).toBeNull()
@@ -169,7 +170,7 @@ describe('official account switcher', () => {
       [work('legacy-work', '升级前的作品', 'legacy')],
       { status: 'ready', loggedIn: true, reason: 'ok', accounts, accountId: 'legacy', appIdMask: '••••abcd', secretMask: '••••cdef' },
     )
-    const view = mount(<Studio t={translate} api={api} width={900} />)
+    const view = mount(<Studio t={translate} api={api} width={900} entries={mediaEntries} />)
     roots.push(view.root)
     await flush()
     expect(view.host.querySelector('[data-work-id="legacy-work"]')?.textContent).toContain('升级前的作品')
@@ -189,7 +190,7 @@ describe('official account switcher', () => {
     const api = memoryApi([work('work-b', '乙的作品', 'acct-b')], async () => ({
       status: 'ready', loggedIn: true, accounts: [account('acct-a', '甲号', 0), account('acct-b', '乙号', 1)], accountId: 'acct-a',
     }))
-    const view = mount(<Studio t={translate} api={api} width={900} />)
+    const view = mount(<Studio t={translate} api={api} width={900} entries={mediaEntries} />)
     roots.push(view.root)
     await flush()
     expect(view.host.querySelector('[data-account-switch]')?.textContent).toContain('甲号')
@@ -203,7 +204,7 @@ describe('official account switcher', () => {
       [work('work-a', '甲的作品', 'acct-a')],
       { status: 'ready', loggedIn: true, accounts, accountId: 'acct-a' },
     )
-    const view = mount(<Studio t={translate} api={api} width={900} />)
+    const view = mount(<Studio t={translate} api={api} width={900} entries={mediaEntries} />)
     roots.push(view.root)
     await flush()
     await act(async () => { (view.host.querySelector('[data-work-id="work-a"]') as HTMLButtonElement).click() })
@@ -238,7 +239,7 @@ describe('official account switcher', () => {
         draftAuthor: id === 'acct-b' ? '乙作者' : '甲作者',
       }
     })
-    const view = mount(<Studio t={translate} api={api} width={900} />)
+    const view = mount(<Studio t={translate} api={api} width={900} entries={mediaEntries} />)
     roots.push(view.root)
     await flush()
     await act(async () => { buttonNamed(view.host, '甲号')?.click() })
@@ -267,7 +268,7 @@ describe('official account switcher', () => {
     let release: ((value: AdapterOutcome) => void) | undefined
     const roster = new Promise<AdapterOutcome>(resolve => { release = resolve })
     const api = memoryApi([], () => roster)
-    const view = mount(<Studio t={translate} api={api} width={900} />)
+    const view = mount(<Studio t={translate} api={api} width={900} entries={mediaEntries} />)
     roots.push(view.root)
     await flush()
     const button = buttonNamed(view.host, '新作品')
@@ -284,7 +285,7 @@ describe('official account switcher', () => {
 
   it('opens the add-account dialog instead of writing a work when the roster is empty', async () => {
     const api = memoryApi([], { status: 'unconfigured', loggedIn: false, reason: 'unconfigured', accounts: [] })
-    const view = mount(<Studio t={translate} api={api} width={900} />)
+    const view = mount(<Studio t={translate} api={api} width={900} entries={mediaEntries} />)
     roots.push(view.root)
     await flush()
     await act(async () => { buttonNamed(view.host, '添加账号')?.click() })

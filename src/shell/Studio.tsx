@@ -129,6 +129,8 @@ export interface StudioProps {
 type StudioInjected = { t: Translate } & StudioApi & {
   /** Declared child seat for the document chat column. */
   renderSlot?: (key: 'dsh-matrix-studio.doc-chat', owner: { workId: string; sessionId: string; zh: boolean }) => ReactNode
+  /** Level-1 entries to draw. Tests pass another table; the build reads `modules.config`. */
+  entries?: ModuleEntries
 }
 
 /** Centre page. The slot passes locale `t` and the remote methods; a session id is not required. */
@@ -137,7 +139,7 @@ export function StudioMain(injected: StudioInjected): ReactNode {
     t, listWorks, createWork, createSession, ensureSession, addEvidence, saveBrief, adoptVersion, listVersions, getVersion, copyWork,
     cachedToolStatus, restoreVersion,
     addMaterial, removeMaterial, listMaterials, resolveLink, toolStatus, renameWork, deleteWork, acceptPatch, completeTurn, callAdapter,
-    renderSlot,
+    renderSlot, entries,
   } = injected
   const latest = useRef(injected)
   latest.current = injected
@@ -159,7 +161,7 @@ export function StudioMain(injected: StudioInjected): ReactNode {
       addMaterial, removeMaterial, listMaterials, resolveLink, toolStatus, renameWork, deleteWork, acceptPatch, completeTurn, callAdapter,
     ],
   )
-  return <Studio t={t} api={api} host="main" {...(renderSlot === undefined ? {} : {
+  return <Studio t={t} api={api} host="main" {...(entries === undefined ? {} : { entries })} {...(renderSlot === undefined ? {} : {
     renderChat: (owner: { workId: string; sessionId: string; zh: boolean }) =>
       renderSlot('dsh-matrix-studio.doc-chat', owner),
   })} />

@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>核价器金样</title>
+</head>
+<body>
+  <h1>核价器</h1>
+  <p id="keep-sibling">旁边的说明文字保持不动。</p>
+  <div id="price">—</div>
+  <div id="err" hidden>错误提示</div>
+  <p id="keep-footer">页脚口径：满减不叠加。</p>
+  <script>
+    document.getElementById('price').textContent = '¥6.05'
+  </script>
+</body>
+</html>

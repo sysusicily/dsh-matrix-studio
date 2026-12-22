@@ -174,6 +174,20 @@ pnpm run check:lib
 pnpm pack
 ```
 
+## 验收
+
+在仓库根目录直接运行：
+
+```bash
+pnpm run accept     # 构建、核对 lib/，再跑工作台文档回归
+pnpm test           # 全量 Vitest：工作台 + 已实现但默认关闭的多媒体
+pnpm run e2e:office # 隔离宿主上的默认真机点击：工作台 HTML / Word / PPT
+```
+
+`pnpm run accept` 依次执行 `pnpm run build`、`pnpm run check:lib` 与 `pnpm run test:office`，任一步失败则整体失败。`test:office` 覆盖 HTML、Word、PPT 的存储、工具、阅读、选区、版本与导出，不含 `tests/office-parse.spec.ts`（公众号来源解析）。`pnpm run e2e:office` 用独立 `DSH_HOME` 启动宿主，并打开 Chromium 窗口，点击矩阵工坊，走默认工作台的新建、导入、划词、人工修改、撤销和导出。对话改文档会等待写作助手本轮执行结束，再核对目标文字已改上、未点名原文仍在。CI 或设置 `E2E_OFFICE_HEADLESS=1` 时改为无头运行。
+
+共享面（存储、阅读器、选区、版本、素材）变更须先让 `pnpm run test:office` 与 `pnpm run accept` 通过。功能红灯时，`doc-perf-bench` 的耗时结果不能作为放行依据。
+
 ## 推送到 dsh-market
 
 目录来自 [awesome-dsh-plugin](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin)。合并后通常一天内自动收录。

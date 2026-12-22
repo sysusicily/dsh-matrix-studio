@@ -19,12 +19,33 @@ async function makeStore() {
   return new WorkStore(join(dir, 'works'))
 }
 
+async function seededDocx() {
+  const store = await makeStore()
+  const tool = createDocxToolDefinition(store.docs)
+  const { work, document: v1 } = await store.docs.createDocWork('op-1', 'docx', '项目报告', 'sess-docx')
+  await store.docs.prepareDocTurn({
+    workId: work.id,
+    sessionId: 'sess-docx',
+    requestId: 'req-doc',
+    scope: { mode: 'document', baseDocRevision: v1.revision, epoch: v1.epoch },
+  })
+  await tool.execute({
+    mode: 'document',
+    baseDocRevision: 1,
+    blocks: [
+      { kind: 'heading', level: 1, text: '项目总结' },
+      { kind: 'paragraph', runs: [{ text: '核心指标：', bold: true }, { text: '留存率达到 42%。' }] },
+      { kind: 'table', headers: ['渠道', '预算'], rows: [['公众号', '15 万'], ['小红书', '12 万']] },
+    ],
+  }, { sessionId: 'sess-docx' })
+  return { store, tool, work }
+}
+
 describe('matrix_studio_edit_docx tool and Word context routing', () => {
-  it('supports document, replace (text & table col), insert, style, delete, and stale protection', async () => {
+  it('routes Word context to matrix_studio_edit_docx', async () => {
     const store = await makeStore()
     const tool = createDocxToolDefinition(store.docs)
     expect(tool.name).toBe(DOCX_TOOL_NAME)
-
     const { work, document: v1 } = await store.docs.createDocWork('op-1', 'docx', '项目报告', 'sess-docx')
     const turnDoc = {
       workId: work.id,
@@ -33,29 +54,22 @@ describe('matrix_studio_edit_docx tool and Word context routing', () => {
       scope: { mode: 'document' as const, baseDocRevision: v1.revision, epoch: v1.epoch },
     }
     await store.docs.prepareDocTurn(turnDoc)
-    const ctxText = docContextText(turnDoc, v1)
-    expect(ctxText).toContain('matrix_studio_edit_docx')
+    expect(docContextText(turnDoc, v1)).toContain('matrix_studio_edit_docx')
+  })
 
-    // 1. mode="document"
-    const res1 = await tool.execute({
-      mode: 'document',
-      baseDocRevision: 1,
-      blocks: [
-        { kind: 'heading', level: 1, text: '项目总结' },
-        { kind: 'paragraph', runs: [{ text: '核心指标：', bold: true }, { text: '留存率达到 42%。' }] },
-        { kind: 'table', headers: ['渠道', '预算'], rows: [['公众号', '15 万'], ['小红书', '12 万']] },
-      ],
-    }, { sessionId: 'sess-docx' }) as { applied: boolean; revision: number }
-    expect(res1.applied).toBe(true)
-    expect(res1.revision).toBe(2)
-
+  it('writes a whole Word document in mode=document', async () => {
+    const { store, work } = await seededDocx()
     const v2 = await store.docs.readDoc(work.id)
+    expect(v2.revision).toBe(2)
     expect(v2.blocks.map(b => b.kind)).toEqual(['heading', 'paragraph', 'table'])
+  })
+
+  it('replaces selected text and a table column in mode=replace', async () => {
+    const { store, tool, work } = await seededDocx()
+    const v2 = await store.docs.readDoc(work.id)
     const para = v2.blocks[1]!
     const tbl = v2.blocks[2]!
     if (para.kind !== 'paragraph' || tbl.kind !== 'table') throw new Error('unexpected blocks')
-
-    // 2. mode="replace" on text range + table column simultaneously
     await store.docs.prepareDocTurn({
       workId: work.id,
       sessionId: 'sess-docx',
@@ -101,30 +115,35 @@ describe('matrix_studio_edit_docx tool and Word context routing', () => {
       ],
     }, { sessionId: 'sess-docx' }) as { applied: boolean; revision: number }
     expect(res2.applied).toBe(true)
-    expect(res2.revision).toBe(3)
-
     const v3 = await store.docs.readDoc(work.id)
-    expect(v3.blocks[0]?.kind === 'heading' && leafText(v3.blocks[0].leaf)).toBe('项目总结') // untouched
+    expect(v3.blocks[0]?.kind === 'heading' && leafText(v3.blocks[0].leaf)).toBe('项目总结')
     expect(v3.blocks[1]?.kind === 'paragraph' && leafText(v3.blocks[1].leaf)).toBe('核心指标：留存率提升至 50%。')
     expect(v3.blocks[2]?.kind === 'table' && leafText(v3.blocks[2].rows[1]![1]!)).toBe('18 万')
+  })
 
-    // 3. mode="insert" at end
+  it('inserts blocks at the end in mode=insert', async () => {
+    const { store, tool, work } = await seededDocx()
+    const v2 = await store.docs.readDoc(work.id)
     await store.docs.prepareDocTurn({
       workId: work.id,
       sessionId: 'sess-docx',
       requestId: 'req-ins',
-      scope: { mode: 'document', baseDocRevision: v3.revision, epoch: v3.epoch },
+      scope: { mode: 'document', baseDocRevision: v2.revision, epoch: v2.epoch },
     })
     const res3 = await tool.execute({
       mode: 'insert',
       position: 'end',
       blocks: [{ kind: 'paragraph', text: '附注：以上数据经财务复核。' }],
     }, { sessionId: 'sess-docx' }) as { applied: boolean; revision: number }
-    expect(res3.revision).toBe(4)
+    expect(res3.revision).toBe(3)
+    const { bytes } = await store.docs.readDocxBytes(work.id)
+    expect(new TextDecoder().decode(unpackDocx(bytes)['word/document.xml'])).toContain('附注：以上数据经财务复核。')
+  })
 
-    // 4. mode="style" on heading
-    const v4 = await store.docs.readDoc(work.id)
-    const h1 = v4.blocks[0]!
+  it('styles a heading in mode=style', async () => {
+    const { store, tool, work } = await seededDocx()
+    const v2 = await store.docs.readDoc(work.id)
+    const h1 = v2.blocks[0]!
     if (h1.kind !== 'heading') throw new Error('expected heading')
     await store.docs.prepareDocTurn({
       workId: work.id,
@@ -135,8 +154,8 @@ describe('matrix_studio_edit_docx tool and Word context routing', () => {
         selection: {
           id: 'sel-style',
           workId: work.id,
-          epoch: v4.epoch,
-          revisionSnapshot: v4.revision,
+          epoch: v2.epoch,
+          revisionSnapshot: v2.revision,
           createdAt: new Date().toISOString(),
           images: [],
           ranges: [{
@@ -147,16 +166,16 @@ describe('matrix_studio_edit_docx tool and Word context routing', () => {
       },
     })
     await tool.execute({ mode: 'style', target: 1, align: 'center', color: '185ABD' }, { sessionId: 'sess-docx' })
-    const { bytes } = await store.docs.readDocxBytes(work.id)
-    const xml = new TextDecoder().decode(unpackDocx(bytes)['word/document.xml'])
+    const xml = new TextDecoder().decode(unpackDocx((await store.docs.readDocxBytes(work.id)).bytes)['word/document.xml'])
     expect(xml).toContain('w:val="center"')
     expect(xml).toContain('w:val="185ABD"')
-    expect(xml).toContain('附注：以上数据经财务复核。')
+  })
 
-    // 4b. mode="style" on table row sets background shading on every cell in the row
-    const v5 = await store.docs.readDoc(work.id)
-    const tbl5 = v5.blocks[2]!
-    if (tbl5.kind !== 'table') throw new Error('expected table')
+  it('styles a selected table row background in mode=style', async () => {
+    const { store, tool, work } = await seededDocx()
+    const v2 = await store.docs.readDoc(work.id)
+    const tbl = v2.blocks[2]!
+    if (tbl.kind !== 'table') throw new Error('expected table')
     await store.docs.prepareDocTurn({
       workId: work.id,
       sessionId: 'sess-docx',
@@ -166,12 +185,12 @@ describe('matrix_studio_edit_docx tool and Word context routing', () => {
         selection: {
           id: 'sel-row-bg',
           workId: work.id,
-          epoch: v5.epoch,
-          revisionSnapshot: v5.revision,
+          epoch: v2.epoch,
+          revisionSnapshot: v2.revision,
           createdAt: new Date().toISOString(),
           images: [],
           ranges: [{
-            rangeId: 'r-row', blockId: tbl5.id, leafId: tbl5.id, baseRevision: tbl5.revision,
+            rangeId: 'r-row', blockId: tbl.id, leafId: tbl.id, baseRevision: tbl.revision,
             start: 0, end: 3, quote: '公众号',
             table: { scope: 'row', rowIndex: 1, rowCount: 3, colCount: 2 },
           }],
@@ -179,41 +198,79 @@ describe('matrix_studio_edit_docx tool and Word context routing', () => {
       },
     })
     await tool.execute({ mode: 'style', target: 1, background: 'yellow' }, { sessionId: 'sess-docx' })
-    const { bytes: bytesAfterRow } = await store.docs.readDocxBytes(work.id)
-    const xmlAfterRow = new TextDecoder().decode(unpackDocx(bytesAfterRow)['word/document.xml'])
-    expect(xmlAfterRow).toContain('w:fill="FFF2CC"')
-    const v6 = await store.docs.readDoc(work.id)
-    const renderedHtml = renderDocument(v6, '项目报告', undefined, { annotate: true })
-    expect(renderedHtml).toContain('style="background:#FFF2CC"')
+    const xml = new TextDecoder().decode(unpackDocx((await store.docs.readDocxBytes(work.id)).bytes)['word/document.xml'])
+    expect(xml).toContain('w:fill="FFF2CC"')
+    expect(renderDocument(await store.docs.readDoc(work.id), '项目报告', undefined, { annotate: true })).toContain('style="background:#FFF2CC"')
+  })
 
-    // 4c. Style table row without prior selection via blockId + rowIndex and Chinese color name
+  it('styles a table row by blockId and Chinese color name', async () => {
+    const { store, tool, work } = await seededDocx()
+    const v2 = await store.docs.readDoc(work.id)
+    const tbl = v2.blocks[2]!
+    if (tbl.kind !== 'table') throw new Error('expected table')
     await store.docs.prepareDocTurn({
       workId: work.id,
       sessionId: 'sess-docx',
       requestId: 'req-row-direct',
-      scope: { mode: 'document', baseDocRevision: v6.revision, epoch: v6.epoch },
+      scope: { mode: 'document', baseDocRevision: v2.revision, epoch: v2.epoch },
     })
     const directRes = await tool.execute(
-      { mode: 'style', blockId: tbl5.id, rowIndex: 2, background: '黄色' },
+      { mode: 'style', blockId: tbl.id, rowIndex: 2, background: '黄色' },
       { sessionId: 'sess-docx' },
     ) as { applied: boolean; revision: number }
     expect(directRes.applied).toBe(true)
-    expect(directRes.revision).toBe(7)
-    const v7 = await store.docs.readDoc(work.id)
-    const tbl7 = v7.blocks.find(b => b.kind === 'table')!
-    expect(tbl7.kind === 'table' && tbl7.rows[2]!.every(c => c.bg === 'FFF2CC')).toBe(true)
+    const tblAfter = (await store.docs.readDoc(work.id)).blocks.find(b => b.kind === 'table')!
+    expect(tblAfter.kind === 'table' && tblAfter.rows[2]!.every(c => c.bg === 'FFF2CC')).toBe(true)
+  })
 
-    // 5. Stale baseDocRevision rejected
+  it('deletes a targeted block in mode=delete', async () => {
+    const { store, tool, work } = await seededDocx()
+    const v2 = await store.docs.readDoc(work.id)
+    await store.docs.prepareDocTurn({
+      workId: work.id,
+      sessionId: 'sess-docx',
+      requestId: 'req-del',
+      scope: {
+        mode: 'ranges',
+        selection: {
+          id: 'sel-del',
+          workId: work.id,
+          epoch: v2.epoch,
+          revisionSnapshot: v2.revision,
+          createdAt: new Date().toISOString(),
+          images: [],
+          ranges: [{
+            rangeId: 'r-del',
+            blockId: v2.blocks[1]!.id,
+            leafId: v2.blocks[1]!.kind === 'paragraph' ? v2.blocks[1].leaf.id : v2.blocks[1]!.id,
+            baseRevision: v2.blocks[1]!.revision,
+            start: 0,
+            end: 4,
+            quote: '核心指标',
+          }],
+        },
+      },
+    })
+    await tool.execute({ mode: 'delete', targets: [1] }, { sessionId: 'sess-docx' })
+    const after = await store.docs.readDoc(work.id)
+    expect(after.blocks.some(block => block.kind === 'paragraph' && leafText(block.leaf).includes('留存率'))).toBe(false)
+    expect(after.blocks[0]?.kind === 'heading' && leafText(after.blocks[0].leaf)).toBe('项目总结')
+  })
+
+  it('rejects a stale baseDocRevision without writing', async () => {
+    const { store, tool, work } = await seededDocx()
+    const v2 = await store.docs.readDoc(work.id)
     await store.docs.prepareDocTurn({
       workId: work.id,
       sessionId: 'sess-docx',
       requestId: 'req-stale',
-      scope: { mode: 'document', baseDocRevision: 7, epoch: v7.epoch },
+      scope: { mode: 'document', baseDocRevision: v2.revision, epoch: v2.epoch },
     })
     await expect(tool.execute({
       mode: 'document',
       baseDocRevision: 1,
       blocks: [{ kind: 'paragraph', text: '旧基线覆盖' }],
     }, { sessionId: 'sess-docx' })).rejects.toThrow()
+    expect((await store.docs.readDoc(work.id)).revision).toBe(2)
   })
 })

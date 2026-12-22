@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { StudioApi } from '../src/shell/api.ts'
 import { zh, type StudioKey } from '../src/shell/locales.ts'
 import { Studio } from '../src/shell/Studio.tsx'
+import { mediaEntries } from './capability-entries.ts'
 import { studioStorage, writeStudioView } from '../src/shell/view-state.ts'
 import { WX_CONFIG_KEY } from '../src/shell/wx-config-state.ts'
 import type { AdapterOutcome } from '../src/shared/adapter.ts'
@@ -169,7 +170,7 @@ describe('wechat channel pages', () => {
       }
       return { status: 'failed', failure: 'failed' }
     })
-    const view = mount(<Studio t={translate} api={api} width={900} />)
+    const view = mount(<Studio t={translate} api={api} width={900} entries={mediaEntries} />)
     roots.push(view.root)
     await flush()
     await click(buttonNamed(view.host, '配置'))
@@ -202,7 +203,7 @@ describe('wechat channel pages', () => {
       }
       return { status: 'failed', failure: 'failed' }
     })
-    const view = mount(<Studio t={translate} api={api} width={900} />)
+    const view = mount(<Studio t={translate} api={api} width={900} entries={mediaEntries} />)
     roots.push(view.root)
     await flush()
     await click(buttonNamed(view.host, '公众号'))
@@ -225,7 +226,7 @@ describe('wechat channel pages', () => {
       }
       return { status: 'failed', failure: 'failed' }
     })
-    const view = mount(<Studio t={translate} api={api} width={900} />)
+    const view = mount(<Studio t={translate} api={api} width={900} entries={mediaEntries} />)
     roots.push(view.root)
     await flush()
     await click(buttonNamed(view.host, '公众号'))
@@ -260,7 +261,7 @@ describe('wechat channel pages', () => {
       if (method === 'loginStatus') return readyProbe()
       return { status: 'failed', failure: 'failed' }
     })
-    const view = mount(<Studio t={translate} api={api} width={900} />)
+    const view = mount(<Studio t={translate} api={api} width={900} entries={mediaEntries} />)
     roots.push(view.root)
     await flush()
     await click(buttonNamed(view.host, '公众号'))
@@ -318,7 +319,7 @@ describe('wechat channel pages', () => {
       }
       return { status: 'failed', failure: 'failed' }
     })
-    const view = mount(<Studio t={translate} api={api} width={900} />)
+    const view = mount(<Studio t={translate} api={api} width={900} entries={mediaEntries} />)
     roots.push(view.root)
     await flush()
     await click(buttonNamed(view.host, '数据看板'))
@@ -365,7 +366,7 @@ describe('wechat channel pages', () => {
       }
       return { status: 'failed' as const, failure: 'failed' as const }
     })
-    const first = mount(<Studio t={translate} api={api} width={900} />)
+    const first = mount(<Studio t={translate} api={api} width={900} entries={mediaEntries} />)
     roots.push(first.root)
     await flush()
     await click(buttonNamed(first.host, '配置'))
@@ -389,7 +390,7 @@ describe('wechat channel pages', () => {
     expect(stored).not.toContain('mpsecret0123456789abcdef012345')
     act(() => { first.root.unmount() })
     mode = 'hold'
-    const again = mount(<Studio t={translate} api={api} width={900} />)
+    const again = mount(<Studio t={translate} api={api} width={900} entries={mediaEntries} />)
     roots.push(again.root)
     expect((again.host.querySelector('[aria-label="作者"]') as HTMLInputElement).value).toBe('水槽')
     expect((again.host.querySelector('[aria-label="原文链接"]') as HTMLInputElement).value).toBe('https://example.com/a')
@@ -438,7 +439,7 @@ describe('wechat channel pages', () => {
       }
       return { status: 'failed', failure: 'failed' }
     })
-    const view = mount(<Studio t={translate} api={api} width={900} />)
+    const view = mount(<Studio t={translate} api={api} width={900} entries={mediaEntries} />)
     roots.push(view.root)
     await flush()
     await click(buttonNamed(view.host, '配置'))
@@ -487,7 +488,7 @@ describe('wechat channel pages', () => {
       }
       return { status: 'failed', failure: 'failed' }
     })
-    const view = mount(<Studio t={translate} api={api} width={900} />)
+    const view = mount(<Studio t={translate} api={api} width={900} entries={mediaEntries} />)
     roots.push(view.root)
     await flush()
     await click(buttonNamed(view.host, '配置'))

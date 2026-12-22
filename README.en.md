@@ -174,6 +174,20 @@ pnpm run check:lib
 pnpm pack
 ```
 
+## Acceptance
+
+Run these from the repository root:
+
+```bash
+pnpm run accept     # Build, check lib/, then run the workbench document suite
+pnpm test           # Full Vitest: workbench plus implemented media that is hidden by default
+pnpm run e2e:office # Default workbench click-through on an isolated host: HTML / Word / PPT
+```
+
+`pnpm run accept` runs `pnpm run build`, `pnpm run check:lib`, and `pnpm run test:office` in order, and fails if any step fails. `test:office` covers HTML, Word, and PPT storage, tools, reading, selection, versions, and export. It does not include `tests/office-parse.spec.ts`, which belongs to WeChat source parsing. `pnpm run e2e:office` starts the host with an isolated `DSH_HOME`, opens a Chromium window, and clicks through the default workbench: create, import, text selection, manual edit, undo, and export. Agent document edits wait until the turn finishes, then check that the requested text changed and untouched text stayed. CI, or `E2E_OFFICE_HEADLESS=1`, runs headless.
+
+Shared-surface changes (storage, reader, selection, versions, materials) must pass `pnpm run test:office` and `pnpm run accept` first. If functional checks are red, `doc-perf-bench` timings cannot be used as a pass.
+
 ## Submit to dsh-market
 
 The catalog comes from [awesome-dsh-plugin](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin). After the PR merges, it is usually listed within a day.

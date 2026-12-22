@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { StudioApi } from '../src/shell/api.ts'
 import { zh, type StudioKey } from '../src/shell/locales.ts'
 import { Studio } from '../src/shell/Studio.tsx'
+import { mediaEntries } from './capability-entries.ts'
 import { studioStorage, writeStudioView } from '../src/shell/view-state.ts'
 import { acceptPatch, type Selection, type TurnResult } from '../src/shared/patch.ts'
 import { createBlock, createPatch, newWork, type Evidence, type Patch, type Work } from '../src/shared/work.ts'
@@ -163,7 +164,7 @@ describe('creation canvas', () => {
 
   it('renders each channel from its blocks and does not write the work', async () => {
     const api = memoryApi([xhsWork(), wxWork()], () => ({ prose: '', patches: [], unavailable: 'no-work-turn' }))
-    const view = mount(<Studio t={translate} api={api} width={900} />)
+    const view = mount(<Studio t={translate} api={api} width={900} entries={mediaEntries} />)
     roots.push(view.root)
     await flush()
     await openWork(view.host, '小红书', 'xhs1')
@@ -177,7 +178,7 @@ describe('creation canvas', () => {
     expect(api.turns).toBe(0)
     await act(async () => { view.root.unmount() })
     roots.pop()
-    const again = mount(<Studio t={translate} api={api} width={900} />)
+    const again = mount(<Studio t={translate} api={api} width={900} entries={mediaEntries} />)
     roots.push(again.root)
     await flush()
     await openWork(again.host, '小红书', 'xhs1')
@@ -203,7 +204,7 @@ describe('creation canvas', () => {
       seen.push(selection)
       return { prose: '先看水槽。', patches: [] }
     }
-    const view = mount(<Studio t={translate} api={api} width={900} />)
+    const view = mount(<Studio t={translate} api={api} width={900} entries={mediaEntries} />)
     roots.push(view.root)
     await flush()
     await openWork(view.host, '小红书', 'xhs1')
@@ -238,7 +239,7 @@ describe('creation canvas', () => {
       prose: '',
       patches: [createPatch('p1', 1, '别一上来比功能。先看水槽塞不塞得下。')],
     })
-    const view = mount(<Studio t={translate} api={api} width={900} />)
+    const view = mount(<Studio t={translate} api={api} width={900} entries={mediaEntries} />)
     roots.push(view.root)
     await flush()
     await openWork(view.host, '小红书', 'xhs1')
@@ -262,7 +263,7 @@ describe('creation canvas', () => {
 
     const rejected = memoryApi([xhsWork()], () => ({ prose: '', patches: [createPatch('p1', 1, '不该写入')] }))
     rejected.completeTurn = async () => ({ prose: '', patches: [createPatch('p1', 1, '不该写入')] })
-    const second = mount(<Studio t={translate} api={rejected} width={900} />)
+    const second = mount(<Studio t={translate} api={rejected} width={900} entries={mediaEntries} />)
     roots.push(second.root)
     await flush()
     await openWork(second.host, '小红书', 'xhs1')
@@ -282,7 +283,7 @@ describe('creation canvas', () => {
       prose: '',
       patches: [createPatch('p2', 1, '不该出现'), createPatch('p1', 1, '只显示这一条')],
     })
-    const third = mount(<Studio t={translate} api={many} width={900} />)
+    const third = mount(<Studio t={translate} api={many} width={900} entries={mediaEntries} />)
     roots.push(third.root)
     await flush()
     await openWork(third.host, '小红书', 'xhs1')
@@ -294,7 +295,7 @@ describe('creation canvas', () => {
     expect(third.host.querySelector('[data-suggest="p2"]')).toBeNull()
 
     const staleApi = memoryApi([xhsWork()], () => ({ prose: '', patches: [createPatch('p1', 2, '对着旧修订号')] }))
-    const fourth = mount(<Studio t={translate} api={staleApi} width={900} />)
+    const fourth = mount(<Studio t={translate} api={staleApi} width={900} entries={mediaEntries} />)
     roots.push(fourth.root)
     await flush()
     await openWork(fourth.host, '小红书', 'xhs1')
@@ -320,7 +321,7 @@ describe('creation canvas', () => {
         createPatch('p2', 1, '除菌放到后面。'),
       ],
     })
-    const view = mount(<Studio t={translate} api={api} width={900} />)
+    const view = mount(<Studio t={translate} api={api} width={900} entries={mediaEntries} />)
     roots.push(view.root)
     await flush()
     await openWork(view.host, '小红书', 'xhs1')

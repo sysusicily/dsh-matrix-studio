@@ -3,7 +3,7 @@ import { zipSync } from 'fflate'
 import { buildSlideXml, createBlankPptx, SLIDE_H, SLIDE_W } from '../src/host/pptx/pptx-template.js'
 import {
   addSlideToDeck, applyStyleToPptxTableCells, deleteSlideFromDeck, duplicateSlideInDeck,
-  findShapeById, findTableByShapeId, getShapeParagraphs, listSlides, parseXmlStrict,
+  drawingParagraphFlatText, findShapeById, findTableByShapeId, getShapeParagraphs, listSlides, parseXmlStrict,
   reorderSlidesInDeck, replacePptxImage, serializeXml, setSlideBackground, setSlideNotes,
   spliceDrawingParagraphText, unpackPptx, updatePptxTableCells, validateAndPackPptx,
 } from '../src/host/pptx/pptx-ooxml.js'
@@ -100,6 +100,9 @@ describe('PPTX OOXML engine', () => {
     expect(outXml).toContain('val="D24726"')
     expect(outXml).toContain('b="1"')
     expect(() => spliceDrawingParagraphText(sDoc, p, 2, 6, '错配原文', 'X')).toThrow()
+    const appended = drawingParagraphFlatText(p)
+    spliceDrawingParagraphText(sDoc, p, appended.length, appended.length, '', '。')
+    expect(drawingParagraphFlatText(p)).toBe(`${appended}。`)
   })
 
   it('preserves untouched charts, SmartArt, animations, and notes on round-trip', async () => {

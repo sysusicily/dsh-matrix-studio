@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { StudioApi } from '../src/shell/api.ts'
 import { zh, type StudioKey } from '../src/shell/locales.ts'
 import { Studio } from '../src/shell/Studio.tsx'
+import { mediaEntries } from './capability-entries.ts'
 import { studioStorage, writeStudioView } from '../src/shell/view-state.ts'
 import type { AdapterOutcome } from '../src/shared/adapter.ts'
 import { acceptPatch } from '../src/shared/patch.ts'
@@ -155,7 +156,7 @@ describe('xiaohongshu channel pages', () => {
       if (method === 'loginStatus') return phase === 'qr' ? loggedIn() : { status: 'logged-out', loggedIn: false }
       return { status: 'failed', failure: 'failed' }
     })
-    const view = mount(<Studio t={translate} api={api} width={900} />)
+    const view = mount(<Studio t={translate} api={api} width={900} entries={mediaEntries} />)
     roots.push(view.root)
     await flush()
     await openXiaohongshu(view.host, '配置')
@@ -183,7 +184,7 @@ describe('xiaohongshu channel pages', () => {
       if (method === 'loginStatus') return { status: 'logged-out', loggedIn: false }
       return { status: 'failed', failure: 'failed' }
     })
-    const view = mount(<Studio t={translate} api={api} width={900} />)
+    const view = mount(<Studio t={translate} api={api} width={900} entries={mediaEntries} />)
     roots.push(view.root)
     await flush()
     await openXiaohongshu(view.host, '配置')
@@ -206,7 +207,7 @@ describe('xiaohongshu channel pages', () => {
       }
       return { status: 'failed', failure: 'failed' }
     })
-    const view = mount(<Studio t={translate} api={api} width={900} />)
+    const view = mount(<Studio t={translate} api={api} width={900} entries={mediaEntries} />)
     roots.push(view.root)
     await flush()
     await openXiaohongshu(view.host, '配置')
@@ -238,7 +239,7 @@ describe('xiaohongshu channel pages', () => {
       }
       return { status: 'failed', failure: 'failed' }
     })
-    const view = mount(<Studio t={translate} api={api} width={900} />)
+    const view = mount(<Studio t={translate} api={api} width={900} entries={mediaEntries} />)
     roots.push(view.root)
     await flush()
     await openXiaohongshu(view.host)
@@ -266,7 +267,7 @@ describe('xiaohongshu channel pages', () => {
       if (method === 'installStatus') return { status: 'installed', installed: true }
       return { status: 'failed', failure: 'failed' }
     })
-    const view = mount(<Studio t={translate} api={api} width={900} />)
+    const view = mount(<Studio t={translate} api={api} width={900} entries={mediaEntries} />)
     roots.push(view.root)
     await flush()
     await openXiaohongshu(view.host)

@@ -13,6 +13,16 @@ describe('level-1 entry config', () => {
     expect(visibleDomainIds(DOMAIN_ORDER, moduleEntries)).toEqual(on)
   })
 
+  it('opens only the workbench in the product default build', () => {
+    expect(moduleEntries).toEqual({
+      media: false,
+      stock: false,
+      office: true,
+      commerce: false,
+    })
+    expect(visibleDomainIds(DOMAIN_ORDER, moduleEntries)).toEqual(['office'])
+  })
+
   it('draws only the entries a table turns on, in catalog order', () => {
     expect(visibleDomainIds(DOMAIN_ORDER, {
       media: true,

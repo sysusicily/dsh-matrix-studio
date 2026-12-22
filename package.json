@@ -52,7 +52,10 @@
     "clean": "rm -rf lib tsconfig.tsbuildinfo",
     "prepack": "npm run build",
     "check:lib": "pnpm run build && node scripts/check-lib.mjs",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:office": "vitest run --exclude tests/office-parse.spec.ts tests/doc- tests/docx- tests/pptx- tests/office-local-edit.spec.tsx tests/office-interactive-edit.spec.ts tests/doc-perf-bench.spec.ts",
+    "accept": "pnpm run build && pnpm run check:lib && pnpm run test:office",
+    "e2e:office": "playwright test --config playwright.config.ts"
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": ">=4.1.0 <4.2.0 || >=4.2.0-alpha.1 <4.3.0",
@@ -72,6 +75,7 @@
     "@deepseek-ai/dsh-client-ui-slots": "0.2.3-alpha.2",
     "@deepseek-ai/dsh-tools": "0.2.3-alpha.4",
     "@deepseek-ai/dsh-typert-protocol": "0.2.3-alpha.2",
+    "@playwright/test": "^1.66.1",
     "@types/node": "^22.15.0",
     "@types/react": "^18.3.18",
     "@types/react-dom": "^18.3.5",

@@ -38,6 +38,8 @@ type StudioInjected = {
         sessionId: string;
         zh: boolean;
     }) => ReactNode;
+    /** Level-1 entries to draw. Tests pass another table; the build reads `modules.config`. */
+    entries?: ModuleEntries;
 };
 /** Centre page. The slot passes locale `t` and the remote methods; a session id is not required. */
 export declare function StudioMain(injected: StudioInjected): ReactNode;

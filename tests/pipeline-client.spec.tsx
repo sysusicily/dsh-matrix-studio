@@ -10,6 +10,7 @@ import { createBlock, newWork } from '../src/shared/work.ts'
 import { budgetMaterials } from '../src/shared/material.ts'
 import { mirrorFrom } from '../src/shell/session-mirror.ts'
 import { withSelection } from '../src/shell/live-talk.tsx'
+import { mediaEntries } from './capability-entries.ts'
 
 describe('view restore accepts the sources page', () => {
   it('keeps a record whose page is 来源', () => {
@@ -22,7 +23,7 @@ describe('view restore accepts the sources page', () => {
       lastPage: { wx: 'sources' },
       canvasOpen: false,
     }))
-    const view = readStudioView()
+    const view = readStudioView(mediaEntries)
     expect(view.space.page).toBe('sources')
     expect(view.lastPage.wx).toBe('sources')
   })
@@ -36,7 +37,7 @@ describe('view restore accepts the sources page', () => {
       lastPage: { wx: 'sources' },
       canvasOpen: false,
     })
-    expect(readStudioView().space.page).toBe('sources')
+    expect(readStudioView(mediaEntries).space.page).toBe('sources')
   })
 
   it('still falls back to the default page for a page that does not exist', () => {
@@ -49,7 +50,7 @@ describe('view restore accepts the sources page', () => {
       lastPage: {},
       canvasOpen: false,
     }))
-    const view = readStudioView()
+    const view = readStudioView(mediaEntries)
     expect(view.space.page).toBe('create')
   })
 })
