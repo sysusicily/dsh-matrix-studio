@@ -11,7 +11,7 @@ export declare const PANEL_ID = "dsh-matrix-studio";
  * Cordis services this plugin waits for before `apply`.
  * `remote.studio` is not in this list: `apply` mounts it, then a child context injects it.
  */
-export declare const inject: readonly ["slots", "locale", "remote"];
+export declare const inject: readonly ['slots', 'locale', 'remote'];
 /**
  * Register the sidebar row and the centre panel.
  * @param ctx - browser plugin context.

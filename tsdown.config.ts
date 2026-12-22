@@ -2,7 +2,8 @@
 /**
  * Web client artifact. The host loads `exports["./client"]` as a classic script
  * and only accepts a `window.__ModuleLoader__.load` factory. `tsc` stays the
- * host and type build; this bundle is the browser entry.
+ * host and type build; this bundle is the browser entry. The two steps run
+ * together from `scripts/build.mjs`.
  *
  * `checks.legacyCjs` stays off. tsdown warns whenever a CJS build targets
  * modern Node, assuming the package is a published library that should be ESM.

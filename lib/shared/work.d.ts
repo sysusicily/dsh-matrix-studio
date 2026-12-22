@@ -7,12 +7,12 @@ import { type InlineRun } from './inline-runs.js';
 export declare const WORK_VERSION = 1;
 export type WorkStatus = '创作中' | '待确认' | '已交付' | '待复核';
 export declare const WORK_STATUSES: readonly WorkStatus[];
-export declare const XHS_KINDS: readonly ["cover", "title", "paragraph", "tags"];
+export declare const XHS_KINDS: readonly ['cover', 'title', 'paragraph', 'tags'];
 /**
  * WeChat kinds. `heading`, `quote`, `list`, and `image` were added with the
  * creation pipeline; older works carry only the first five and still parse.
  */
-export declare const WX_KINDS: readonly ["cover", "title", "digest", "paragraph", "source", "heading", "quote", "list", "image"];
+export declare const WX_KINDS: readonly ['cover', 'title', 'digest', 'paragraph', 'source', 'heading', 'quote', 'list', 'image'];
 export declare const WORK_TITLE_MAX = 80;
 /** Field limits for a work's brief. Only the topic is required. */
 export declare const BRIEF_LIMITS: {

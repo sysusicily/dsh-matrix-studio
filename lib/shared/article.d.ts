@@ -19,7 +19,7 @@ export declare const ARTICLE_LIMITS: {
  * A tag the serializer may emit. Anything else is escaped to text, so a
  * document that arrives with scripts cannot inject markup into a preview.
  */
-export declare const ARTICLE_TAGS: readonly ["section", "p", "h2", "h3", "blockquote", "ul", "ol", "li", "strong", "em", "a", "img", "figure", "figcaption", "br"];
+export declare const ARTICLE_TAGS: readonly ['section', 'p', 'h2', 'h3', 'blockquote', 'ul', 'ol', 'li', 'strong', 'em', 'a', 'img', 'figure', 'figcaption', 'br'];
 export interface ArticleTheme {
     body: string;
     heading: string;

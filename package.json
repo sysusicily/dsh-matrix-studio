@@ -1,6 +1,6 @@
 {
   "name": "dsh-matrix-studio",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "矩阵工坊：deepseek-harness 的中栏工作台。作品按领域登记，不绑定某一场会话。多媒体运营是第一个启用的领域。",
   "license": "Apache-2.0",
   "type": "module",
@@ -48,8 +48,8 @@
     }
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json && tsdown",
-    "clean": "rm -rf lib",
+    "build": "node scripts/build.mjs",
+    "clean": "rm -rf lib tsconfig.tsbuildinfo",
     "prepack": "npm run build",
     "check:lib": "pnpm run build && node scripts/check-lib.mjs",
     "test": "vitest run"
@@ -80,7 +80,7 @@
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "tsdown": "0.22.2",
-    "typescript": "^5.8.3",
+    "typescript": "^7.1.2",
     "vitest": "^3.2.4"
   },
   "dependencies": {

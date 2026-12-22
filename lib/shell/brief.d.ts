@@ -10,14 +10,14 @@ import type { StudioKey } from './locales.js';
 type Translate = (key: StudioKey, params?: Record<string, unknown>) => string;
 /** What an empty optional field means to the model. These are never stored. */
 export declare const BRIEF_DEFAULTS: {
-    readonly requirements: "信息清楚、语气平实";
-    readonly audience: "对该话题有兴趣的普通读者";
-    readonly tone: "克制可信";
-    readonly length: "1000–1500 字";
+    readonly requirements: '信息清楚、语气平实';
+    readonly audience: '对该话题有兴趣的普通读者';
+    readonly tone: '克制可信';
+    readonly length: '1000–1500 字';
 };
 /** Preset choices the card offers. A free value typed elsewhere still works. */
-export declare const TONE_OPTIONS: readonly ["克制可信", "温和亲切", "直接犀利", "轻松有趣"];
-export declare const LENGTH_OPTIONS: readonly ["800–1000 字", "1000–1500 字", "1500–2200 字"];
+export declare const TONE_OPTIONS: readonly ['克制可信', '温和亲切', '直接犀利', '轻松有趣'];
+export declare const LENGTH_OPTIONS: readonly ['800–1000 字', '1000–1500 字', '1500–2200 字'];
 export interface BriefPromptOptions {
     /** The user's instruction for this round. Empty for the first turn. */
     instruction?: string;

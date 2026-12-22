@@ -6,7 +6,7 @@
  * works as an undo history rather than a mutable pointer.
  */
 import type { Block, Work } from './work.js';
-export declare const VERSION_ORIGINS: readonly ["turn", "restore", "manual"];
+export declare const VERSION_ORIGINS: readonly ['turn', 'restore', 'manual'];
 export type VersionOrigin = typeof VERSION_ORIGINS[number];
 /** One row of the version strip. */
 export interface VersionSummary {

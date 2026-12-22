@@ -11,9 +11,9 @@ export declare class DocTransfer {
         ordinal: number;
         handle: string;
     }[]): {
-        handle: `${string}-${string}-${string}-${string}-${string}`;
         refId: string;
         ordinal: number;
+        handle: `${string}-${string}-${string}-${string}-${string}`;
     }[];
     take(workId: string, handle: string, requestId?: string): string;
     cancel(workId: string, requestId?: string): void;

@@ -2,7 +2,7 @@
  * Compare the HTML we sent with the HTML WeChat stored.
  * Platform rewrites (attribute order, data-*, image host) are not losses.
  */
-export declare const DIFFERENCE_CODES: readonly ["missing-bold", "missing-italic", "missing-link", "missing-style", "missing-block", "text-changed", "image-lost"];
+export declare const DIFFERENCE_CODES: readonly ['missing-bold', 'missing-italic', 'missing-link', 'missing-style', 'missing-block', 'text-changed', 'image-lost'];
 export type DifferenceCode = typeof DIFFERENCE_CODES[number];
 export interface StyleFact {
     tag: string;
