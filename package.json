@@ -1,6 +1,6 @@
 {
   "name": "dsh-matrix-studio",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "矩阵工坊：deepseek-harness 的中栏工作台。作品按领域登记，不绑定某一场会话。多媒体运营是第一个启用的领域。",
   "license": "Apache-2.0",
   "type": "module",

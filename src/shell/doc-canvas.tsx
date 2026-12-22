@@ -33,19 +33,33 @@ interface Props {
   renderChat?: (owner: { workId: string; sessionId: string; zh: boolean }) => ReactNode
 }
 
+export async function base64ToBlobUrl(base64: string, mime: string): Promise<string> {
+  try {
+    if (typeof fetch === 'function') {
+      const res = await fetch(`data:${mime};base64,${base64}`)
+      const blob = await res.blob()
+      return URL.createObjectURL(blob)
+    }
+  } catch { /* Fall back to atob in environments where fetch(data:) is unsupported. */ }
+  const raw = atob(base64)
+  const bytes = new Uint8Array(raw.length)
+  for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i)
+  return URL.createObjectURL(new Blob([bytes], { type: mime }))
+}
+
 function download({ filename, html, mime, base64 }: { filename: string; html: string; mime?: string; base64?: string }) {
-  const link = document.createElement('a')
-  link.download = filename
-  if (base64) {
-    const raw = atob(base64)
-    const bytes = new Uint8Array(raw.length)
-    for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i)
-    link.href = URL.createObjectURL(new Blob([bytes], { type: mime ?? 'application/octet-stream' }))
-  } else {
-    link.href = URL.createObjectURL(new Blob([html], { type: mime ?? 'text/html;charset=utf-8' }))
+  const trigger = (href: string) => {
+    const link = document.createElement('a')
+    link.download = filename
+    link.href = href
+    link.click()
+    setTimeout(() => URL.revokeObjectURL(href), 30000)
   }
-  link.click()
-  setTimeout(() => URL.revokeObjectURL(link.href), 30000)
+  if (base64) {
+    void base64ToBlobUrl(base64, mime ?? 'application/octet-stream').then(trigger)
+  } else {
+    trigger(URL.createObjectURL(new Blob([html], { type: mime ?? 'text/html;charset=utf-8' })))
+  }
 }
 
 export function DocCanvas(props: Props) {
@@ -202,6 +216,8 @@ function Workspace({ api, work, onBack, onWork, zh, beforeLeave, renderChat }: P
    * the banner a one-click path instead of lost text.
    */
   const [pending, setPending] = useState<{ text: string; note: string; take?: () => void }>()
+  const docRootRef = useRef<HTMLDivElement>(null)
+  const dragSplitRef = useRef<number | undefined>(undefined)
   const reader = useRef<DocReaderHandle>(null)
   const interactiveReader = useRef<DocInteractivePreviewHandle>(null)
   const chatStage = useRef<HTMLDivElement>(null)
@@ -1291,7 +1307,7 @@ function Workspace({ api, work, onBack, onWork, zh, beforeLeave, renderChat }: P
       history.current?.showModal()
     }
   }
-  return <div className="ms-doc" data-pane={pane} style={{ '--doc-split': `${view.split}%` } as CSSProperties}>
+  return <div ref={docRootRef} className="ms-doc" data-pane={pane} style={{ '--doc-split': `${view.split}%` } as CSSProperties}>
     <style>{docStyles}</style>
     <div className="ms-doc-head">
       <div className="ms-doc-head-main">
@@ -1326,15 +1342,12 @@ function Workspace({ api, work, onBack, onWork, zh, beforeLeave, renderChat }: P
                 return
               }
               setPdfPreview({ revision: doc.revision, status: 'loading' })
-              void api.renderDocxPdf(id, doc.revision).then(res => {
+              void api.renderDocxPdf(id, doc.revision).then(async res => {
                 if (!res.available || !res.pdfBase64) {
                   setPdfPreview({ revision: doc.revision, status: 'unavailable' })
                   return
                 }
-                const raw = atob(res.pdfBase64)
-                const bytes = new Uint8Array(raw.length)
-                for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i)
-                const url = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }))
+                const url = await base64ToBlobUrl(res.pdfBase64, 'application/pdf')
                 setPdfPreview(prev => {
                   if (prev?.url) URL.revokeObjectURL(prev.url)
                   return { revision: doc.revision, status: 'ready', url, missingFonts: res.missingFonts }
@@ -1353,19 +1366,18 @@ function Workspace({ api, work, onBack, onWork, zh, beforeLeave, renderChat }: P
               }
               setPptxPreview({ revision: doc.revision, status: 'loading' })
               setActiveSlideIdx(0)
-              void api.renderPptxPreview(id, doc.revision).then(res => {
+              void api.renderPptxPreview(id, doc.revision).then(async res => {
                 if (!res.available) {
                   setPptxPreview({ revision: doc.revision, status: 'unavailable' })
                   return
                 }
                 if (res.mode === 'images' && res.slides && res.slides.length > 0) {
-                  const slides = res.slides.map(s => {
-                    const raw = atob(s.pngBase64)
-                    const bytes = new Uint8Array(raw.length)
-                    for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i)
-                    const url = URL.createObjectURL(new Blob([bytes], { type: 'image/png' }))
-                    return { page: s.page, url, width: s.width, height: s.height }
-                  })
+                  const slides = await Promise.all(res.slides.map(async s => ({
+                    page: s.page,
+                    url: await base64ToBlobUrl(s.pngBase64, 'image/png'),
+                    width: s.width,
+                    height: s.height,
+                  })))
                   setPptxPreview(prev => {
                     prev?.slides?.forEach(s => URL.revokeObjectURL(s.url))
                     if (prev?.pdfUrl) URL.revokeObjectURL(prev.pdfUrl)
@@ -1374,10 +1386,7 @@ function Workspace({ api, work, onBack, onWork, zh, beforeLeave, renderChat }: P
                   return
                 }
                 if (res.pdfBase64) {
-                  const raw = atob(res.pdfBase64)
-                  const bytes = new Uint8Array(raw.length)
-                  for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i)
-                  const pdfUrl = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }))
+                  const pdfUrl = await base64ToBlobUrl(res.pdfBase64, 'application/pdf')
                   setPptxPreview(prev => {
                     prev?.slides?.forEach(s => URL.revokeObjectURL(s.url))
                     if (prev?.pdfUrl) URL.revokeObjectURL(prev.pdfUrl)
@@ -1609,7 +1618,24 @@ function Workspace({ api, work, onBack, onWork, zh, beforeLeave, renderChat }: P
         onPointerMove={e => {
           if (!e.currentTarget.hasPointerCapture(e.pointerId)) return
           const box = e.currentTarget.parentElement!.getBoundingClientRect()
-          resize(100 * (e.clientX - box.left) / box.width)
+          if (box.width <= 0) return
+          const next = Math.max(28, Math.min(46, Math.round(100 * (e.clientX - box.left) / box.width)))
+          dragSplitRef.current = next
+          docRootRef.current?.style.setProperty('--doc-split', `${next}%`)
+        }}
+        onPointerUp={() => {
+          if (dragSplitRef.current !== undefined) {
+            const committedSplit = dragSplitRef.current
+            dragSplitRef.current = undefined
+            resize(committedSplit)
+          }
+        }}
+        onLostPointerCapture={() => {
+          if (dragSplitRef.current !== undefined) {
+            const committedSplit = dragSplitRef.current
+            dragSplitRef.current = undefined
+            resize(committedSplit)
+          }
         }} onKeyDown={e => {
           if (e.key === 'ArrowLeft') resize(view.split - 1)
           if (e.key === 'ArrowRight') resize(view.split + 1)
@@ -1691,7 +1717,7 @@ function Workspace({ api, work, onBack, onWork, zh, beforeLeave, renderChat }: P
                           cursor: 'pointer',
                         }}
                       >
-                        <img src={s.url} alt={`${s.page}`} style={{ display: 'block', width: 96, height: 54, objectFit: 'cover', borderRadius: 4 }} />
+                        <img src={s.url} alt={`${s.page}`} loading="lazy" decoding="async" style={{ display: 'block', width: 96, height: 54, objectFit: 'cover', borderRadius: 4 }} />
                       </button>
                     ))}
                   </div>

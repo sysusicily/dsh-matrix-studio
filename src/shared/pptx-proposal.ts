@@ -36,12 +36,31 @@ export interface PptxSlideInput {
   notes?: string
 }
 
-export interface PptxReplaceEdit {
+export interface PptxStyleFields {
+  align?: PptxAlign
+  bold?: boolean
+  italic?: boolean
+  underline?: boolean
+  color?: string
+  background?: string
+  highlight?: string
+  fontSize?: number
+}
+
+export interface PptxReplaceEdit extends PptxStyleFields {
   target?: number
   text?: string
   cells?: string[]
   imageSrc?: string
   alt?: string
+}
+
+export interface PptxStyleEdit extends PptxStyleFields {
+  target?: number
+  targets?: number[]
+  blockId?: string
+  rowIndex?: number
+  slideNumber?: number
 }
 
 export type PptxProposal =
@@ -52,22 +71,16 @@ export type PptxProposal =
   | { mode: 'reorder_slides'; requestId?: string; order?: number[]; from?: number; to?: number }
   | { mode: 'update_slide'; requestId?: string; slideNumber: number; background?: string; notes?: string; slide?: PptxSlideInput; theme?: PptxTheme }
   | { mode: 'replace'; requestId?: string; edits: PptxReplaceEdit[] }
-  | {
+  | ({
     mode: 'style'
     requestId?: string
     target?: number
+    targets?: number[]
+    edits?: PptxStyleEdit[]
     blockId?: string
     rowIndex?: number
     slideNumber?: number
-    align?: PptxAlign
-    bold?: boolean
-    italic?: boolean
-    underline?: boolean
-    color?: string
-    background?: string
-    highlight?: string
-    fontSize?: number
-  }
+  } & PptxStyleFields)
 
 const THEMES = new Set<PptxTheme>(['business', 'dark', 'warm', 'minimal'])
 const LAYOUTS = new Set<PptxSlideLayout>(['title', 'section', 'bullets', 'twoColumn', 'table', 'imageText', 'kpi', 'blank'])
@@ -245,15 +258,118 @@ function parseSlidesArray(raw: unknown, label: string, max = 60): { ok: true; sl
   return { ok: true, slides }
 }
 
+const PPTX_STYLE_KEYS = ['align', 'bold', 'italic', 'underline', 'color', 'background', 'highlight', 'fontSize'] as const
+
+function parsePptxStyleFields(
+  obj: Record<string, unknown>,
+  label: string,
+): { ok: true; style: PptxStyleFields; hasStyle: boolean } | { ok: false; reason: string } {
+  const out: PptxStyleFields = {}
+  if (obj.align !== undefined) {
+    if (typeof obj.align !== 'string' || !ALIGNS.has(obj.align as PptxAlign)) {
+      return { ok: false, reason: `${label} 的 align 仅支持 left / center / right / justify。` }
+    }
+    out.align = obj.align as PptxAlign
+  }
+  for (const flag of ['bold', 'italic', 'underline'] as const) {
+    if (obj[flag] !== undefined) {
+      if (typeof obj[flag] !== 'boolean') return { ok: false, reason: `${label} 的 ${flag} 必须是布尔值。` }
+      out[flag] = obj[flag]
+    }
+  }
+  if (obj.color !== undefined) {
+    const parsed = parseColor(obj.color, NAMED_TEXT_COLORS, `${label}.color`)
+    if (!parsed.ok) return parsed
+    out.color = parsed.hex
+  }
+  if (obj.background !== undefined) {
+    const parsed = parseColor(obj.background, NAMED_COLORS, `${label}.background`)
+    if (!parsed.ok) return parsed
+    out.background = parsed.hex
+  }
+  if (obj.highlight !== undefined) {
+    const parsed = parseColor(obj.highlight, NAMED_COLORS, `${label}.highlight`)
+    if (!parsed.ok) return parsed
+    out.highlight = parsed.hex
+  }
+  if (obj.fontSize !== undefined) {
+    if (typeof obj.fontSize !== 'number' || !Number.isFinite(obj.fontSize) || obj.fontSize < 6 || obj.fontSize > 120) {
+      return { ok: false, reason: `${label} 的 fontSize 必须是 6~120 之间的磅值数字。` }
+    }
+    out.fontSize = obj.fontSize
+  }
+  const hasStyle = out.align !== undefined || out.bold !== undefined || out.italic !== undefined
+    || out.underline !== undefined || out.color !== undefined || out.background !== undefined
+    || out.highlight !== undefined || out.fontSize !== undefined
+  return { ok: true, style: out, hasStyle }
+}
+
+function parseTargetArray(raw: unknown, label: string): { ok: true; targets: number[] } | { ok: false; reason: string } {
+  if (!Array.isArray(raw) || raw.length === 0 || raw.length > 50) {
+    return { ok: false, reason: `${label} 必须是包含 1~50 个正整数序号的数组。` }
+  }
+  const targets: number[] = []
+  const seen = new Set<number>()
+  for (let i = 0; i < raw.length; i++) {
+    if (!isRevision(raw[i])) return { ok: false, reason: `${label}[${i}] 必须是正整数。` }
+    const n = raw[i] as number
+    if (!seen.has(n)) {
+      seen.add(n)
+      targets.push(n)
+    }
+  }
+  return { ok: true, targets }
+}
+
+function parseStyleItem(raw: unknown, label: string): { ok: true; edit: PptxStyleEdit } | { ok: false; reason: string } {
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { ok: false, reason: `${label} 必须是 JSON 对象。` }
+  }
+  const obj = raw as Record<string, unknown>
+  const allowed = new Set(['target', 'targets', 'blockId', 'rowIndex', 'slideNumber', ...PPTX_STYLE_KEYS])
+  const extra = Object.keys(obj).filter(k => !allowed.has(k))
+  if (extra.length > 0) return { ok: false, reason: `${label} 包含不支持的字段：${extra.join(', ')}。` }
+  const out: PptxStyleEdit = {}
+  if (obj.target !== undefined) {
+    if (!isRevision(obj.target)) return { ok: false, reason: `${label} 的 target 必须是正整数。` }
+    out.target = obj.target
+  }
+  if (obj.targets !== undefined) {
+    const parsed = parseTargetArray(obj.targets, `${label}.targets`)
+    if (!parsed.ok) return parsed
+    out.targets = parsed.targets
+  }
+  if (obj.blockId !== undefined) {
+    if (!isDocId(obj.blockId)) return { ok: false, reason: `${label} 的 blockId 无效。` }
+    out.blockId = obj.blockId
+  }
+  if (obj.rowIndex !== undefined) {
+    if (typeof obj.rowIndex !== 'number' || !Number.isInteger(obj.rowIndex) || obj.rowIndex < 0) {
+      return { ok: false, reason: `${label} 的 rowIndex 必须是非负整数。` }
+    }
+    out.rowIndex = obj.rowIndex
+  }
+  if (obj.slideNumber !== undefined) {
+    if (!isRevision(obj.slideNumber)) return { ok: false, reason: `${label} 的 slideNumber 必须是 1 起算的正整数。` }
+    out.slideNumber = obj.slideNumber
+  }
+  const styleParsed = parsePptxStyleFields(obj, label)
+  if (!styleParsed.ok) return styleParsed
+  if (!styleParsed.hasStyle) {
+    return { ok: false, reason: `${label} 至少需要提供一项样式属性（align / bold / italic / underline / color / background / highlight / fontSize）。` }
+  }
+  return { ok: true, edit: { ...out, ...styleParsed.style } }
+}
+
 function parseReplaceItem(raw: unknown, label: string): { ok: true; edit: PptxReplaceEdit } | { ok: false; reason: string } {
   if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
     return { ok: false, reason: `${label} 必须是 JSON 对象。` }
   }
   const obj = raw as Record<string, unknown>
-  const allowed = new Set(['target', 'text', 'cells', 'imageSrc', 'alt'])
+  const allowed = new Set(['target', 'text', 'cells', 'imageSrc', 'alt', ...PPTX_STYLE_KEYS])
   const extra = Object.keys(obj).filter(k => !allowed.has(k))
   if (extra.length > 0) {
-    return { ok: false, reason: `${label} 包含不支持的字段：${extra.join(', ')}（仅支持 target / text / cells / imageSrc / alt）。` }
+    return { ok: false, reason: `${label} 包含不支持的字段：${extra.join(', ')}（仅支持 target / text / cells / imageSrc / alt 及可选样式字段）。` }
   }
   const out: PptxReplaceEdit = {}
   if (obj.target !== undefined) {
@@ -280,10 +396,12 @@ function parseReplaceItem(raw: unknown, label: string): { ok: true; edit: PptxRe
     if (!isValidStr(obj.alt, 4096)) return { ok: false, reason: `${label}.alt 必须是有效字符串（≤ 4KB）。` }
     out.alt = obj.alt
   }
-  if (out.text === undefined && out.cells === undefined && out.imageSrc === undefined && out.alt === undefined) {
+  const styleParsed = parsePptxStyleFields(obj, label)
+  if (!styleParsed.ok) return styleParsed
+  if (out.text === undefined && out.cells === undefined && out.imageSrc === undefined && out.alt === undefined && !styleParsed.hasStyle) {
     return { ok: false, reason: `${label} 缺少替换内容，请至少提供 text / cells / imageSrc / alt 之一。` }
   }
-  return { ok: true, edit: out }
+  return { ok: true, edit: { ...out, ...styleParsed.style } }
 }
 
 export function parsePptxProposalResult(value: unknown): { ok: true; proposal: PptxProposal } | { ok: false; reason: string } {
@@ -302,6 +420,15 @@ export function parsePptxProposalResult(value: unknown): { ok: true; proposal: P
     return { ok: false, reason: 'requestId 格式无效。' }
   }
   const mode = obj.mode
+  // Harmless context metadata (e.g. baseDocRevision) is tolerated on all modes
+  // so models echoing revision from docContextText are never rejected.
+  if (mode !== 'deck' && Object.hasOwn(obj, 'baseDocRevision')) {
+    if (obj.baseDocRevision !== undefined && !isRevision(obj.baseDocRevision)) {
+      return { ok: false, reason: 'baseDocRevision 必须是正整数。' }
+    }
+    const { baseDocRevision: _b, ...rest } = obj
+    obj = rest
+  }
 
   if (mode === 'deck') {
     const extra = Object.keys(obj).filter(k => !['mode', 'requestId', 'baseDocRevision', 'theme', 'slides'].includes(k))
@@ -502,66 +629,24 @@ export function parsePptxProposalResult(value: unknown): { ok: true; proposal: P
   }
 
   if (mode === 'style') {
-    const allowed = new Set(['mode', 'requestId', 'target', 'blockId', 'rowIndex', 'slideNumber', 'align', 'bold', 'italic', 'underline', 'color', 'background', 'highlight', 'fontSize'])
-    const extra = Object.keys(obj).filter(k => !allowed.has(k))
-    if (extra.length > 0) return { ok: false, reason: `mode="style" 包含不支持的字段：${extra.join(', ')}。` }
-    const out: Extract<PptxProposal, { mode: 'style' }> = { mode: 'style', ...(requestId !== undefined ? { requestId } : {}) }
-    if (obj.target !== undefined) {
-      if (!isRevision(obj.target)) return { ok: false, reason: 'mode="style" 的 target 必须是正整数。' }
-      out.target = obj.target
-    }
-    if (obj.blockId !== undefined) {
-      if (!isDocId(obj.blockId)) return { ok: false, reason: 'mode="style" 的 blockId 无效。' }
-      out.blockId = obj.blockId
-    }
-    if (obj.rowIndex !== undefined) {
-      if (typeof obj.rowIndex !== 'number' || !Number.isInteger(obj.rowIndex) || obj.rowIndex < 0) {
-        return { ok: false, reason: 'mode="style" 的 rowIndex 必须是非负整数。' }
+    if (Array.isArray(obj.edits)) {
+      const extra = Object.keys(obj).filter(k => k !== 'mode' && k !== 'requestId' && k !== 'edits')
+      if (extra.length > 0) return { ok: false, reason: `mode="style" 包含不支持的字段：${extra.join(', ')}。` }
+      if (obj.edits.length === 0 || obj.edits.length > 50) {
+        return { ok: false, reason: 'mode="style" 的 edits 必须包含 1~50 条样式项。' }
       }
-      out.rowIndex = obj.rowIndex
-    }
-    if (obj.slideNumber !== undefined) {
-      if (!isRevision(obj.slideNumber)) return { ok: false, reason: 'mode="style" 的 slideNumber 必须是 1 起算的正整数。' }
-      out.slideNumber = obj.slideNumber
-    }
-    if (obj.align !== undefined) {
-      if (typeof obj.align !== 'string' || !ALIGNS.has(obj.align as PptxAlign)) {
-        return { ok: false, reason: 'mode="style" 的 align 仅支持 left / center / right / justify。' }
+      const edits: PptxStyleEdit[] = []
+      for (let i = 0; i < obj.edits.length; i++) {
+        const parsed = parseStyleItem(obj.edits[i], `edits[${i}]`)
+        if (!parsed.ok) return parsed
+        edits.push(parsed.edit)
       }
-      out.align = obj.align as PptxAlign
+      return { ok: true, proposal: { mode: 'style', ...(requestId !== undefined ? { requestId } : {}), edits } }
     }
-    for (const flag of ['bold', 'italic', 'underline'] as const) {
-      if (obj[flag] !== undefined) {
-        if (typeof obj[flag] !== 'boolean') return { ok: false, reason: `mode="style" 的 ${flag} 必须是布尔值。` }
-        out[flag] = obj[flag]
-      }
-    }
-    if (obj.color !== undefined) {
-      const parsed = parseColor(obj.color, NAMED_TEXT_COLORS, 'mode="style".color')
-      if (!parsed.ok) return parsed
-      out.color = parsed.hex
-    }
-    if (obj.background !== undefined) {
-      const parsed = parseColor(obj.background, NAMED_COLORS, 'mode="style".background')
-      if (!parsed.ok) return parsed
-      out.background = parsed.hex
-    }
-    if (obj.highlight !== undefined) {
-      const parsed = parseColor(obj.highlight, NAMED_COLORS, 'mode="style".highlight')
-      if (!parsed.ok) return parsed
-      out.highlight = parsed.hex
-    }
-    if (obj.fontSize !== undefined) {
-      if (typeof obj.fontSize !== 'number' || !Number.isFinite(obj.fontSize) || obj.fontSize < 6 || obj.fontSize > 120) {
-        return { ok: false, reason: 'mode="style" 的 fontSize 必须是 6~120 之间的磅值数字。' }
-      }
-      out.fontSize = obj.fontSize
-    }
-    const hasStyle = out.align !== undefined || out.bold !== undefined || out.italic !== undefined
-      || out.underline !== undefined || out.color !== undefined || out.background !== undefined
-      || out.highlight !== undefined || out.fontSize !== undefined
-    if (!hasStyle) return { ok: false, reason: 'mode="style" 至少需要提供一项样式属性（align / bold / italic / underline / color / background / highlight / fontSize）。' }
-    return { ok: true, proposal: out }
+    const { mode: _m, requestId: _r, ...rest } = obj
+    const parsed = parseStyleItem(rest, 'mode="style"')
+    if (!parsed.ok) return parsed
+    return { ok: true, proposal: { mode: 'style', ...(requestId !== undefined ? { requestId } : {}), ...parsed.edit } }
   }
 
   return { ok: false, reason: `不支持的 mode 值：${String(mode)}（仅支持 deck / add_slide / duplicate_slide / delete_slide / reorder_slides / update_slide / replace / style）。` }

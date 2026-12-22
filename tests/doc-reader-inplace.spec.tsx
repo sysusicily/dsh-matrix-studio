@@ -139,6 +139,46 @@ describe('DocReader flicker-free in-place updates', () => {
     expect(b2Rect).toHaveBeenCalledTimes(2)
     // scrollY compensated by +120px (500 + 120 = 620) so b2 remains at viewport top=40.
     expect(scrollToSpy).toHaveBeenCalledWith(0, 620)
+    // Patching class is cleaned up after restoring scroll.
+    expect(idoc.documentElement.classList.contains('ms-patching')).toBe(false)
+  })
+
+  it('restores the reader scroll after content-visibility clamping when patching ends', async () => {
+    const initialHtml =
+      '<!doctype html><html lang="zh"><head><title>T</title><style>body{margin:0}</style></head>'
+      + '<body><div class="doc-shell" data-toc="false"><article class="doc-sheet">'
+      + '<header class="doc-meta"><span>HTML</span></header>'
+      + '<div class="doc-content">'
+      + '<div data-block="b1">打开的 HTML 引用原文</div>'
+      + '</div></article></div></body></html>'
+    const nextHtml = initialHtml.replace('引用原文', '引用已改')
+    const idoc = new DOMParser().parseFromString(initialHtml, 'text/html')
+    let y = 800
+    const scrollTo = vi.fn((_x: number, nextY: number) => { y = nextY })
+    Object.defineProperty(idoc, 'defaultView', {
+      value: {
+        scrollX: 0,
+        get scrollY() { return y },
+        scrollTo,
+        requestAnimationFrame: (cb: FrameRequestCallback) => setTimeout(() => cb(0), 0) as unknown as number,
+        addEventListener() {},
+        removeEventListener() {},
+      },
+      configurable: true,
+    })
+    const origRemove = idoc.documentElement.classList.remove.bind(idoc.documentElement.classList)
+    vi.spyOn(idoc.documentElement.classList, 'remove').mockImplementation((...tokens: string[]) => {
+      origRemove(...tokens)
+      // Re-enabling content-visibility:auto can clamp a replaced HTML block to the top.
+      if (tokens.includes('ms-patching')) y = 0
+    })
+
+    expect(patchIframeDocument(idoc, nextHtml)).toBe(true)
+    await vi.waitFor(() => {
+      expect(y).toBe(800)
+      expect(idoc.documentElement.classList.contains('ms-patching')).toBe(false)
+    })
+    expect(idoc.querySelector('[data-block="b1"]')?.textContent).toContain('引用已改')
   })
 
   it('keeps the reader scrolled after a quoted sentence is restyled in place', async () => {

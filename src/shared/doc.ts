@@ -1,4 +1,5 @@
 import { buildRawHtmlMap, sliceRawHtml } from './doc-raw.js'
+import { DOC_STYLE_GUIDE } from './doc-theme.js'
 
 export type DocFormat = 'html' | 'docx' | 'pptx'
 export type DocAuthor = 'human' | 'agent' | 'import'
@@ -636,7 +637,72 @@ export function documentOutline(doc: DocDocument, limit = 6000, priority?: Reado
 }
 
 /** Characters of surrounding text a ranged turn carries. */
-const LOCAL_OUTLINE_LIMIT = 2400
+const LOCAL_OUTLINE_LIMIT = 1000
+const CONTEXT_MAX_CHARS = 16000
+const STATIC_HTML_CONTEXT_MAX_CHARS = 32000
+
+const PURE_STYLE_RE = /(?:标黄|标红|标绿|标蓝|标黑|标白|高亮|底纹|背景|着色|加粗|斜体|下划线|颜色|字体|对齐|居中|字号|highlight|background|yellow|color|bold)/i
+const REWRITE_INTENT_RE = /(?:改成|改为|改得|替换|改写|重写|修改为|换成|精简|精炼|缩短|扩写|补充|增加|删除|去掉|删掉|翻译|润色|改字|修改文字|优化文字|改一下|改下|replace|rewrite|change\s+.+\s+to)/i
+
+function isPureStyleIntent(userPrompt?: string): boolean {
+  return typeof userPrompt === 'string' && PURE_STYLE_RE.test(userPrompt) && !REWRITE_INTENT_RE.test(userPrompt)
+}
+
+/** Compact neighboring outline around quoted blocks (excluding the quoted blocks themselves to avoid duplicating quotes). */
+function neighborOutline(doc: DocDocument, quotedIds: ReadonlySet<string>, limit = LOCAL_OUTLINE_LIMIT): Outline {
+  if (limit <= 0 || doc.blocks.length === 0) return { text: '', truncated: doc.blocks.length > 0 }
+  const neighborIndices = new Set<number>()
+  for (let i = 0; i < doc.blocks.length; i++) {
+    if (!quotedIds.has(doc.blocks[i]!.id)) continue
+    for (let d = -2; d <= 2; d++) {
+      const idx = i + d
+      if (idx >= 0 && idx < doc.blocks.length && !quotedIds.has(doc.blocks[idx]!.id)) {
+        neighborIndices.add(idx)
+      }
+    }
+  }
+  const ordered = [...neighborIndices].sort((a, b) => a - b)
+  const lines: string[] = []
+  let used = 0
+  for (const idx of ordered) {
+    if (used >= limit) break
+    const block = doc.blocks[idx]!
+    const shortText = blockWords(block).slice(0, 70)
+    const line = JSON.stringify({ n: idx + 1, id: block.id, kind: block.kind, text: shortText })
+    if (used + line.length > limit) break
+    lines.push(line)
+    used += line.length + 1
+  }
+  const omitted = doc.blocks.length - lines.length - quotedIds.size
+  if (omitted > 0) {
+    lines.push(JSON.stringify({ note: `其余 ${omitted} 块已省略（非调整区不可改）`, total: doc.blocks.length }))
+  }
+  return { text: lines.join('\n'), truncated: omitted > 0 }
+}
+
+/** Assemble context with guaranteed instruction + target budget; only the outline (or excess header) is trimmed to fit `maxChars`, so `instructionLines` are never truncated. */
+function assembleBudgetedContext(
+  headerLines: string[],
+  instructionLines: string[],
+  outlineLabel: string,
+  buildOutline: (budget: number) => Outline,
+  maxChars = CONTEXT_MAX_CHARS,
+): string {
+  const headerText = headerLines.join('\n')
+  const instrText = instructionLines.join('\n')
+  const fixedLen = headerText.length + instrText.length + 1
+  const remaining = Math.max(0, maxChars - fixedLen - outlineLabel.length - 64)
+  if (remaining < 120) {
+    if (fixedLen <= maxChars) return `${headerText}\n${instrText}`
+    const headerBudget = Math.max(256, maxChars - instrText.length - 48)
+    return `${headerText.slice(0, headerBudget)}\n…（目标摘录已截断）\n${instrText}`
+  }
+  const outline = buildOutline(remaining)
+  const parts = outline.text
+    ? [...headerLines, `${outlineLabel}${outline.truncated ? '，已截断' : ''}】`, outline.text, ...instructionLines]
+    : [...headerLines, ...instructionLines]
+  return parts.join('\n')
+}
 
 /**
  * Render one turn as the message text the model acts on.
@@ -723,212 +789,198 @@ export function docContextText(
   const selection = scope.mode === 'document' ? undefined : scope.selection
   if (doc?.format === 'pptx') {
     const pptxTool = tool === DOC_TOOL_NAME ? docToolName('pptx') : tool
-    const anchors = selection?.ranges.map(({ rangeId, blockId, leafId, baseRevision, start, end, quote, table }) => ({
-      rangeId, blockId, leafId, baseRevision, start, end, quote: quote.slice(0, 400),
-      ...(table ? { table } : {}),
-    })) ?? []
-    const images = selection?.images.map(({ refId, ordinal, blockId, baseRevision, assetId, alt, width, height }) => ({
-      refId, ordinal, blockId, baseRevision, assetId, alt, width, height,
-    })) ?? []
     const mode = scope.mode === 'document' ? `document v${scope.baseDocRevision}` : scope.mode
     const targets = selection ? selectionTargets(selection) : []
     const hasLocalTargets = scope.mode === 'ranges' && targets.length > 0
-    const lines = [
+    const blockById = new Map(doc.blocks.map(b => [b.id, b]))
+    const compactTargets = targets.map(item => {
+      if (item.kind === 'image') {
+        return {
+          target: item.target,
+          type: 'image' as const,
+          blockId: item.image.blockId,
+          assetId: item.image.assetId,
+          alt: item.image.alt,
+          width: item.image.width,
+          height: item.image.height,
+        }
+      }
+      const a = item.anchor
+      const block = blockById.get(a.blockId)
+      return {
+        target: item.target,
+        type: targetKindLabel(item, block),
+        blockId: a.blockId,
+        ...(a.table ? { table: a.table } : {}),
+        quote: a.quote.slice(0, 400),
+      }
+    })
+    const headerLines = [
       DOC_CONTEXT_MARKER,
       JSON.stringify({
         requestId: turn.requestId,
         format: 'pptx',
         scope: mode,
         baseDocRevision: doc.revision,
-        ranges: anchors,
-        images,
+        ...(hasLocalTargets ? { targets: compactTargets } : {}),
       }),
     ]
-    if (scope.mode !== 'ask') {
-      const priority = new Set([...anchors.map(a => a.blockId), ...images.map(i => i.blockId)])
-      const outline = documentOutline(doc, scope.mode === 'document' ? undefined : LOCAL_OUTLINE_LIMIT, priority)
-      lines.push(`【当前 PPT (.pptx) 内容 · 只读，共 ${doc.blocks.length} 块${outline.truncated ? '，已截断' : ''}】`, outline.text)
-      if (hasLocalTargets) {
-        const targetDetails = targets.map(item => {
-          if (item.kind === 'image') {
-            return JSON.stringify({
-              target: item.target,
-              type: 'image',
-              blockId: item.image.blockId,
-              assetId: item.image.assetId,
-              alt: item.image.alt,
-              width: item.image.width,
-              height: item.image.height,
-            })
-          }
-          const a = item.anchor
-          const block = doc.blocks.find(b => b.id === a.blockId)
-          const type = targetKindLabel(item, block)
-          return JSON.stringify({
-            target: item.target,
-            type,
-            blockId: a.blockId,
-            ...(a.table ? { table: a.table } : {}),
-            quote: a.quote.slice(0, 400),
-          })
-        })
-        lines.push('【被引用目标明细 · 仅修改下列 target，非调整区与原生图表/SmartArt/动画物理锁定】', targetDetails.join('\n'))
-      }
-      if (scope.mode === 'document') {
-        const deckShape = JSON.stringify({
-          mode: 'deck',
-          theme: 'business',
-          baseDocRevision: scope.baseDocRevision,
-          slides: [
-            { layout: 'title', title: '<封面主标题>', subtitle: '<副标题>' },
-            { layout: 'bullets', title: '<页面标题>', bullets: ['<要点1>', '<要点2>'] },
-          ],
-        })
-        lines.push(
-          `【要求】右侧画布显示的是矩阵工坊内部管理的原生 PPT (.pptx) 演示文稿（并非工作区 artifacts/ 或磁盘上的 .pptx 文件）。整套起草请直接调用「${pptxTool}」：${deckShape}。`,
-          '【幻灯片级操作】支持 add_slide（position: before/after/end, slides）、duplicate_slide（slideNumber, position）、delete_slide（slideNumbers）、reorder_slides（order 或 from/to）、update_slide（slideNumber, background/notes/slide）。',
-          '【样式与表格高亮】无选区时可直接调用 mode="style" 传入 blockId（表格行附带 0 起算 rowIndex，例如 {"mode":"style","blockId":"s256-tbl3","rowIndex":1,"background":"yellow"}）或 slideNumber（修改该页背景色）。',
-          '【主题与版式】theme 支持 business / dark / warm / minimal；layout 支持 title / section / bullets / twoColumn / table / imageText / kpi / blank。',
-          '【严禁绕过工具】禁止使用 bash、python-pptx、Node 脚本修改或生成磁盘 .pptx 文件，禁止调用 present 发送文件卡片！所有修改必须且只能通过「' + pptxTool + '」完成；调用成功后右侧画布会自动刷新，最后只需用一两句话总结修改之处即可。',
-        )
-      } else {
-        const repShape = JSON.stringify({
-          mode: 'replace',
-          edits: targets.map(item => {
-            if (item.kind === 'image') return { target: item.target, imageSrc: '<新图片本地路径或 data:image/*>', alt: item.image.alt || '图片描述' }
-            if (item.anchor.table?.scope === 'col' || item.anchor.table?.scope === 'row') {
-              return { target: item.target, cells: ['<单元格1>', '<单元格2>'] }
-            }
-            return { target: item.target, text: '<替换后的纯文本（保留原 Run 样式）>' }
-          }),
-        })
-        const isStyleIntent = typeof userPrompt === 'string' && /(?:标黄|标红|标绿|标蓝|标黑|标白|高亮|底纹|背景|着色|加粗|斜体|下划线|颜色|字体|对齐|居中|字号|highlight|background|yellow|color|bold)/i.test(userPrompt)
-        const styleExample = JSON.stringify(
-          typeof userPrompt === 'string' && /标黑|黑色/.test(userPrompt)
-            ? { mode: 'style', target: 1, color: '黑色' }
-            : typeof userPrompt === 'string' && /标蓝|蓝色|字体/.test(userPrompt)
-              ? { mode: 'style', target: 1, color: '蓝色' }
-              : { mode: 'style', target: 1, background: 'yellow' },
-        )
-        lines.push(
-          isStyleIntent
-            ? `【要求】右侧画布显示的是矩阵工坊内部管理的原生 PPT (.pptx) 演示文稿（并非工作区 artifacts/ 下的文件）。用户要求调整选中目标的样式/底纹，请**直接调用「${pptxTool}」**：${styleExample}（支持 background/highlight/color/bold/italic/underline/align/fontSize，无需重写文字）。mode="style" 只作用于该 target 引用的文字，不要改同一段里未引用的句子。`
-            : `【要求】右侧画布显示的是矩阵工坊内部管理的原生 PPT (.pptx) 演示文稿（并非工作区 artifacts/ 下的文件）。请直接调用「${pptxTool}」按 target 序号精准局部修改：${repShape}。`,
-          isStyleIntent
-            ? `【局部文字修改】若同时需要改写选中文字或单元格内容，使用 mode="replace"：${repShape}。`
-            : `【样式与表格高亮】修改文本或表格整行/整列/单元格背景底纹（如标黄）、对齐、加粗、文字颜色、字号等，直接调用 mode="style"（例如 ${styleExample}）。只改引用范围内的文字。`,
-          '【更多模式】也支持 add_slide / duplicate_slide / delete_slide / reorder_slides / update_slide（背景与备注）。',
-          '【严禁绕过工具】禁止使用 bash、python-pptx、Node 脚本修改磁盘文件，禁止在工作区另存新的 .pptx 文件或调用 present 发送文件卡片！所有修改必须且只能通过「' + pptxTool + '」完成；调用成功后右侧工作台会自动刷新，最后只需用一两句话总结修改之处即可。',
-        )
-      }
-    } else {
-      lines.push('【要求】只回答问题，不要提出编辑。')
+    if (scope.mode === 'ask') {
+      return [...headerLines, '【要求】只回答问题，不要提出编辑。'].join('\n')
     }
-    const text = lines.join('\n')
-    return text.length <= 16000 ? text : `${text.slice(0, 15960)}\n…（上下文已达 16KB 上限）`
+    const instructionLines: string[] = []
+    if (scope.mode === 'document') {
+      const deckShape = JSON.stringify({
+        mode: 'deck',
+        theme: 'business',
+        baseDocRevision: scope.baseDocRevision,
+        slides: [
+          { layout: 'title', title: '<封面主标题>', subtitle: '<副标题>' },
+          { layout: 'bullets', title: '<页面标题>', bullets: ['<要点1>', '<要点2>'] },
+        ],
+      })
+      instructionLines.push(
+        `【要求】右侧画布是矩阵工坊管理的原生 PPT (.pptx)（非 artifacts/ 磁盘文件）。整套起草请调用「${pptxTool}」：${deckShape}。`,
+        '【操作】支持 add_slide / duplicate_slide / delete_slide / reorder_slides / update_slide(background/notes/slide)；无选区调样式用 mode="style" + blockId(含 rowIndex) 或 slideNumber。theme: business/dark/warm/minimal；layout: title/section/bullets/twoColumn/table/imageText/kpi/blank。',
+        `【严禁绕过工具】禁止 bash/python-pptx/Node 写磁盘或 present 发文件卡片，所有修改只能通过「${pptxTool}」完成，成功后画布自动刷新，用一两句总结即可。`,
+      )
+      return assembleBudgetedContext(
+        headerLines,
+        instructionLines,
+        `【当前 PPT (.pptx) 内容 · 只读，共 ${doc.blocks.length} 块`,
+        budget => documentOutline(doc, Math.min(6000, budget)),
+      )
+    }
+    const repShape = JSON.stringify({
+      mode: 'replace',
+      edits: targets.map(item => {
+        if (item.kind === 'image') return { target: item.target, imageSrc: '<新图片路径或 data:image/*>', alt: item.image.alt || '图片描述' }
+        if (item.anchor.table?.scope === 'col' || item.anchor.table?.scope === 'row') {
+          return { target: item.target, cells: ['<单元格1>', '<单元格2>'] }
+        }
+        return { target: item.target, text: '<替换文本（可附带 bold/color/background/highlight 等样式）>' }
+      }),
+    })
+    const pureStyle = isPureStyleIntent(userPrompt)
+    const styleExample = JSON.stringify(
+      typeof userPrompt === 'string' && /标黑|黑色/.test(userPrompt)
+        ? { mode: 'style', target: 1, color: '黑色' }
+        : typeof userPrompt === 'string' && /标蓝|蓝色|字体/.test(userPrompt)
+          ? { mode: 'style', target: 1, color: '蓝色' }
+          : targets.length > 1
+            ? { mode: 'style', targets: targets.map(t => t.target), background: 'yellow' }
+            : { mode: 'style', target: 1, background: 'yellow' },
+    )
+    instructionLines.push(
+      pureStyle
+        ? `【要求】右侧画布是原生 PPT (.pptx)（非磁盘文件）。请直接调用「${pptxTool}」调整样式：${styleExample}（支持 targets 批量与 background/highlight/color/bold/italic/underline/align/fontSize，无需重写文字，只改引用范围）。`
+        : `【要求】右侧画布是原生 PPT (.pptx)（非磁盘文件）。请直接调用「${pptxTool}」按 target 局部修改：${repShape}（单条 edit 可同时附带样式字段一次完成改字+改样式；纯改样式用 mode="style" 如 ${styleExample}，支持 targets 批量）。`,
+      `【严禁绕过工具】仅修改上方 targets，非调整区与原生图表/SmartArt/动画物理锁定；禁止 bash/python-pptx/Node 写磁盘或 present 发卡片，所有修改只能通过「${pptxTool}」完成，调用后用一两句总结即可。`,
+    )
+    const quotedIds = new Set(compactTargets.map(t => t.blockId))
+    return assembleBudgetedContext(
+      headerLines,
+      instructionLines,
+      `【邻近上下文摘要 · 只读，共 ${doc.blocks.length} 块`,
+      budget => neighborOutline(doc, quotedIds, Math.min(LOCAL_OUTLINE_LIMIT, budget)),
+    )
   }
   if (doc?.format === 'docx') {
     const docxTool = tool === DOC_TOOL_NAME ? docToolName('docx') : tool
-    const anchors = selection?.ranges.map(({ rangeId, blockId, leafId, baseRevision, start, end, quote, table }) => ({
-      rangeId, blockId, leafId, baseRevision, start, end, quote: quote.slice(0, 400),
-      ...(table ? { table } : {}),
-    })) ?? []
-    const images = selection?.images.map(({ refId, ordinal, blockId, baseRevision, assetId, alt, width, height }) => ({
-      refId, ordinal, blockId, baseRevision, assetId, alt, width, height,
-    })) ?? []
     const mode = scope.mode === 'document' ? `document v${scope.baseDocRevision}` : scope.mode
     const targets = selection ? selectionTargets(selection) : []
     const hasLocalTargets = scope.mode === 'ranges' && targets.length > 0
-    const lines = [
+    const blockById = new Map(doc.blocks.map(b => [b.id, b]))
+    const compactTargets = targets.map(item => {
+      if (item.kind === 'image') {
+        return {
+          target: item.target,
+          type: 'image' as const,
+          blockId: item.image.blockId,
+          assetId: item.image.assetId,
+          alt: item.image.alt,
+          width: item.image.width,
+          height: item.image.height,
+        }
+      }
+      const a = item.anchor
+      const block = blockById.get(a.blockId)
+      return {
+        target: item.target,
+        type: targetKindLabel(item, block),
+        blockId: a.blockId,
+        ...(a.table ? { table: a.table } : {}),
+        quote: a.quote.slice(0, 400),
+      }
+    })
+    const headerLines = [
       DOC_CONTEXT_MARKER,
       JSON.stringify({
         requestId: turn.requestId,
         format: 'docx',
         scope: mode,
         baseDocRevision: doc.revision,
-        ranges: anchors,
-        images,
+        ...(hasLocalTargets ? { targets: compactTargets } : {}),
       }),
     ]
-    if (scope.mode !== 'ask') {
-      const priority = new Set([...anchors.map(a => a.blockId), ...images.map(i => i.blockId)])
-      const outline = documentOutline(doc, scope.mode === 'document' ? undefined : LOCAL_OUTLINE_LIMIT, priority)
-      lines.push(`【当前 Word (.docx) 正文 · 只读，共 ${doc.blocks.length} 块${outline.truncated ? '，已截断' : ''}】`, outline.text)
-      if (hasLocalTargets) {
-        const targetDetails = targets.map(item => {
-          if (item.kind === 'image') {
-            return JSON.stringify({
-              target: item.target,
-              type: 'image',
-              blockId: item.image.blockId,
-              assetId: item.image.assetId,
-              alt: item.image.alt,
-              width: item.image.width,
-              height: item.image.height,
-            })
-          }
-          const a = item.anchor
-          const block = doc.blocks.find(b => b.id === a.blockId)
-          const type = targetKindLabel(item, block)
-          return JSON.stringify({
-            target: item.target,
-            type,
-            blockId: a.blockId,
-            ...(a.table ? { table: a.table } : {}),
-            quote: a.quote.slice(0, 400),
-          })
-        })
-        lines.push('【被引用目标明细 · 仅修改下列 target，非调整区与原生图表/公式/页眉页脚物理锁定】', targetDetails.join('\n'))
-      }
-      if (scope.mode === 'document') {
-        const docShape = JSON.stringify({
-          mode: 'document',
-          baseDocRevision: scope.baseDocRevision,
-          blocks: [
-            { kind: 'heading', level: 1, text: '<标题>' },
-            { kind: 'paragraph', text: '<正文段落>' },
-          ],
-        })
-        lines.push(
-          `【要求】右侧画布显示的是矩阵工坊内部管理的原生 Word (.docx) 文档（并非工作区 artifacts/ 或磁盘上的 .docx 文件）。整篇起草请直接调用「${docxTool}」传入结构化 blocks：${docShape}；文末追加请用 mode="insert", position="end"；修改指定段落或表格行样式（如标黄）可直接调用 mode="style" 并传入大纲中的 blockId（表格行附带 0 起算 rowIndex，例如 {"mode":"style","blockId":"tbl-XXXXXXXX","rowIndex":2,"background":"yellow"}）。`,
-          '【结构化块类型】支持 heading(level 1-6)、paragraph(text 或 runs)、quote、code、list(ordered, items)、table(headers, rows)、pageBreak、image(imageSrc, alt)。',
-          '【严禁绕过工具】禁止使用 bash、Python、Node 脚本修改或生成磁盘 .docx 文件，禁止调用 present 发送文件卡片！直接修改磁盘文件不会同步到右侧画布；所有修改必须且只能通过「' + docxTool + '」完成，调用后右侧会自动刷新，最后只需用一两句话总结修改之处即可。',
-        )
-      } else {
-        const repShape = JSON.stringify({
-          mode: 'replace',
-          edits: targets.map(item => {
-            if (item.kind === 'image') return { target: item.target, imageSrc: '<新图片本地路径或 data:image/*>', alt: item.image.alt || '图片描述' }
-            if (item.anchor.table?.scope === 'col' || item.anchor.table?.scope === 'row') {
-              return { target: item.target, cells: ['<单元格1>', '<单元格2>'] }
-            }
-            return { target: item.target, text: '<替换后的纯文本（保留原 Run 样式）>' }
-          }),
-        })
-        const isStyleIntent = typeof userPrompt === 'string' && /(?:标黄|标红|标绿|标蓝|标黑|标白|高亮|底纹|背景|着色|加粗|斜体|下划线|颜色|字体|对齐|居中|字号|highlight|background|yellow|color|bold)/i.test(userPrompt)
-        const styleExample = JSON.stringify(
-          typeof userPrompt === 'string' && /标黑|黑色/.test(userPrompt)
-            ? { mode: 'style', target: 1, color: '黑色' }
-            : typeof userPrompt === 'string' && /标蓝|蓝色|字体/.test(userPrompt)
-              ? { mode: 'style', target: 1, color: '蓝色' }
-              : { mode: 'style', target: 1, background: 'yellow' },
-        )
-        lines.push(
-          isStyleIntent
-            ? `【要求】右侧画布显示的是矩阵工坊内部管理的原生 Word (.docx) 文档（并非工作区 artifacts/ 下的文件）。用户要求调整选中目标的样式/底纹，请**直接调用「${docxTool}」**：${styleExample}（支持 background/highlight/color/bold/italic/underline/align/fontSize，无需重写文字）。mode="style" 只作用于该 target 引用的文字，不要改同一段里未引用的句子。`
-            : `【要求】右侧画布显示的是矩阵工坊内部管理的原生 Word (.docx) 文档（并非工作区 artifacts/ 下的文件）。请直接调用「${docxTool}」按 target 序号精准局部修改：${repShape}。`,
-          isStyleIntent
-            ? `【局部文字修改】若同时需要改写选中文字或单元格内容，使用 mode="replace"：${repShape}。`
-            : `【样式与表格高亮】修改段落或表格整行/整列/单元格背景底纹（如标黄）、对齐、加粗、文字颜色等，直接调用 mode="style"（例如 ${styleExample}），无需重写文字。只改引用范围内的文字。`,
-          '【更多模式】也支持 mode="insert"（在 target 前/后插入 blocks）、mode="delete"（删除 targets）。',
-          '【严禁绕过工具】禁止使用 bash、Python、Node 脚本修改磁盘文件，禁止在工作区另存新的 .docx 文件或调用 present 发送文件卡片！修改磁盘文件不会同步到右侧画布；所有修改必须且只能通过「' + docxTool + '」完成，调用成功后右侧工作台会自动刷新，最后只需用一两句话总结修改之处即可。',
-        )
-      }
-    } else {
-      lines.push('【要求】只回答问题，不要提出编辑。')
+    if (scope.mode === 'ask') {
+      return [...headerLines, '【要求】只回答问题，不要提出编辑。'].join('\n')
     }
-    const text = lines.join('\n')
-    return text.length <= 16000 ? text : `${text.slice(0, 15960)}\n…（上下文已达 16KB 上限）`
+    const instructionLines: string[] = []
+    if (scope.mode === 'document') {
+      const docShape = JSON.stringify({
+        mode: 'document',
+        baseDocRevision: scope.baseDocRevision,
+        blocks: [
+          { kind: 'heading', level: 1, text: '<标题>' },
+          { kind: 'paragraph', text: '<正文段落>' },
+        ],
+      })
+      instructionLines.push(
+        `【要求】右侧画布是矩阵工坊管理的原生 Word (.docx)（非 artifacts/ 磁盘文件）。整篇起草调用「${docxTool}」：${docShape}；文末追加用 mode="insert", position="end"；无选区调样式用 mode="style" + blockId（表格行附 rowIndex）。`,
+        '【块类型】heading(level 1-6) / paragraph(text/runs) / quote / code / list(ordered,items) / table(headers,rows) / pageBreak / image(imageSrc,alt)。',
+        `【严禁绕过工具】禁止 bash/Python/Node 写磁盘或 present 发文件卡片，所有修改只能通过「${docxTool}」完成，成功后画布自动刷新，用一两句总结即可。`,
+      )
+      return assembleBudgetedContext(
+        headerLines,
+        instructionLines,
+        `【当前 Word (.docx) 正文 · 只读，共 ${doc.blocks.length} 块`,
+        budget => documentOutline(doc, Math.min(6000, budget)),
+      )
+    }
+    const repShape = JSON.stringify({
+      mode: 'replace',
+      edits: targets.map(item => {
+        if (item.kind === 'image') return { target: item.target, imageSrc: '<新图片路径或 data:image/*>', alt: item.image.alt || '图片描述' }
+        if (item.anchor.table?.scope === 'col' || item.anchor.table?.scope === 'row') {
+          return { target: item.target, cells: ['<单元格1>', '<单元格2>'] }
+        }
+        return { target: item.target, text: '<替换文本（可附带 bold/color/background/highlight 等样式）>' }
+      }),
+    })
+    const pureStyle = isPureStyleIntent(userPrompt)
+    const styleExample = JSON.stringify(
+      typeof userPrompt === 'string' && /标黑|黑色/.test(userPrompt)
+        ? { mode: 'style', target: 1, color: '黑色' }
+        : typeof userPrompt === 'string' && /标蓝|蓝色|字体/.test(userPrompt)
+          ? { mode: 'style', target: 1, color: '蓝色' }
+          : targets.length > 1
+            ? { mode: 'style', targets: targets.map(t => t.target), background: 'yellow' }
+            : { mode: 'style', target: 1, background: 'yellow' },
+    )
+    instructionLines.push(
+      pureStyle
+        ? `【要求】右侧画布是原生 Word (.docx)（非磁盘文件）。请直接调用「${docxTool}」调整样式：${styleExample}（支持 targets 批量与 background/highlight/color/bold/italic/underline/align/fontSize，无需重写文字，只改引用范围）。`
+        : `【要求】右侧画布是原生 Word (.docx)（非磁盘文件）。请直接调用「${docxTool}」按 target 局部修改：${repShape}（单条 edit 可同时附带样式字段一次完成改字+改样式；纯改样式用 mode="style" 如 ${styleExample}，支持 targets 批量；也支持 insert/delete）。`,
+      `【严禁绕过工具】仅修改上方 targets，非调整区与原生图表/公式/页眉页脚物理锁定；禁止 bash/Python/Node 写磁盘或 present 发卡片，所有修改只能通过「${docxTool}」完成，调用后用一两句总结即可。`,
+    )
+    const quotedIds = new Set(compactTargets.map(t => t.blockId))
+    return assembleBudgetedContext(
+      headerLines,
+      instructionLines,
+      `【邻近上下文摘要 · 只读，共 ${doc.blocks.length} 块`,
+      budget => neighborOutline(doc, quotedIds, Math.min(LOCAL_OUTLINE_LIMIT, budget)),
+    )
   }
   if (doc?.rawHtml !== undefined) {
     const anchors = selection?.ranges.map(({ rangeId, blockId, leafId, baseRevision, start, end, quote, interactive }) => ({
@@ -1082,12 +1134,12 @@ export function docContextText(
       // the only path a write can take there.
       + '工具不可用时只输出一个 ```doc-edit-v1 围栏，内含该 JSON。')
     if (scope.mode === 'document') {
-      lines.push('【排版】请生成视觉美观、色彩丰富、层次清晰的 HTML 文档（善用封面 hero、主题配色 theme-*、卡片 grid/card、数据卡 stats、提示框 callout、步骤/时间线、表格、自定义 <style> 或内联 <svg> 图表），不要输出单调的白底黑字纯段落。')
+      lines.push(`【排版】${DOC_STYLE_GUIDE}`)
       lines.push(`【自检】若「${tool}」返回【HTML 预校验未通过】错误，请勿直接结束回复，必须根据错误列表自动修复 HTML/CSS 后重新调用「${tool}」直到通过。`)
       lines.push('【格式】不要在回复里粘贴 HTML 全文，用一两句话说明改了什么即可。')
     } else {
       lines.push('【精准局部改写】默认使用 mode="replace" 按 target 序号精准替换目标区域，无需抄写 blockId/requestId/版本号；非调整区由系统物理锁定，绝不会被误改或丢失。')
-      lines.push('【文字选区】type="text" 时只改 quote 对应的那一句/那一段文字。改颜色、高亮、加粗时，html 只提交该选区的行内片段（如 <span style="color:#000">原句</span>），不要重写整段或整块。')
+      lines.push('【文字选区】type="text" 时只改 quote 对应的那一句/那一段文字。改颜色、高亮、加粗时，html 只提交该选区的行内片段（如 <span style="color:#000">原句</span>；跨多行或多列表项时按原行数逐行输出并用换行分隔），不要重写整段或整块。')
       if (hasTableCol) {
         lines.push('【表格列改写】表格整列目标请传 cells 数组（与该列原有单元格数量严格一致），逐行替换该列单元格内容。')
       }
@@ -1099,6 +1151,15 @@ export function docContextText(
       lines.push('【格式】调用工具后用一两句话向用户说明改了什么即可，不要在回复正文里粘贴原始 HTML 或 JSON。')
     }
   }
-  return lines.join('\n')
+  const finalText = lines.join('\n')
+  if (finalText.length <= STATIC_HTML_CONTEXT_MAX_CHARS) return finalText
+  // Keep instructions at the tail intact when static HTML ranged context exceeds 32KB
+  const reqIdx = finalText.lastIndexOf('\n【要求】')
+  if (reqIdx > 0) {
+    const tail = finalText.slice(reqIdx)
+    const headBudget = Math.max(512, STATIC_HTML_CONTEXT_MAX_CHARS - tail.length - 48)
+    return `${finalText.slice(0, headBudget)}\n…（HTML 上下文已截断）${tail}`
+  }
+  return `${finalText.slice(0, STATIC_HTML_CONTEXT_MAX_CHARS - 32)}\n…（上下文已达 32KB 上限）`
 }
 

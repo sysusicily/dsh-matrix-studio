@@ -16,7 +16,7 @@ import {
 } from '../src/shell/doc-sent-quotes.tsx'
 import {
   extractManagedAssets, htmlBlockText, manualTextChange, parseHtml, renderBody, renderDocument, replaceSubtreeByPath,
-  replaceTableCol, replaceTableRow, scopeBlockHtmlStyles, verifyNonAdjustedPreserved,
+  replaceTableCol, replaceTableRow, scopeBlockHtmlStyles, spliceTextAsInlineHtml, verifyNonAdjustedPreserved,
 } from '../src/shared/doc-sanitize.ts'
 import { selectionTurn } from '../src/shell/doc-context.ts'
 import { buildDomTableGrid, captureTableScopeAnchor, sameLevelTextHost } from '../src/shell/doc-selection.ts'
@@ -456,6 +456,176 @@ describe('office HTML local edit — inline image, inline HTML upgrade, and DocR
     expect(after).toContain(`<span style="color:#000000">${quote}</span>`)
     expect(after).toContain('新手改版：D1激活率 28.1% → 35.5%')
     expect(after).toContain('color:#2563eb')
+  })
+
+  it('styles a multi-item text selection spanning multiple <li> elements inside an HTML block without failing', async () => {
+    const profile = await makeTempDir('dsh-office-multi-li-')
+    const ctx = new Context()
+    const remote = apply(ctx, { profileDir: profile })
+    const { work } = await remote.createDocWork('op-create', 'html', '报销退单原因', 'sess-multi-li')
+    await remote.writeDocBodies(work.id, 'op-seed', 1, parseHtml(
+      '<div class="card">'
+      + '<h3>原因</h3>'
+      + '<ul style="color:#60a5fa">\n'
+      + '  <li>发票抬头写错、税号漏填</li>\n'
+      + '  <li>审批单没附、行程单缺失</li>\n'
+      + '  <li>跨月提交、说不清原因</li>\n'
+      + '</ul>'
+      + '</div>',
+    ), true)
+    const doc = await remote.readDoc(work.id)
+    const target = doc.blocks[0]!
+    expect(target.kind).toBe('html')
+    const text = target.kind === 'html' ? htmlBlockText(target.html) : ''
+    const start = text.indexOf('发票抬头写错、税号漏填')
+    const end = text.indexOf('跨月提交、说不清原因') + '跨月提交、说不清原因'.length
+    const quote = text.slice(start, end)
+    const turn = selectionTurn(doc, work.id, 'sess-multi-li', [{
+      rangeId: docId(),
+      blockId: target.id,
+      leafId: target.id,
+      baseRevision: target.revision,
+      start,
+      end,
+      quote,
+    }], [])
+    await remote.prepareDocTurn(turn)
+
+    const tool = createDocToolDefinition(remote.store.docs)
+    // Mismatched single-line payload explains how many items the selection spans instead of opaque `invalid`.
+    await expect(tool.execute({
+      mode: 'replace',
+      edits: [{ target: 1, html: '<span style="color:#6b7280">合并成一条</span>' }],
+    }, { sessionId: 'sess-multi-li' })).rejects.toThrow(/3 个独立元素/)
+
+    // Exact multi-line inline span payload (separated by `\n`) succeeds and preserves <h3>, <ul>, and <li> structure.
+    const res = await tool.execute({
+      mode: 'replace',
+      edits: [{
+        target: 1,
+        html: '<span style="color:#6b7280">发票抬头写错、税号漏填</span>\n'
+          + '<span style="color:#6b7280">审批单没附、行程单缺失</span>\n'
+          + '<span style="color:#6b7280">跨月提交、说不清原因</span>',
+      }],
+    }, { sessionId: 'sess-multi-li' }) as { applied?: boolean }
+    expect(res.applied).toBe(true)
+
+    const updated = await remote.readDoc(work.id)
+    const after = updated.blocks[0]!.kind === 'html' ? updated.blocks[0]!.html : ''
+    expect(after).toContain('<h3>原因</h3>')
+    expect(after).toContain('<li><span style="color:#6b7280">发票抬头写错、税号漏填</span></li>')
+    expect(after).toContain('<li><span style="color:#6b7280">审批单没附、行程单缺失</span></li>')
+    expect(after).toContain('<li><span style="color:#6b7280">跨月提交、说不清原因</span></li>')
+  })
+
+  it('supports single-wrapper, minified, <br>, nested-inline, and full-block HTML text splices', () => {
+    const listBody: Body = {
+      kind: 'html',
+      html: '<ul class="pain-list" style="color:#60a5fa"><li>第一条</li><li>第二条</li><li>第三条</li></ul>',
+    }
+    const listText = htmlBlockText(listBody.html)
+    const fullAnchor: Anchor = {
+      rangeId: docId(), blockId: 'b0', leafId: 'b0', baseRevision: 1,
+      start: 0, end: listText.length, quote: listText,
+    }
+    // Single inline wrapper on minified HTML with concatenated text
+    const r1 = spliceTextAsInlineHtml(listBody, fullAnchor, '<span style="color:#6b7280">第一条第二条第三条</span>', 'b0')
+    expect(r1.ok).toBe(true)
+    if (r1.ok && r1.body.kind === 'html') {
+      expect(r1.body.html).toContain('class="pain-list"')
+      expect(r1.body.html).toContain('<li><span style="color:#6b7280">第一条</span></li>')
+      expect(r1.body.html).toContain('<li><span style="color:#6b7280">第二条</span></li>')
+      expect(r1.body.html).toContain('<li><span style="color:#6b7280">第三条</span></li>')
+    }
+
+    // Single inline wrapper with <br> separators
+    const r2 = spliceTextAsInlineHtml(listBody, fullAnchor, '<span style="color:#6b7280">第一条<br>第二条<br>第三条</span>', 'b0')
+    expect(r2.ok).toBe(true)
+    if (r2.ok && r2.body.kind === 'html') {
+      expect(r2.body.html).toContain('<li><span style="color:#6b7280">第一条</span></li>')
+      expect(r2.body.html).toContain('<li><span style="color:#6b7280">第三条</span></li>')
+    }
+
+    // Structured <ul><li> replacement maps cleanly onto existing <li> hosts
+    const r3 = spliceTextAsInlineHtml(listBody, fullAnchor, '<ul style="color:#6b7280"><li>甲</li><li>乙</li><li>丙</li></ul>', 'b0')
+    expect(r3.ok).toBe(true)
+    if (r3.ok && r3.body.kind === 'html') {
+      expect(r3.body.html).toContain('class="pain-list"')
+      expect(r3.body.html).toContain('<li><span style="color:#6b7280">甲</span></li>')
+      expect(r3.body.html).toContain('<li><span style="color:#6b7280">丙</span></li>')
+    }
+
+    // Nested inline tags inside a single paragraph (`<strong><span>...</span></strong>`)
+    const nestedBody: Body = {
+      kind: 'html',
+      html: '<p>这里是<strong><span style="color:#60a5fa">重点</span></strong>内容，前后不动。</p>',
+    }
+    const nestedText = htmlBlockText(nestedBody.html)
+    const q = '是重点内'
+    const start = nestedText.indexOf(q)
+    const r4 = spliceTextAsInlineHtml(nestedBody, {
+      rangeId: docId(), blockId: 'b0', leafId: 'b0', baseRevision: 1,
+      start, end: start + q.length, quote: q,
+    }, '<span style="color:#6b7280">是重点内</span>', 'b0')
+    expect(r4.ok).toBe(true)
+    if (r4.ok && r4.body.kind === 'html') {
+      expect(r4.body.html).toBe('<p>这里<span style="color:#6b7280">是重点内</span>容，前后不动。</p>')
+    }
+
+    // Single paragraph spanning `<br>` converts `\n` in replacement into `<br>`
+    const brBody: Body = {
+      kind: 'html',
+      html: '<p style="color:#60a5fa">第一行<br>第二行</p>',
+    }
+    const brText = htmlBlockText(brBody.html)
+    const r5 = spliceTextAsInlineHtml(brBody, {
+      rangeId: docId(), blockId: 'b0', leafId: 'b0', baseRevision: 1,
+      start: 0, end: brText.length, quote: brText,
+    }, '<span style="color:#6b7280">第一行</span>\n<span style="color:#6b7280">第二行</span>', 'b0')
+    expect(r5.ok).toBe(true)
+    if (r5.ok && r5.body.kind === 'html') {
+      expect(r5.body.html).toBe('<p style="color:#60a5fa"><span style="color:#6b7280">第一行</span><br><span style="color:#6b7280">第二行</span></p>')
+    }
+  })
+
+  it('upgrades multiple leaves of a structured list block to inline HTML in one mode="replace" call', async () => {
+    const profile = await makeTempDir('dsh-office-struct-list-')
+    const ctx = new Context()
+    const remote = apply(ctx, { profileDir: profile })
+    const { work } = await remote.createDocWork('op-create', 'html', '结构化列表', 'sess-struct-list')
+    await remote.writeDocBodies(work.id, 'op-seed', 1, parseHtml(
+      '<ul><li>发票抬头写错、税号漏填</li><li>审批单没附、行程单缺失</li><li>跨月提交、说不清原因</li></ul>',
+    ), true)
+    const doc = await remote.readDoc(work.id)
+    const listBlock = doc.blocks[0]!
+    expect(listBlock.kind).toBe('list')
+    const itemLeaves = leaves(listBlock)
+    const turn = selectionTurn(doc, work.id, 'sess-struct-list', itemLeaves.map(leaf => ({
+      rangeId: docId(),
+      blockId: listBlock.id,
+      leafId: leaf.id,
+      baseRevision: listBlock.revision,
+      start: 0,
+      end: leafText(leaf).length,
+      quote: leafText(leaf),
+    })), [])
+    await remote.prepareDocTurn(turn)
+
+    const tool = createDocToolDefinition(remote.store.docs)
+    const res = await tool.execute({
+      mode: 'replace',
+      edits: itemLeaves.map((leaf, idx) => ({
+        target: idx + 1,
+        html: `<span style="color:#6b7280">${leafText(leaf)}</span>`,
+      })),
+    }, { sessionId: 'sess-struct-list' }) as { applied?: boolean }
+    expect(res.applied).toBe(true)
+
+    const updated = await remote.readDoc(work.id)
+    const after = updated.blocks[0]!.kind === 'html' ? updated.blocks[0]!.html : ''
+    expect(after).toContain('<li><span style="color:#6b7280">发票抬头写错、税号漏填</span></li>')
+    expect(after).toContain('<li><span style="color:#6b7280">审批单没附、行程单缺失</span></li>')
+    expect(after).toContain('<li><span style="color:#6b7280">跨月提交、说不清原因</span></li>')
   })
 
   it('renders hover dashed overlay in pickMode, exits on Esc, and switches table bar to column scope', async () => {

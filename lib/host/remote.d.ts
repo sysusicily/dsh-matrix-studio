@@ -28,6 +28,8 @@ export declare class StudioRemote extends TypertRemoteService {
     readonly hasDocContext: boolean;
     /** The Kingsoft browser login currently in progress, if the page started one. */
     private readonly wpsAuth;
+    private readonly pptxPreviewCache;
+    private readonly docxPdfCache;
     constructor(ctx: Context, config?: unknown);
     rebindDocSession(workId: string, oldId: string, newId: string): Promise<Work>;
     getDocAsset(workId: string, assetId: string): Promise<DocAsset>;

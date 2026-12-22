@@ -22,6 +22,7 @@ export default defineConfig({
   format: 'cjs',
   platform: 'browser',
   dts: false,
+  minify: true,
   sourcemap: true,
   clean: false,
   checks: { legacyCjs: false },

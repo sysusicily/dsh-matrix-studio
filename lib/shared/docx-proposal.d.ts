@@ -37,13 +37,30 @@ export type DocxBlockInput = {
     heightPx?: number;
 };
 export type DocxAlign = 'left' | 'center' | 'right' | 'justify';
-export interface DocxReplaceEdit {
+export interface DocxStyleFields {
+    headingLevel?: 0 | 1 | 2 | 3 | 4 | 5 | 6;
+    align?: DocxAlign;
+    bold?: boolean;
+    italic?: boolean;
+    underline?: boolean;
+    color?: string;
+    background?: string;
+    highlight?: string;
+    fontSize?: number;
+}
+export interface DocxReplaceEdit extends DocxStyleFields {
     target?: number;
     text?: string;
     blocks?: DocxBlockInput[];
     cells?: string[];
     imageSrc?: string;
     alt?: string;
+}
+export interface DocxStyleEdit extends DocxStyleFields {
+    target?: number;
+    targets?: number[];
+    blockId?: string;
+    rowIndex?: number;
 }
 export type DocxProposal = {
     mode: 'replace';
@@ -59,22 +76,15 @@ export type DocxProposal = {
     mode: 'delete';
     requestId?: string;
     targets: number[];
-} | {
+} | ({
     mode: 'style';
     requestId?: string;
     target?: number;
+    targets?: number[];
+    edits?: DocxStyleEdit[];
     blockId?: string;
     rowIndex?: number;
-    headingLevel?: 0 | 1 | 2 | 3 | 4 | 5 | 6;
-    align?: DocxAlign;
-    bold?: boolean;
-    italic?: boolean;
-    underline?: boolean;
-    color?: string;
-    background?: string;
-    highlight?: string;
-    fontSize?: number;
-} | {
+} & DocxStyleFields) | {
     mode: 'document';
     requestId?: string;
     baseDocRevision?: number;

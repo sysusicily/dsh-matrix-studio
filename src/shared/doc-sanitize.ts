@@ -459,9 +459,8 @@ body{
     radial-gradient(60% 420px at 12% -80px,color-mix(in srgb,var(--doc-accent) 14%,transparent),transparent 72%),
     radial-gradient(55% 380px at 92% -40px,color-mix(in srgb,var(--doc-accent-2) 12%,transparent),transparent 72%),
     var(--doc-canvas);
-  background-attachment:fixed;
   font:16px/1.85 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans SC",sans-serif;
-  -webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility;
+  -webkit-font-smoothing:antialiased;
 }
 .doc-shell{
   max-width:1160px;margin:0 auto;
@@ -533,7 +532,7 @@ body{
 :root[data-doc-format="pptx"] .doc-badge{background:#fbece8;color:#d24726}
 :root[data-doc-format="pptx"] .doc-badge::before{background:#d24726}
 :root[data-doc-format="pptx"] .doc-content{display:flex;flex-direction:column;gap:28px;overflow:visible}
-.doc-slide-card{display:flex;flex-direction:column;gap:8px}
+.doc-slide-card{display:flex;flex-direction:column;gap:8px;content-visibility:auto;contain-intrinsic-size:auto 540px}
 .doc-slide-header{margin:0;padding:2px 4px;border:0;background:transparent;user-select:none}
 .doc-slide-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .doc-slide-num{display:inline-flex;align-items:center;padding:2px 9px;border-radius:999px;background:#fbece8;border:1px solid #f0d6cf;font:700 11.5px/1.4 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:#d24726;letter-spacing:.04em}
@@ -573,6 +572,7 @@ body{
 .doc-slide-notes>summary{cursor:pointer;font-weight:600;color:var(--doc-ink-soft);user-select:none}
 .doc-slide-notes>p{margin:6px 0 0;white-space:pre-wrap}
 .doc-content>*{max-width:100%}
+:root:not([data-doc-format="pptx"]) .doc-content>*{content-visibility:auto;contain-intrinsic-size:auto 80px}
 .doc-content>:first-child{margin-top:0}
 .doc-anchor{display:block;height:0;scroll-margin-top:24px}
 .doc-doc-title{margin-top:0}
@@ -1579,65 +1579,23 @@ export function htmlBlockText(html: string): string {
 /** Replace UTF-16 range `[start, end)` in visible text nodes of a stored HTML fragment. */
 function spliceHtmlText(html: string, start: number, end: number, replacement: string): string {
   const tree = parseFragment(html)
-  // First pass: check how many distinct parent elements contain non-whitespace
-  // text overlapping `[start, end)`. Splicing plain text across multiple cards
-  // or grid items would hollow them out into empty boxes, so refuse it.
-  const touchedParents = new Set<unknown>()
-  let scan = 0
-  function inspect(nodes: Node[], parent: unknown) {
-    for (const node of nodes) {
-      if ('value' in node) {
-        const next = scan + node.value.length
-        if (next > start && scan < end) {
-          const sliceStart = Math.max(0, start - scan)
-          const sliceEnd = Math.min(node.value.length, end - scan)
-          if (node.value.slice(sliceStart, sliceEnd).trim().length > 0) {
-            touchedParents.add(parent)
-          }
-        }
-        scan = next
-        continue
-      }
-      if (!('tagName' in node)) continue
-      const tag = node.tagName.toLowerCase()
-      if (tag === 'style' || tag === 'script') continue
-      if (tag === 'br') { scan += 1; continue }
-      inspect(node.childNodes, node)
+  const hostSlices = collectHtmlHostSlices(tree, start, end)
+  check(hostSlices.length > 0, 'invalid')
+  if (hostSlices.length === 1) {
+    const slice = hostSlices[0]!
+    const asBreaks = slice.host.tagName.toLowerCase() !== 'pre' && (slice.hasBr || replacement.includes('\n'))
+    spliceNodesIntoHost(slice.host, slice.gaps, replacementNodes(replacement, asBreaks))
+  } else {
+    // Spanning multiple distinct text containers (cards, list items, paragraphs)
+    // is only safe when the replacement provides one non-empty line per container
+    // so no container is hollowed out into an empty shell.
+    const lines = replacement.split('\n')
+    check(lines.length === hostSlices.length && lines.every(line => line.trim().length > 0), 'invalid')
+    for (let i = 0; i < hostSlices.length; i++) {
+      const slice = hostSlices[i]!
+      spliceNodesIntoHost(slice.host, slice.gaps, replacementNodes(lines[i]!, false))
     }
   }
-  inspect(tree.childNodes, tree)
-  check(touchedParents.size <= 1, 'invalid')
-
-  let offset = 0
-  let inserted = false
-  function walk(nodes: Node[]) {
-    for (const node of nodes) {
-      if ('value' in node) {
-        const len = node.value.length
-        const next = offset + len
-        if (next > start && offset < end) {
-          const prefix = offset < start ? node.value.slice(0, start - offset) : ''
-          const suffix = next > end ? node.value.slice(end - offset) : ''
-          // Never dump replacement text into inter-element whitespace before a card.
-          const isPureWhitespace = node.value.trim().length === 0
-          if (isPureWhitespace && !inserted) {
-            node.value = prefix + suffix
-          } else {
-            node.value = prefix + (inserted ? '' : replacement) + suffix
-            inserted = true
-          }
-        }
-        offset = next
-        continue
-      }
-      if (!('tagName' in node)) continue
-      const tag = node.tagName.toLowerCase()
-      if (tag === 'style' || tag === 'script') continue
-      if (tag === 'br') { offset += 1; continue }
-      walk(node.childNodes)
-    }
-  }
-  walk(tree.childNodes)
   const roots = tree.childNodes.filter(node => 'tagName' in node || node.nodeName === '#text')
   return roots.map(node => outer(node)).join('')
 }
@@ -1895,20 +1853,25 @@ function isPhrasingElement(el: Tree.Element): boolean {
 type TextNode = Extract<Node, { value: string }>
 
 /** The element whose visible text is one flat run, for a text node inside a stored fragment. */
-function textHostElement(node: TextNode): Tree.Element | undefined {
+function textHostElement(node: Node): Tree.Element | undefined {
   const parent = node.parentNode
   if (!parent || !('tagName' in parent)) return
   const tag = parent.tagName.toLowerCase()
   if (tag === 'style' || tag === 'script') return
-  if (INLINE_TAGS.has(tag)) {
-    const outer = parent.parentNode
-    if (outer && 'tagName' in outer) {
-      const outerTag = outer.tagName.toLowerCase()
-      if (TEXT_HOST_TAGS.has(outerTag) || isPhrasingElement(outer)) return outer
+  let cur: Tree.Element = parent
+  while (INLINE_TAGS.has(cur.tagName.toLowerCase())) {
+    const outer = cur.parentNode
+    if (!outer || !('tagName' in outer)) break
+    const outerTag = outer.tagName.toLowerCase()
+    if (outerTag === 'style' || outerTag === 'script') return
+    if (INLINE_TAGS.has(outerTag) || TEXT_HOST_TAGS.has(outerTag) || isPhrasingElement(outer)) {
+      cur = outer
+      continue
     }
-    return parent
+    break
   }
-  if (TEXT_HOST_TAGS.has(tag) || isPhrasingElement(parent)) return parent
+  const curTag = cur.tagName.toLowerCase()
+  if (INLINE_TAGS.has(curTag) || TEXT_HOST_TAGS.has(curTag) || isPhrasingElement(cur)) return cur
 }
 
 function nodeParent(node: Node): { childNodes: Node[] } | undefined {
@@ -2391,6 +2354,477 @@ export function replaceTableCol(
   }
 }
 
+type HtmlTextGap = {
+  kind: 'text'
+  node: TextNode
+  prefix: string
+  suffix: string
+  selected: string
+  blank: boolean
+  host: Tree.Element
+}
+type HtmlBrGap = { kind: 'br'; node: Tree.Element; host: Tree.Element }
+type HtmlGap = HtmlTextGap | HtmlBrGap
+
+interface HtmlHostSlice {
+  host: Tree.Element
+  gaps: HtmlGap[]
+  selectedText: string
+  hasBr: boolean
+}
+
+function resolveLooseTextHost(node: Node): Tree.Element | undefined {
+  const strict = textHostElement(node)
+  if (strict) return strict
+  const parent = node.parentNode
+  if (parent && 'tagName' in parent) {
+    const tag = parent.tagName.toLowerCase()
+    if (tag !== 'style' && tag !== 'script') return parent
+  }
+  return undefined
+}
+
+function collectHtmlHostSlices(tree: Tree.DocumentFragment, start: number, end: number): HtmlHostSlice[] {
+  const rawGaps: HtmlGap[] = []
+  let offset = 0
+  function walk(nodes: Node[]) {
+    for (const node of nodes) {
+      if ('value' in node) {
+        const len = node.value.length
+        const next = offset + len
+        if (next > start && offset < end) {
+          const sliceStart = Math.max(0, start - offset)
+          const sliceEnd = Math.min(len, end - offset)
+          const selected = node.value.slice(sliceStart, sliceEnd)
+          const host = resolveLooseTextHost(node)
+          if (host) {
+            rawGaps.push({
+              kind: 'text',
+              node,
+              prefix: node.value.slice(0, sliceStart),
+              suffix: node.value.slice(sliceEnd),
+              selected,
+              blank: selected.trim().length === 0,
+              host,
+            })
+          }
+        }
+        offset = next
+        continue
+      }
+      if (!('tagName' in node)) continue
+      const tag = node.tagName.toLowerCase()
+      if (tag === 'style' || tag === 'script') continue
+      if (tag === 'br') {
+        if (offset >= start && offset < end) {
+          const host = resolveLooseTextHost(node)
+          if (host) rawGaps.push({ kind: 'br', node, host })
+        }
+        offset += 1
+        continue
+      }
+      walk(node.childNodes)
+    }
+  }
+  walk(tree.childNodes)
+
+  const byHost = new Map<Tree.Element, HtmlGap[]>()
+  const hostOrder: Tree.Element[] = []
+  for (const gap of rawGaps) {
+    if (gap.kind === 'text' && !gap.blank && !byHost.has(gap.host)) {
+      byHost.set(gap.host, [])
+      hostOrder.push(gap.host)
+    }
+  }
+  for (const gap of rawGaps) {
+    const list = byHost.get(gap.host)
+    if (list) list.push(gap)
+  }
+
+  return hostOrder.map(host => {
+    const all = byHost.get(host)!
+    const firstNonBlank = all.findIndex(g => g.kind === 'text' && !g.blank)
+    let lastNonBlank = all.length - 1
+    while (lastNonBlank > firstNonBlank && !(all[lastNonBlank]!.kind === 'text' && !(all[lastNonBlank] as HtmlTextGap).blank)) {
+      lastNonBlank--
+    }
+    const gaps = all.slice(firstNonBlank, lastNonBlank + 1)
+    let selectedText = ''
+    let hasBr = false
+    for (const gap of gaps) {
+      if (gap.kind === 'br') {
+        selectedText += '\n'
+        hasBr = true
+      } else {
+        selectedText += gap.selected
+      }
+    }
+    return { host, gaps, selectedText, hasBr }
+  })
+}
+
+function ancestorChainWithin(node: Node, bound: Tree.Element): Tree.Element[] {
+  const chain: Tree.Element[] = []
+  let cur: unknown = node.parentNode
+  while (cur && typeof cur === 'object' && 'tagName' in cur) {
+    const el = cur as Tree.Element
+    chain.push(el)
+    if (el === bound) break
+    cur = el.parentNode
+  }
+  return chain
+}
+
+function lowestCommonAncestorWithin(nodes: readonly Node[], bound: Tree.Element): Tree.Element {
+  if (nodes.length === 0) return bound
+  let common = ancestorChainWithin(nodes[0]!, bound).reverse()
+  for (let i = 1; i < nodes.length; i++) {
+    const next = ancestorChainWithin(nodes[i]!, bound).reverse()
+    let k = 0
+    while (k < common.length && k < next.length && common[k] === next[k]) k++
+    common = common.slice(0, k)
+  }
+  return common.at(-1) ?? bound
+}
+
+function directChildAncestor(node: Node, container: Tree.Element): Node | undefined {
+  let cur: Node | null = node
+  while (cur) {
+    if (cur.parentNode === container) return cur
+    const parent = cur.parentNode as Node | null
+    if (!parent || !('tagName' in parent)) return undefined
+    cur = parent
+  }
+  return undefined
+}
+
+function hasVisibleContentBefore(subtreeRoot: Tree.Element, target: Node): boolean {
+  let found = false
+  let hasContent = false
+  function walk(nodes: Node[]) {
+    for (const node of nodes) {
+      if (found) return
+      if (node === target) { found = true; return }
+      if ('value' in node) {
+        if (node.value.length > 0) hasContent = true
+        continue
+      }
+      if (!('tagName' in node)) continue
+      const tag = node.tagName.toLowerCase()
+      if (tag === 'img' || tag === 'br' || tag === 'svg') {
+        hasContent = true
+        continue
+      }
+      walk(node.childNodes)
+    }
+  }
+  walk(subtreeRoot.childNodes)
+  return hasContent
+}
+
+function spliceNodesIntoHost(host: Tree.Element, hostGaps: readonly HtmlGap[], repNodes: Node[]) {
+  const nonBlank = hostGaps.filter((g): g is HtmlTextGap => g.kind === 'text' && !g.blank)
+  if (nonBlank.length === 0) return
+  const carrier = nonBlank[0]!
+  const sharedParent = nonBlank.every(g => g.node.parentNode === carrier.node.parentNode)
+
+  for (const gap of hostGaps) {
+    if (gap.kind === 'br') detachNode(gap.node)
+  }
+
+  const trimTextGap = (gap: HtmlTextGap, insertNodes?: Node[]) => {
+    const parent = nodeParent(gap.node)
+    check(parent, 'invalid')
+    const at = parent.childNodes.indexOf(gap.node)
+    check(at >= 0, 'invalid')
+    const next: Node[] = []
+    if (gap.prefix) next.push(defaultTreeAdapter.createTextNode(gap.prefix))
+    if (insertNodes) next.push(...insertNodes)
+    if (gap.suffix) next.push(defaultTreeAdapter.createTextNode(gap.suffix))
+    for (const n of next) (n as { parentNode: unknown }).parentNode = parent
+    parent.childNodes.splice(at, 1, ...next)
+  }
+
+  if (sharedParent) {
+    for (const gap of hostGaps) {
+      if (gap.kind !== 'text') continue
+      trimTextGap(gap, gap === carrier ? repNodes : undefined)
+    }
+  } else {
+    const lca = lowestCommonAncestorWithin(nonBlank.map(g => g.node), host)
+    if (carrier.node.parentNode === lca) {
+      for (const gap of hostGaps) {
+        if (gap.kind !== 'text') continue
+        trimTextGap(gap, gap === carrier ? repNodes : undefined)
+      }
+    } else {
+      const branch = directChildAncestor(carrier.node, lca)
+      const insertAfterBranch = Boolean(
+        branch && 'tagName' in branch
+        && (carrier.prefix.length > 0 || hasVisibleContentBefore(branch, carrier.node)),
+      )
+      for (const gap of hostGaps) {
+        if (gap.kind !== 'text') continue
+        trimTextGap(gap)
+      }
+      if (branch) {
+        const at = lca.childNodes.indexOf(branch)
+        if (at >= 0) {
+          for (const n of repNodes) (n as { parentNode: unknown }).parentNode = lca
+          lca.childNodes.splice(insertAfterBranch ? at + 1 : at, 0, ...repNodes)
+        }
+      }
+    }
+  }
+
+  pruneEmptyInlines(host)
+  if (isEmptyInline(host)) detachNode(host)
+}
+
+function convertNewlinesToBreaksInFragment(nodes: Node[]): Node[] {
+  const out: Node[] = []
+  for (const node of nodes) {
+    if ('value' in node) {
+      if (node.value.includes('\n')) {
+        out.push(...replacementNodes(node.value, true))
+      } else {
+        out.push(node)
+      }
+      continue
+    }
+    if ('tagName' in node) {
+      const tag = node.tagName.toLowerCase()
+      if (tag !== 'pre' && tag !== 'style' && tag !== 'script') {
+        const nextChildren = convertNewlinesToBreaksInFragment(node.childNodes)
+        for (const c of nextChildren) (c as { parentNode: unknown }).parentNode = node
+        node.childNodes = nextChildren
+      }
+    }
+    out.push(node)
+  }
+  return out
+}
+
+const BLOCK_CONTAINER_TAGS = new Set(['ul', 'ol', 'div', 'section', 'article', 'dl', 'tbody', 'thead', 'tfoot', 'tr'])
+const BLOCK_TEXT_WRAPPER_TAGS = new Set([
+  'p', 'li', 'div', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'td', 'th', 'dt', 'dd', 'blockquote', 'figcaption',
+])
+const INLINE_STYLE_PROPS = new Set([
+  'color', 'background', 'background-color', 'font-size', 'font-weight', 'font-style',
+  'font-family', 'text-decoration', 'text-decoration-color', 'text-decoration-line',
+  'text-decoration-style', 'text-decoration-thickness', 'letter-spacing', 'opacity',
+])
+
+function filterInlineTextCss(styleValue: string | undefined): string {
+  if (!styleValue) return ''
+  const kept: string[] = []
+  for (const decl of styleValue.split(';')) {
+    const colon = decl.indexOf(':')
+    if (colon <= 0) continue
+    const prop = decl.slice(0, colon).trim().toLowerCase()
+    const val = decl.slice(colon + 1).trim()
+    if (val && INLINE_STYLE_PROPS.has(prop)) kept.push(`${prop}:${val}`)
+  }
+  return kept.join(';')
+}
+
+function wrapInnerWithStyle(innerHtml: string, outerStyle?: string, itemStyle?: string): string {
+  const parts = [filterInlineTextCss(outerStyle), filterInlineTextCss(itemStyle)].filter(Boolean)
+  if (parts.length === 0) return innerHtml
+  return `<span style="${escape(parts.join(';'))}">${innerHtml}</span>`
+}
+
+function unwrapBlockItemHtml(el: Tree.Element, inheritedStyle?: string): string {
+  const inner = el.childNodes.map(outer).join('')
+  return wrapInnerWithStyle(inner, inheritedStyle, attr(el, 'style'))
+}
+
+function isWhitespaceTextNode(node: Node): boolean {
+  return 'value' in node && node.value.trim().length === 0
+}
+
+function splitNodesByLineBreaks(nodes: readonly Node[]): string[] {
+  const buckets: string[] = []
+  let current = ''
+  const flush = () => {
+    const trimmed = current.trim()
+    if (trimmed.length > 0) buckets.push(trimmed)
+    current = ''
+  }
+  for (const node of nodes) {
+    if ('value' in node) {
+      if (node.value.includes('\n')) {
+        const parts = node.value.split('\n')
+        for (let i = 0; i < parts.length; i++) {
+          if (i > 0) flush()
+          current += escape(parts[i]!)
+        }
+      } else {
+        current += escape(node.value)
+      }
+      continue
+    }
+    if ('tagName' in node && node.tagName.toLowerCase() === 'br') {
+      flush()
+      continue
+    }
+    current += outer(node)
+  }
+  flush()
+  return buckets
+}
+
+function wrapHtmlWithElements(wrappers: readonly Tree.Element[], innerHtml: string): string {
+  let html = innerHtml
+  for (let i = wrappers.length - 1; i >= 0; i--) {
+    const el = wrappers[i]!
+    const attrs = el.attrs.map(a => ` ${a.name}="${escape(a.value)}"`).join('')
+    html = `<${el.tagName}${attrs}>${html}</${el.tagName}>`
+  }
+  return html
+}
+
+function splitHtmlForHosts(nodes: readonly Node[], hostSlices: readonly HtmlHostSlice[]): string[] | undefined {
+  const count = hostSlices.length
+  const sig = nodes.filter(n => !isWhitespaceTextNode(n))
+  if (sig.length === 0) return undefined
+
+  // Strategy 1: Single block container (e.g. `<ul><li>...</li>...</ul>` or `<div><p>...</p>...</div>`) wrapping N items.
+  if (sig.length === 1 && 'tagName' in sig[0]!) {
+    const container = sig[0]!
+    const tag = container.tagName.toLowerCase()
+    if (BLOCK_CONTAINER_TAGS.has(tag)) {
+      const innerSig = container.childNodes.filter(n => !isWhitespaceTextNode(n))
+      if (innerSig.length === count && innerSig.every((n): n is Tree.Element => 'tagName' in n)) {
+        const containerStyle = attr(container, 'style')
+        return innerSig.map(el => unwrapBlockItemHtml(el, containerStyle))
+      }
+    }
+  }
+
+  // Strategy 2: N sibling block items (e.g. `<li>...</li><li>...</li>` or `<p>...</p><p>...</p>`).
+  if (sig.length === count && sig.every((n): n is Tree.Element => 'tagName' in n && BLOCK_TEXT_WRAPPER_TAGS.has(n.tagName.toLowerCase()))) {
+    return sig.map(el => unwrapBlockItemHtml(el))
+  }
+
+  // Strategy 3: Inline HTML separated by `\n` or `<br>` into N non-empty lines
+  // (e.g. `<span style="color:#6b7280">项1</span>\n<span style="color:#6b7280">项2</span>`).
+  const topLines = splitNodesByLineBreaks(nodes)
+  if (topLines.length === count) return topLines
+
+  // Strategy 4: Single (possibly nested) inline wrapper around multi-line or concatenated text
+  // (e.g. `<span style="color:#6b7280">项1\n项2\n项3</span>` or minified `<span style="...">项1项2项3</span>`).
+  if (sig.length === 1 && 'tagName' in sig[0]!) {
+    const wrappers: Tree.Element[] = []
+    let cur: Tree.Element = sig[0]!
+    while (INLINE_TAGS.has(cur.tagName.toLowerCase()) && cur.tagName.toLowerCase() !== 'br' && cur.tagName.toLowerCase() !== 'img') {
+      wrappers.push(cur)
+      const innerSig = cur.childNodes.filter(n => !isWhitespaceTextNode(n))
+      if (innerSig.length === 1 && 'tagName' in innerSig[0]! && INLINE_TAGS.has(innerSig[0]!.tagName.toLowerCase())
+        && innerSig[0]!.tagName.toLowerCase() !== 'br' && innerSig[0]!.tagName.toLowerCase() !== 'img') {
+        cur = innerSig[0]!
+        continue
+      }
+      break
+    }
+    if (wrappers.length > 0) {
+      const innerNodes = wrappers.at(-1)!.childNodes
+      const innerLines = splitNodesByLineBreaks(innerNodes)
+      if (innerLines.length === count) {
+        return innerLines.map(line => wrapHtmlWithElements(wrappers, line))
+      }
+      // Minified HTML fallback: if the model wrapped the exact concatenated text with no newlines.
+      if (innerNodes.every(n => 'value' in n)) {
+        const plainInner = normalizeViewText(innerNodes.map(n => ('value' in n ? n.value : '')).join(''))
+        const concatTight = normalizeViewText(hostSlices.map(s => s.selectedText.trim()).join(''))
+        const concatSpaced = normalizeViewText(hostSlices.map(s => s.selectedText.trim()).join(' '))
+        if (plainInner.length > 0 && (plainInner === concatTight || plainInner === concatSpaced)) {
+          return hostSlices.map(s => wrapHtmlWithElements(wrappers, escape(s.selectedText.trim())))
+        }
+      }
+    }
+  }
+
+  // Strategy 5: N sibling inline elements without separator (e.g. `<span>项1</span><span>项2</span><span>项3</span>`).
+  if (sig.length === count && sig.every((n): n is Tree.Element => 'tagName' in n)) {
+    return sig.map(el => outer(el))
+  }
+
+  return undefined
+}
+
+function parseCleanInlineNodes(html: string, preserveNewlinesAsBr: boolean): Node[] {
+  const frag = parseFragment(html)
+  const hasBr = /<br\b/i.test(html)
+  const nodes = frag.childNodes
+  return preserveNewlinesAsBr && !hasBr ? convertNewlinesToBreaksInFragment(nodes) : nodes
+}
+
+function leafRangeHasBreak(leaf: Leaf, anchor: Anchor): boolean {
+  let offset = 0
+  for (const run of leaf.runs) {
+    const next = offset + ('text' in run ? run.text.length : 1)
+    if (next > anchor.start && offset < anchor.end && 'break' in run) return true
+    offset = next
+  }
+  return false
+}
+
+/** Sanitize and scope an inline HTML fragment for splicing into a text range. */
+export function prepareInlineHtmlFragment(
+  inlineHtml: string,
+  blockId: string,
+): { ok: true; html: string } | { ok: false; reason: string } {
+  const scoped = scopeBlockHtmlStyles(inlineHtml, blockId)
+  if (!scoped.ok) return scoped
+  try {
+    const cleanWrap = sanitizeFragment(`<div>${scoped.html}</div>`)
+    const container = elementChildren(parseFragment(cleanWrap))[0]
+    if (!container) return { ok: false, reason: '行内 HTML 片段清洗后为空。' }
+    const sig = container.childNodes.filter(n => !isWhitespaceTextNode(n))
+    if (sig.length === 1 && 'tagName' in sig[0]! && BLOCK_TEXT_WRAPPER_TAGS.has(sig[0]!.tagName.toLowerCase())) {
+      return { ok: true, html: unwrapBlockItemHtml(sig[0]!) }
+    }
+    return { ok: true, html: container.childNodes.map(outer).join('') }
+  } catch (err) {
+    return { ok: false, reason: `行内样式替换失败：${err instanceof Error ? err.message : 'invalid'}` }
+  }
+}
+
+/** Splice a placeholder slot into one leaf of a structured block, returning the slot mapping. */
+export function spliceStructuredLeafInlineSlot(
+  body: Body,
+  anchor: Anchor,
+  cleanInlineHtml: string,
+): { ok: true; marker: string; html: string } | { ok: false; reason: string } {
+  const leaf = leaves(body).find(l => l.id === anchor.leafId)
+  if (!leaf) return { ok: false, reason: '未找到目标文本叶子节点。' }
+  const hadBreak = body.kind !== 'code' && leafRangeHasBreak(leaf, anchor)
+  const finalInlineHtml = hadBreak && !/<br\b/i.test(cleanInlineHtml) && cleanInlineHtml.includes('\n')
+    ? parseCleanInlineNodes(cleanInlineHtml, true).map(outer).join('')
+    : cleanInlineHtml
+  const marker = `__MS_INLINE_SLOT_${docId().replace(/-/g, '')}__`
+  splice(leaf, anchor, marker)
+  return { ok: true, marker, html: finalInlineHtml }
+}
+
+/** Finalize a structured block with one or more spliced inline-HTML slots into a validated HTML block. */
+export function finalizeStructuredInlineSlots(
+  body: Body,
+  slots: ReadonlyMap<string, string>,
+): { ok: true; body: Body } | { ok: false; reason: string } {
+  try {
+    let nextHtml = serialize(body)
+    for (const [marker, html] of slots) {
+      nextHtml = nextHtml.replace(marker, () => html)
+    }
+    checkFragment(nextHtml)
+    return { ok: true, body: validateBody({ kind: 'html', html: nextHtml }) }
+  } catch (err) {
+    return { ok: false, reason: `行内样式替换失败：${err instanceof Error ? err.message : 'invalid'}` }
+  }
+}
+
 /**
  * Upgrade a selected text range inside a structured paragraph/heading/quote/list/table
  * or HTML block by splicing sanitized inline HTML at `[start, end)`.
@@ -2403,23 +2837,69 @@ export function spliceTextAsInlineHtml(
 ): { ok: true; body: Body } | { ok: false; reason: string } {
   const scoped = scopeBlockHtmlStyles(inlineHtml, blockId)
   if (!scoped.ok) return scoped
-  const cleanInline = sanitizeFragment(`<span>${scoped.html}</span>`)
-  const innerClean = /^<span>([\s\S]*)<\/span>$/.exec(cleanInline)?.[1] ?? cleanInline
-  const marker = `__MS_INLINE_SLOT_${docId().replace(/-/g, '')}__`
   try {
-    let htmlWithMarker: string
     if (body.kind === 'html') {
-      htmlWithMarker = spliceHtmlText(body.html, anchor.start, anchor.end, marker)
-    } else {
-      const cloned = structuredClone(body)
-      const leaf = leaves(cloned).find(l => l.id === anchor.leafId)
-      if (!leaf) return { ok: false, reason: '未找到目标文本叶子节点。' }
-      splice(leaf, anchor, marker)
-      htmlWithMarker = serialize(cloned)
+      const cleanWrap = sanitizeFragment(`<div>${scoped.html}</div>`)
+      const container = elementChildren(parseFragment(cleanWrap))[0]
+      if (!container) return { ok: false, reason: '行内样式替换失败：提交的 HTML 片段为空。' }
+
+      // Separate any scoped `<style>` blocks so they attach to the block root without interfering with text host matching.
+      const styleNodes: Tree.Element[] = []
+      const contentNodes: Node[] = []
+      for (const child of container.childNodes) {
+        if ('tagName' in child && child.tagName.toLowerCase() === 'style') styleNodes.push(child)
+        else contentNodes.push(child)
+      }
+
+      const tree = parseFragment(body.html)
+      const hostSlices = collectHtmlHostSlices(tree, anchor.start, anchor.end)
+      if (hostSlices.length === 0) {
+        return { ok: false, reason: '行内样式替换失败：未在目标 HTML 区块中定位到选区对应的文本节点。' }
+      }
+
+      if (hostSlices.length === 1) {
+        const slice = hostSlices[0]!
+        const sig = contentNodes.filter(n => !isWhitespaceTextNode(n))
+        const singleHtml = sig.length === 1 && 'tagName' in sig[0]! && BLOCK_TEXT_WRAPPER_TAGS.has(sig[0]!.tagName.toLowerCase())
+          ? unwrapBlockItemHtml(sig[0]!)
+          : contentNodes.map(outer).join('')
+        const preserveBreaks = slice.host.tagName.toLowerCase() !== 'pre' && slice.hasBr
+        spliceNodesIntoHost(slice.host, slice.gaps, parseCleanInlineNodes(singleHtml, preserveBreaks))
+      } else {
+        const perHostHtml = splitHtmlForHosts(contentNodes, hostSlices)
+        if (!perHostHtml) {
+          return {
+            ok: false,
+            reason: `行内样式替换失败：当前选区跨越了 ${hostSlices.length} 个独立元素（如列表项/段落/卡片），无法用单段内容合并替换。请按原有的 ${hostSlices.length} 条逐行输出（每条之间用换行或 <br> 分隔，例如 <span style="...">第1条</span>\\n<span style="...">第2条</span>），以保留原有结构。`,
+          }
+        }
+        for (let i = 0; i < hostSlices.length; i++) {
+          const slice = hostSlices[i]!
+          const preserveBreaks = slice.host.tagName.toLowerCase() !== 'pre' && slice.hasBr
+          spliceNodesIntoHost(slice.host, slice.gaps, parseCleanInlineNodes(perHostHtml[i]!, preserveBreaks))
+        }
+      }
+
+      if (styleNodes.length > 0) {
+        const rootEl = elementChildren(tree)[0]
+        if (rootEl) {
+          for (const st of styleNodes) (st as { parentNode: unknown }).parentNode = rootEl
+          rootEl.childNodes.unshift(...styleNodes)
+        }
+      }
+
+      const roots = tree.childNodes.filter(node => 'tagName' in node || node.nodeName === '#text')
+      const nextHtml = roots.map(node => outer(node)).join('')
+      checkFragment(nextHtml)
+      return { ok: true, body: validateBody({ kind: 'html', html: nextHtml }) }
     }
-    const nextHtml = htmlWithMarker.replace(marker, innerClean)
-    checkFragment(nextHtml)
-    return { ok: true, body: validateBody({ kind: 'html', html: nextHtml }) }
+
+    const prepared = prepareInlineHtmlFragment(inlineHtml, blockId)
+    if (!prepared.ok) return prepared
+    const cloned = structuredClone(body)
+    const slot = spliceStructuredLeafInlineSlot(cloned, anchor, prepared.html)
+    if (!slot.ok) return slot
+    return finalizeStructuredInlineSlots(cloned, new Map([[slot.marker, slot.html]]))
   } catch (err) {
     return { ok: false, reason: `行内样式替换失败：${err instanceof Error ? err.message : 'invalid'}` }
   }

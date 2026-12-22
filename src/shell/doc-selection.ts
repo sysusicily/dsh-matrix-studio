@@ -36,15 +36,17 @@ function textHostOf(node: Node, bound: HTMLElement): HTMLElement | undefined {
   if (node === bound || !bound.contains(node)) return
   const el = node.nodeType === Node.ELEMENT_NODE ? node as HTMLElement : node.parentElement
   if (!el || el === bound || !bound.contains(el) || el.closest('style, script')) return
-  if (isInlineTag(el.tagName)) {
-    const parent = el.parentElement
-    if (parent && parent !== bound && bound.contains(parent)
-      && (TEXT_HOST_TAGS.has(parent.tagName.toLowerCase()) || isPhrasingContainer(parent))) {
-      return parent
+  let cur: HTMLElement = el
+  while (isInlineTag(cur.tagName)) {
+    const parent = cur.parentElement
+    if (!parent || parent === bound || !bound.contains(parent)) break
+    if (isInlineTag(parent.tagName) || TEXT_HOST_TAGS.has(parent.tagName.toLowerCase()) || isPhrasingContainer(parent)) {
+      cur = parent
+      continue
     }
-    return el
+    break
   }
-  if (TEXT_HOST_TAGS.has(el.tagName.toLowerCase()) || isPhrasingContainer(el)) return el
+  if (isInlineTag(cur.tagName) || TEXT_HOST_TAGS.has(cur.tagName.toLowerCase()) || isPhrasingContainer(cur)) return cur
 }
 
 /**

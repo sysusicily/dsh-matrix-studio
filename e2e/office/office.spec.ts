@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises'
+import { readdir, readFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, test, type Frame, type Page } from '@playwright/test'
@@ -518,6 +518,14 @@ test.describe('default workbench e2e', () => {
 
   test('keeps works after reload and does not rewrite the daily user profile', async ({ page }) => {
     const before = await snapshotUserProfile()
+    const listWorkFiles = async (baseHome: string) => {
+      try {
+        return (await readdir(join(baseHome, 'profiles', 'web', 'dsh-matrix-studio', 'works'))).filter(n => n.endsWith('.json'))
+      } catch {
+        return []
+      }
+    }
+    const dailyWorksBefore = new Set(await listWorkFiles(before.userHome))
     await openStudio(page)
     await importFixture(page, 'html', 'static.html')
     await expect(page.locator('.ms-doc-title')).toContainText('static')
@@ -525,9 +533,31 @@ test.describe('default workbench e2e', () => {
     await openStudio(page)
     await expect(page.getByText('static')).toBeVisible()
     const after = await snapshotUserProfile()
-    expect(after).toEqual(before)
+    expect({
+      userHome: after.userHome,
+      packageJson: after.packageJson,
+      cordis: after.cordis,
+      credentials: after.credentials,
+      llm: after.llm,
+    }).toEqual({
+      userHome: before.userHome,
+      packageJson: before.packageJson,
+      cordis: before.cordis,
+      credentials: before.credentials,
+      llm: before.llm,
+    })
     const { home } = await hostState()
     expect(home).toBeTruthy()
     expect(home).not.toBe(before.userHome)
+    const isolatedWorks = await listWorkFiles(home)
+    expect(isolatedWorks.length).toBeGreaterThan(0)
+    const dailyWorksAfter = new Set(await listWorkFiles(before.userHome))
+    // None of the isolated test works may leak into the developer's daily profile,
+    // even when a daily `dsh web` instance is concurrently editing other documents.
+    for (const file of isolatedWorks) {
+      if (!dailyWorksBefore.has(file)) {
+        expect(dailyWorksAfter.has(file)).toBe(false)
+      }
+    }
   })
 })

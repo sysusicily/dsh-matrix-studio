@@ -8,7 +8,7 @@
  * it falls back to the bound Session's event window (turn/start without a
  * matching turn/end means a turn is running).
  */
-import { useEffect, useMemo, useReducer } from 'react'
+import { useEffect, useMemo, useReducer, useRef } from 'react'
 import type { MirrorPort } from './mirror-port.js'
 import type { MirrorWindow } from './session-mirror.js'
 
@@ -99,15 +99,40 @@ export function useDocActivities(
   mirror: MirrorPort | undefined,
 ): (sessionId: string | undefined) => DocActivity {
   const [tick, bump] = useReducer((n: number) => n + 1, 0)
-  const key = sessionIds.join('|')
+  const uniqueIds = useMemo(() => [...new Set(sessionIds)], [sessionIds.join('|')])
+  const key = uniqueIds.join('|')
+  const lastSigRef = useRef('')
+
+  const computeSig = () => {
+    if (uniqueIds.length === 0) return ''
+    const snapshot = source?.getSnapshot()
+    return uniqueIds.map(id => {
+      let fallback: boolean | undefined
+      try { fallback = mirrorRunning(mirror?.window(id)) } catch { fallback = undefined }
+      return `${id}:${activityFrom(snapshot?.get(id), fallback)}`
+    }).join('|')
+  }
+
   useEffect(() => {
+    if (uniqueIds.length === 0) {
+      lastSigRef.current = ''
+      return
+    }
+    lastSigRef.current = computeSig()
+    const onUpdate = () => {
+      const next = computeSig()
+      if (next !== lastSigRef.current) {
+        lastSigRef.current = next
+        bump()
+      }
+    }
     const releases: Array<() => void> = []
     if (source) {
-      try { releases.push(source.subscribe(bump)) } catch { /* no live table */ }
+      try { releases.push(source.subscribe(onUpdate)) } catch { /* no live table */ }
     }
     if (mirror) {
-      for (const id of new Set(sessionIds)) {
-        try { releases.push(mirror.subscribe(id, bump)) } catch { /* unbound */ }
+      for (const id of uniqueIds) {
+        try { releases.push(mirror.subscribe(id, onUpdate)) } catch { /* unbound */ }
       }
     }
     return () => { for (const release of releases) release() }
@@ -122,5 +147,5 @@ export function useDocActivities(
       return activityFrom(snapshot?.get(sessionId), fallback)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [source, mirror, tick])
+  }, [source, mirror, key, tick])
 }

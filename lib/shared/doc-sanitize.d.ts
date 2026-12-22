@@ -119,6 +119,31 @@ export declare function replaceTableCol(body: Body, locator: TableLocator, cells
     ok: false;
     reason: string;
 };
+/** Sanitize and scope an inline HTML fragment for splicing into a text range. */
+export declare function prepareInlineHtmlFragment(inlineHtml: string, blockId: string): {
+    ok: true;
+    html: string;
+} | {
+    ok: false;
+    reason: string;
+};
+/** Splice a placeholder slot into one leaf of a structured block, returning the slot mapping. */
+export declare function spliceStructuredLeafInlineSlot(body: Body, anchor: Anchor, cleanInlineHtml: string): {
+    ok: true;
+    marker: string;
+    html: string;
+} | {
+    ok: false;
+    reason: string;
+};
+/** Finalize a structured block with one or more spliced inline-HTML slots into a validated HTML block. */
+export declare function finalizeStructuredInlineSlots(body: Body, slots: ReadonlyMap<string, string>): {
+    ok: true;
+    body: Body;
+} | {
+    ok: false;
+    reason: string;
+};
 /**
  * Upgrade a selected text range inside a structured paragraph/heading/quote/list/table
  * or HTML block by splicing sanitized inline HTML at `[start, end)`.

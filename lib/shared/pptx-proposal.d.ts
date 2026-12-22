@@ -24,12 +24,29 @@ export interface PptxSlideInput {
     background?: string;
     notes?: string;
 }
-export interface PptxReplaceEdit {
+export interface PptxStyleFields {
+    align?: PptxAlign;
+    bold?: boolean;
+    italic?: boolean;
+    underline?: boolean;
+    color?: string;
+    background?: string;
+    highlight?: string;
+    fontSize?: number;
+}
+export interface PptxReplaceEdit extends PptxStyleFields {
     target?: number;
     text?: string;
     cells?: string[];
     imageSrc?: string;
     alt?: string;
+}
+export interface PptxStyleEdit extends PptxStyleFields {
+    target?: number;
+    targets?: number[];
+    blockId?: string;
+    rowIndex?: number;
+    slideNumber?: number;
 }
 export type PptxProposal = {
     mode: 'deck';
@@ -71,22 +88,16 @@ export type PptxProposal = {
     mode: 'replace';
     requestId?: string;
     edits: PptxReplaceEdit[];
-} | {
+} | ({
     mode: 'style';
     requestId?: string;
     target?: number;
+    targets?: number[];
+    edits?: PptxStyleEdit[];
     blockId?: string;
     rowIndex?: number;
     slideNumber?: number;
-    align?: PptxAlign;
-    bold?: boolean;
-    italic?: boolean;
-    underline?: boolean;
-    color?: string;
-    background?: string;
-    highlight?: string;
-    fontSize?: number;
-};
+} & PptxStyleFields);
 export declare function parsePptxProposalResult(value: unknown): {
     ok: true;
     proposal: PptxProposal;

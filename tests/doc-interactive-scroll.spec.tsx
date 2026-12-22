@@ -50,4 +50,64 @@ describe('interactive HTML preview scroll', () => {
       host.remove()
     }
   })
+
+  it('preserves nested container scroll and ignores zero-scroll reports until restore completes', async () => {
+    const host = document.createElement('div')
+    document.body.append(host)
+    const root = createRoot(host)
+    try {
+      await act(async () => {
+        root.render(<DocInteractivePreview html={'<!doctype html><html><body><main id="main"><p>第一版</p></main></body></html>'} title="容器滚动" zh={true} revision={1} />)
+      })
+      const iframe = host.querySelector<HTMLIFrameElement>('iframe.ms-doc-reader-frame')!
+      const nonce = tokenOf(iframe.getAttribute('srcdoc') ?? '')
+      const frameWin = iframe.contentWindow!
+      window.dispatchEvent(new MessageEvent('message', {
+        data: { type: 'ms-doc-scroll', token: nonce, x: 0, y: 0, containers: [{ selector: '#main', x: 0, y: 640 }] },
+        source: frameWin,
+      }))
+
+      await act(async () => {
+        root.render(<DocInteractivePreview html={'<!doctype html><html><body><main id="main"><p>第二版</p></main></body></html>'} title="容器滚动" zh={true} revision={2} />)
+      })
+
+      // A zero-scroll report from the freshly loading iframe must not clobber the saved scroll position.
+      window.dispatchEvent(new MessageEvent('message', {
+        data: { type: 'ms-doc-scroll', token: nonce, x: 0, y: 0, containers: [] },
+        source: iframe.contentWindow!,
+      }))
+
+      const posted: Array<Record<string, unknown>> = []
+      const liveWin = iframe.contentWindow!
+      liveWin.postMessage = ((msg: Record<string, unknown>) => { posted.push(msg) }) as typeof liveWin.postMessage
+      iframe.dispatchEvent(new Event('load'))
+
+      expect(posted.some(msg =>
+        msg.type === 'ms-doc-restore-scroll'
+        && Array.isArray(msg.containers)
+        && (msg.containers as Array<{ selector: string; y: number }>).some(c => c.selector === '#main' && c.y === 640),
+      )).toBe(true)
+
+      // Once the iframe confirms restoration, subsequent user scrolling is tracked again.
+      window.dispatchEvent(new MessageEvent('message', {
+        data: { type: 'ms-doc-scroll-restored', token: nonce },
+        source: liveWin,
+      }))
+      window.dispatchEvent(new MessageEvent('message', {
+        data: { type: 'ms-doc-scroll', token: nonce, x: 0, y: 320, containers: [] },
+        source: liveWin,
+      }))
+      await act(async () => {
+        root.render(<DocInteractivePreview html={'<!doctype html><html><body><main id="main"><p>第三版</p></main></body></html>'} title="容器滚动" zh={true} revision={3} />)
+      })
+      const posted2: Array<Record<string, unknown>> = []
+      const liveWin2 = iframe.contentWindow!
+      liveWin2.postMessage = ((msg: Record<string, unknown>) => { posted2.push(msg) }) as typeof liveWin2.postMessage
+      iframe.dispatchEvent(new Event('load'))
+      expect(posted2.some(msg => msg.type === 'ms-doc-restore-scroll' && msg.y === 320)).toBe(true)
+    } finally {
+      act(() => root.unmount())
+      host.remove()
+    }
+  })
 })

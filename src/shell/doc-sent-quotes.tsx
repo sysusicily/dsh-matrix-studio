@@ -8,7 +8,7 @@
  * portals compact inline chips (`≡ 摘录… #1  ≡ 摘录… #2  解释下`) directly at
  * the start of that exact user message bubble.
  */
-import { useLayoutEffect, useState, type RefObject } from 'react'
+import { memo, useLayoutEffect, useState, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import { DOC_CONTEXT_MARKER, type Anchor, type ImageRef } from '../shared/doc.js'
 import { asRecord, type MirrorEntry } from './session-mirror.js'
@@ -170,9 +170,38 @@ export function recoverSentQuotesFromEntries(
         requestId?: string
         ranges?: Anchor[]
         images?: ImageRef[]
+        targets?: Array<{ target: number; type?: string; blockId?: string; quote?: string; alt?: string; assetId?: string; table?: Anchor['table'] }>
       }
-      const ranges = Array.isArray(payload.ranges) ? payload.ranges : []
-      const images = Array.isArray(payload.images) ? payload.images : []
+      let ranges = Array.isArray(payload.ranges) ? payload.ranges : []
+      let images = Array.isArray(payload.images) ? payload.images : []
+      if (ranges.length === 0 && images.length === 0 && Array.isArray(payload.targets) && payload.targets.length > 0) {
+        ranges = payload.targets
+          .filter(t => t.type !== 'image' && typeof t.quote === 'string' && t.quote.length > 0)
+          .map(t => ({
+            rangeId: `t-${t.target}`,
+            blockId: t.blockId ?? '',
+            leafId: t.blockId ?? '',
+            baseRevision: 1,
+            start: 0,
+            end: (t.quote ?? '').length,
+            quote: t.quote ?? '',
+            ...(t.table ? { table: t.table } : {}),
+          }))
+        images = payload.targets
+          .filter(t => t.type === 'image')
+          .map((t, idx) => ({
+            refId: `img-${t.target}`,
+            ordinal: idx + 1,
+            blockId: t.blockId ?? '',
+            baseRevision: 1,
+            assetId: t.assetId ?? '',
+            sha256: t.assetId ?? '',
+            mime: 'image/webp',
+            width: 0,
+            height: 0,
+            alt: t.alt ?? '',
+          }))
+      }
       if (ranges.length === 0 && images.length === 0) continue
       const items = quoteItemsOf(ranges, images)
       if (items.length === 0) continue
@@ -409,7 +438,7 @@ function InlineQuoteChips({ record, zh, onLocate }: {
  * Portal Cursor-style inline quote chips directly into the start of each
  * matching user message bubble in the native chat transcript.
  */
-export function SentQuotesOverlay({ stageRef, records, zh, onLocate }: {
+export const SentQuotesOverlay = memo(function SentQuotesOverlay({ stageRef, records, zh, onLocate }: {
   stageRef: RefObject<HTMLDivElement | null>
   records: readonly SentQuoteRecord[]
   zh: boolean
@@ -549,4 +578,4 @@ export function SentQuotesOverlay({ stageRef, records, zh, onLocate }: {
       ) : null
     })}
   </>
-}
+})

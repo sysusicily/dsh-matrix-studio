@@ -461,8 +461,8 @@ export function DocList({ t, works, controls, canvas, loading, failed, notice, s
   }, [canvas])
   const activityOf = useDocActivities(
     canvas ? [] : works.flatMap(work => work.sessionId ? [work.sessionId] : []),
-    statusSource,
-    mirror,
+    canvas ? undefined : statusSource,
+    canvas ? undefined : mirror,
   )
   if (canvas) return null
   const locale = t('channelDoc') === '写文档' ? 'zh-CN' : 'en'

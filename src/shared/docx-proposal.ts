@@ -27,7 +27,19 @@ export type DocxBlockInput =
 
 export type DocxAlign = 'left' | 'center' | 'right' | 'justify'
 
-export interface DocxReplaceEdit {
+export interface DocxStyleFields {
+  headingLevel?: 0 | 1 | 2 | 3 | 4 | 5 | 6
+  align?: DocxAlign
+  bold?: boolean
+  italic?: boolean
+  underline?: boolean
+  color?: string
+  background?: string
+  highlight?: string
+  fontSize?: number
+}
+
+export interface DocxReplaceEdit extends DocxStyleFields {
   target?: number
   text?: string
   blocks?: DocxBlockInput[]
@@ -36,26 +48,26 @@ export interface DocxReplaceEdit {
   alt?: string
 }
 
+export interface DocxStyleEdit extends DocxStyleFields {
+  target?: number
+  targets?: number[]
+  blockId?: string
+  rowIndex?: number
+}
+
 export type DocxProposal =
   | { mode: 'replace'; requestId?: string; edits: DocxReplaceEdit[] }
   | { mode: 'insert'; requestId?: string; position: 'before' | 'after' | 'end'; target?: number; blocks: DocxBlockInput[] }
   | { mode: 'delete'; requestId?: string; targets: number[] }
-  | {
+  | ({
     mode: 'style'
     requestId?: string
     target?: number
+    targets?: number[]
+    edits?: DocxStyleEdit[]
     blockId?: string
     rowIndex?: number
-    headingLevel?: 0 | 1 | 2 | 3 | 4 | 5 | 6
-    align?: DocxAlign
-    bold?: boolean
-    italic?: boolean
-    underline?: boolean
-    color?: string
-    background?: string
-    highlight?: string
-    fontSize?: number
-  }
+  } & DocxStyleFields)
   | { mode: 'document'; requestId?: string; baseDocRevision?: number; blocks: DocxBlockInput[] }
 
 const HEX_COLOR = /^#?(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{3})$/
@@ -69,16 +81,57 @@ const NAMED_BG_COLORS: Record<string, string> = {
   黄色: 'FFF2CC', 浅黄: 'FFF2CC', 淡黄: 'FFF2CC', 标黄: 'FFF2CC', 浅黄色: 'FFF2CC', 淡黄色: 'FFF2CC',
   green: 'E2EFDA', lightgreen: 'E2EFDA', 绿色: 'E2EFDA', 浅绿: 'E2EFDA', 浅绿色: 'E2EFDA',
   blue: 'DDEBF7', lightblue: 'DDEBF7', 蓝色: 'DDEBF7', 浅蓝: 'DDEBF7', 浅蓝色: 'DDEBF7',
+  darkblue: '1B365D', 深蓝: '1B365D', 深蓝色: '1B365D',
   red: 'FCE4D6', lightred: 'FCE4D6', 红色: 'FCE4D6', 浅红: 'FCE4D6', 浅红色: 'FCE4D6',
   orange: 'FCE4D6', 橙色: 'FCE4D6', 浅橙: 'FCE4D6',
+  purple: 'EDE9FE', 紫色: 'EDE9FE', 浅紫: 'EDE9FE',
   gray: 'EDEDED', grey: 'EDEDED', lightgray: 'EDEDED', 灰色: 'EDEDED', 浅灰: 'EDEDED',
   pink: 'F8CBAD', 粉色: 'F8CBAD', 浅粉: 'F8CBAD',
   cyan: 'D9E1F2', 青色: 'D9E1F2', 浅青: 'D9E1F2',
+  white: 'FFFFFF', 白色: 'FFFFFF',
+  black: '1F2933', 黑色: '1F2933',
+}
+const NAMED_TEXT_COLORS: Record<string, string> = {
+  ...NAMED_BG_COLORS,
+  yellow: 'D97706', 黄色: 'D97706',
+  green: '15803D', 绿色: '15803D',
+  blue: '1D4ED8', 蓝色: '1D4ED8',
+  red: 'DC2626', 红色: 'DC2626',
+  orange: 'EA580C', 橙色: 'EA580C',
+  purple: '7C3AED', 紫色: '7C3AED',
+  gray: '64748B', grey: '64748B', 灰色: '64748B',
+  white: 'FFFFFF', 白色: 'FFFFFF',
+  black: '111827', 黑色: '111827',
 }
 const NAMED_HIGHLIGHT_COLORS: Record<string, string> = {
-  黄色: 'yellow', 标黄: 'yellow', 浅黄: 'yellow', 淡黄: 'yellow',
-  绿色: 'green', 浅绿: 'green',
-  青色: 'cyan', 蓝色: 'blue', 红色: 'red', 粉色: 'magenta', 灰色: 'lightGray',
+  黄色: 'yellow', 标黄: 'yellow', 浅黄: 'yellow', 淡黄: 'yellow', 浅黄色: 'yellow', 淡黄色: 'yellow',
+  绿色: 'green', 标绿: 'green', 浅绿: 'green', 浅绿色: 'green',
+  青色: 'cyan', 标青: 'cyan', 浅青: 'cyan',
+  蓝色: 'blue', 标蓝: 'blue', 浅蓝: 'blue', 浅蓝色: 'blue',
+  红色: 'red', 标红: 'red', 浅红: 'red', 浅红色: 'red',
+  粉色: 'magenta', 紫色: 'magenta', 灰色: 'lightGray', 浅灰: 'lightGray', 黑色: 'black', 白色: 'white',
+}
+
+function parseDocxTextColor(raw: unknown, label: string): { ok: true; hex: string } | { ok: false; reason: string } {
+  if (typeof raw !== 'string') {
+    return { ok: false, reason: `${label} 必须是 6 位十六进制颜色或常见色名（如 "185ABD" / "red" / "红色"）。` }
+  }
+  const trimmed = raw.trim()
+  const mapped = NAMED_TEXT_COLORS[trimmed.toLowerCase()] ?? NAMED_TEXT_COLORS[trimmed]
+  if (mapped) return { ok: true, hex: mapped }
+  if (HEX_COLOR.test(trimmed)) return { ok: true, hex: normalizeHex(trimmed) }
+  return { ok: false, reason: `${label} 必须是 6 位十六进制颜色或常见色名（如 "185ABD" / "red" / "红色"）。` }
+}
+
+function parseDocxHighlightColor(raw: unknown, label: string): { ok: true; highlight?: string; fallbackBg?: string } | { ok: false; reason: string } {
+  if (typeof raw !== 'string') {
+    return { ok: false, reason: `${label} 必须是 Word 标准高亮色名或中文色名（如 "yellow" / "标黄" / "绿色"）。` }
+  }
+  const trimmed = raw.trim()
+  const mapped = HIGHLIGHT_COLORS.has(trimmed) ? trimmed : (NAMED_HIGHLIGHT_COLORS[trimmed] ?? NAMED_HIGHLIGHT_COLORS[trimmed.toLowerCase()])
+  if (mapped) return { ok: true, highlight: mapped }
+  if (HEX_COLOR.test(trimmed)) return { ok: true, fallbackBg: normalizeHex(trimmed) }
+  return { ok: false, reason: `${label} 必须是 Word 标准高亮色名或中文色名（如 "yellow" / "标黄" / "绿色"）。` }
 }
 
 function isValidStr(value: unknown, maxBytes = BLOCK_BYTES): value is string {
@@ -112,16 +165,16 @@ function parseRun(raw: unknown, label: string): { ok: true; run: DocxRunInput } 
     }
   }
   if (obj.color !== undefined) {
-    if (typeof obj.color !== 'string' || !HEX_COLOR.test(obj.color)) {
-      return { ok: false, reason: `${label}.color 必须是 6 位十六进制颜色（如 "185ABD"）。` }
-    }
-    out.color = normalizeHex(obj.color)
+    const parsed = parseDocxTextColor(obj.color, `${label}.color`)
+    if (!parsed.ok) return parsed
+    out.color = parsed.hex
   }
   if (obj.highlight !== undefined) {
-    if (typeof obj.highlight !== 'string' || !HIGHLIGHT_COLORS.has(obj.highlight)) {
-      return { ok: false, reason: `${label}.highlight 必须是 Word 标准高亮色名（如 "yellow"、"green"、"cyan"）。` }
+    const parsed = parseDocxHighlightColor(obj.highlight, `${label}.highlight`)
+    if (!parsed.ok || !parsed.highlight) {
+      return { ok: false, reason: `${label}.highlight 必须是 Word 标准高亮色名或中文色名（如 "yellow"、"标黄"、"绿色"）。` }
     }
-    out.highlight = obj.highlight
+    out.highlight = parsed.highlight
   }
   if (obj.fontSize !== undefined) {
     if (typeof obj.fontSize !== 'number' || !Number.isFinite(obj.fontSize) || obj.fontSize < 6 || obj.fontSize > 96) {
@@ -277,15 +330,130 @@ function parseBlocksArray(raw: unknown, label: string, max = 300): { ok: true; b
   return { ok: true, blocks }
 }
 
+const DOCX_STYLE_KEYS = ['headingLevel', 'align', 'bold', 'italic', 'underline', 'color', 'background', 'highlight', 'fontSize'] as const
+
+function parseDocxStyleFields(
+  obj: Record<string, unknown>,
+  label: string,
+): { ok: true; style: DocxStyleFields; hasStyle: boolean } | { ok: false; reason: string } {
+  const out: DocxStyleFields = {}
+  if (obj.headingLevel !== undefined) {
+    if (typeof obj.headingLevel !== 'number' || !Number.isInteger(obj.headingLevel) || obj.headingLevel < 0 || obj.headingLevel > 6) {
+      return { ok: false, reason: `${label} 的 headingLevel 必须是 0~6 的整数（0 表示正文）。` }
+    }
+    out.headingLevel = obj.headingLevel as 0 | 1 | 2 | 3 | 4 | 5 | 6
+  }
+  if (obj.align !== undefined) {
+    if (typeof obj.align !== 'string' || !ALIGNS.has(obj.align as DocxAlign)) {
+      return { ok: false, reason: `${label} 的 align 仅支持 left / center / right / justify。` }
+    }
+    out.align = obj.align as DocxAlign
+  }
+  for (const flag of ['bold', 'italic', 'underline'] as const) {
+    if (obj[flag] !== undefined) {
+      if (typeof obj[flag] !== 'boolean') return { ok: false, reason: `${label} 的 ${flag} 必须是布尔值。` }
+      out[flag] = obj[flag]
+    }
+  }
+  if (obj.color !== undefined) {
+    const parsed = parseDocxTextColor(obj.color, `${label}.color`)
+    if (!parsed.ok) return parsed
+    out.color = parsed.hex
+  }
+  if (obj.background !== undefined) {
+    if (typeof obj.background !== 'string') {
+      return { ok: false, reason: `${label} 的 background 必须是 6 位十六进制颜色或常见色名（如 "FFF2CC" / "yellow"）。` }
+    }
+    const trimmed = obj.background.trim()
+    const mapped = NAMED_BG_COLORS[trimmed.toLowerCase()] ?? NAMED_BG_COLORS[trimmed]
+    if (mapped) {
+      out.background = mapped
+    } else if (HEX_COLOR.test(trimmed)) {
+      out.background = normalizeHex(trimmed)
+    } else {
+      return { ok: false, reason: `${label} 的 background 必须是 6 位十六进制颜色或常见色名（如 "FFF2CC" / "yellow"）。` }
+    }
+  }
+  if (obj.highlight !== undefined) {
+    const parsed = parseDocxHighlightColor(obj.highlight, `${label}.highlight`)
+    if (!parsed.ok) return parsed
+    if (parsed.highlight) out.highlight = parsed.highlight
+    else if (parsed.fallbackBg) out.background ??= parsed.fallbackBg
+  }
+  if (obj.fontSize !== undefined) {
+    if (typeof obj.fontSize !== 'number' || !Number.isFinite(obj.fontSize) || obj.fontSize < 6 || obj.fontSize > 96) {
+      return { ok: false, reason: `${label} 的 fontSize 必须是 6~96 之间的磅值数字。` }
+    }
+    out.fontSize = obj.fontSize
+  }
+  const hasStyle = out.headingLevel !== undefined || out.align !== undefined || out.bold !== undefined
+    || out.italic !== undefined || out.underline !== undefined || out.color !== undefined
+    || out.background !== undefined || out.highlight !== undefined || out.fontSize !== undefined
+  return { ok: true, style: out, hasStyle }
+}
+
+function parseDocxTargetArray(raw: unknown, label: string): { ok: true; targets: number[] } | { ok: false; reason: string } {
+  if (!Array.isArray(raw) || raw.length === 0 || raw.length > 50) {
+    return { ok: false, reason: `${label} 必须是包含 1~50 个正整数序号的数组。` }
+  }
+  const targets: number[] = []
+  const seen = new Set<number>()
+  for (let i = 0; i < raw.length; i++) {
+    if (!isRevision(raw[i])) return { ok: false, reason: `${label}[${i}] 必须是正整数。` }
+    const n = raw[i] as number
+    if (!seen.has(n)) {
+      seen.add(n)
+      targets.push(n)
+    }
+  }
+  return { ok: true, targets }
+}
+
+function parseStyleItem(raw: unknown, label: string): { ok: true; edit: DocxStyleEdit } | { ok: false; reason: string } {
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { ok: false, reason: `${label} 必须是 JSON 对象。` }
+  }
+  const obj = raw as Record<string, unknown>
+  const allowed = new Set(['target', 'targets', 'blockId', 'rowIndex', ...DOCX_STYLE_KEYS])
+  const extra = Object.keys(obj).filter(k => !allowed.has(k))
+  if (extra.length > 0) return { ok: false, reason: `${label} 包含不支持的字段：${extra.join(', ')}。` }
+  const out: DocxStyleEdit = {}
+  if (obj.target !== undefined) {
+    if (!isRevision(obj.target)) return { ok: false, reason: `${label} 的 target 必须是正整数。` }
+    out.target = obj.target
+  }
+  if (obj.targets !== undefined) {
+    const parsed = parseDocxTargetArray(obj.targets, `${label}.targets`)
+    if (!parsed.ok) return parsed
+    out.targets = parsed.targets
+  }
+  if (obj.blockId !== undefined) {
+    if (!isDocId(obj.blockId)) return { ok: false, reason: `${label} 的 blockId 无效。` }
+    out.blockId = obj.blockId
+  }
+  if (obj.rowIndex !== undefined) {
+    if (typeof obj.rowIndex !== 'number' || !Number.isInteger(obj.rowIndex) || obj.rowIndex < 0) {
+      return { ok: false, reason: `${label} 的 rowIndex 必须是非负整数。` }
+    }
+    out.rowIndex = obj.rowIndex
+  }
+  const styleParsed = parseDocxStyleFields(obj, label)
+  if (!styleParsed.ok) return styleParsed
+  if (!styleParsed.hasStyle) {
+    return { ok: false, reason: `${label} 至少需要提供一项样式属性（headingLevel / align / bold / italic / underline / color / background / highlight / fontSize）。` }
+  }
+  return { ok: true, edit: { ...out, ...styleParsed.style } }
+}
+
 function parseReplaceItem(raw: unknown, label: string): { ok: true; edit: DocxReplaceEdit } | { ok: false; reason: string } {
   if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
     return { ok: false, reason: `${label} 必须是 JSON 对象。` }
   }
   const obj = raw as Record<string, unknown>
-  const allowed = new Set(['target', 'text', 'blocks', 'cells', 'imageSrc', 'alt'])
+  const allowed = new Set(['target', 'text', 'blocks', 'cells', 'imageSrc', 'alt', ...DOCX_STYLE_KEYS])
   const extra = Object.keys(obj).filter(k => !allowed.has(k))
   if (extra.length > 0) {
-    return { ok: false, reason: `${label} 包含不支持的字段：${extra.join(', ')}（仅支持 target / text / blocks / cells / imageSrc / alt）。` }
+    return { ok: false, reason: `${label} 包含不支持的字段：${extra.join(', ')}（仅支持 target / text / blocks / cells / imageSrc / alt 及可选样式字段）。` }
   }
   const out: DocxReplaceEdit = {}
   if (obj.target !== undefined) {
@@ -322,10 +490,12 @@ function parseReplaceItem(raw: unknown, label: string): { ok: true; edit: DocxRe
     if (!isValidStr(obj.alt, 4096)) return { ok: false, reason: `${label}.alt 必须是有效字符串（≤ 4KB）。` }
     out.alt = obj.alt
   }
-  if (out.text === undefined && out.blocks === undefined && out.cells === undefined && out.imageSrc === undefined && out.alt === undefined) {
+  const styleParsed = parseDocxStyleFields(obj, label)
+  if (!styleParsed.ok) return styleParsed
+  if (out.text === undefined && out.blocks === undefined && out.cells === undefined && out.imageSrc === undefined && out.alt === undefined && !styleParsed.hasStyle) {
     return { ok: false, reason: `${label} 缺少替换内容，请至少提供 text / blocks / cells / imageSrc / alt 之一。` }
   }
-  return { ok: true, edit: out }
+  return { ok: true, edit: { ...out, ...styleParsed.style } }
 }
 
 export function parseDocxProposalResult(value: unknown): { ok: true; proposal: DocxProposal } | { ok: false; reason: string } {
@@ -344,6 +514,15 @@ export function parseDocxProposalResult(value: unknown): { ok: true; proposal: D
     return { ok: false, reason: 'requestId 格式无效。' }
   }
   const mode = obj.mode
+  // Harmless context metadata (e.g. baseDocRevision) is tolerated on all modes
+  // so models echoing revision from docContextText are never rejected.
+  if (mode !== 'document' && Object.hasOwn(obj, 'baseDocRevision')) {
+    if (obj.baseDocRevision !== undefined && !isRevision(obj.baseDocRevision)) {
+      return { ok: false, reason: 'baseDocRevision 必须是正整数。' }
+    }
+    const { baseDocRevision: _b, ...rest } = obj
+    obj = rest
+  }
   if (mode === 'replace') {
     if (Array.isArray(obj.edits)) {
       const extra = Object.keys(obj).filter(k => k !== 'mode' && k !== 'requestId' && k !== 'edits')
@@ -402,87 +581,24 @@ export function parseDocxProposalResult(value: unknown): { ok: true; proposal: D
     return { ok: true, proposal: { mode: 'delete', ...(requestId !== undefined ? { requestId } : {}), targets } }
   }
   if (mode === 'style') {
-    const allowed = new Set(['mode', 'requestId', 'target', 'blockId', 'rowIndex', 'headingLevel', 'align', 'bold', 'italic', 'underline', 'color', 'background', 'highlight', 'fontSize'])
-    const extra = Object.keys(obj).filter(k => !allowed.has(k))
-    if (extra.length > 0) return { ok: false, reason: `mode="style" 包含不支持的字段：${extra.join(', ')}。` }
-    const out: Extract<DocxProposal, { mode: 'style' }> = { mode: 'style', ...(requestId !== undefined ? { requestId } : {}) }
-    if (obj.target !== undefined) {
-      if (!isRevision(obj.target)) return { ok: false, reason: 'mode="style" 的 target 必须是正整数。' }
-      out.target = obj.target
-    }
-    if (obj.blockId !== undefined) {
-      if (!isDocId(obj.blockId)) return { ok: false, reason: 'mode="style" 的 blockId 无效。' }
-      out.blockId = obj.blockId
-    }
-    if (obj.rowIndex !== undefined) {
-      if (typeof obj.rowIndex !== 'number' || !Number.isInteger(obj.rowIndex) || obj.rowIndex < 0) {
-        return { ok: false, reason: 'mode="style" 的 rowIndex 必须是非负整数。' }
+    if (Array.isArray(obj.edits)) {
+      const extra = Object.keys(obj).filter(k => k !== 'mode' && k !== 'requestId' && k !== 'edits')
+      if (extra.length > 0) return { ok: false, reason: `mode="style" 包含不支持的字段：${extra.join(', ')}。` }
+      if (obj.edits.length === 0 || obj.edits.length > 50) {
+        return { ok: false, reason: 'mode="style" 的 edits 必须包含 1~50 条样式项。' }
       }
-      out.rowIndex = obj.rowIndex
+      const edits: DocxStyleEdit[] = []
+      for (let i = 0; i < obj.edits.length; i++) {
+        const parsed = parseStyleItem(obj.edits[i], `edits[${i}]`)
+        if (!parsed.ok) return parsed
+        edits.push(parsed.edit)
+      }
+      return { ok: true, proposal: { mode: 'style', ...(requestId !== undefined ? { requestId } : {}), edits } }
     }
-    if (obj.headingLevel !== undefined) {
-      if (typeof obj.headingLevel !== 'number' || !Number.isInteger(obj.headingLevel) || obj.headingLevel < 0 || obj.headingLevel > 6) {
-        return { ok: false, reason: 'mode="style" 的 headingLevel 必须是 0~6 的整数（0 表示正文）。' }
-      }
-      out.headingLevel = obj.headingLevel as 0 | 1 | 2 | 3 | 4 | 5 | 6
-    }
-    if (obj.align !== undefined) {
-      if (typeof obj.align !== 'string' || !ALIGNS.has(obj.align as DocxAlign)) {
-        return { ok: false, reason: 'mode="style" 的 align 仅支持 left / center / right / justify。' }
-      }
-      out.align = obj.align as DocxAlign
-    }
-    for (const flag of ['bold', 'italic', 'underline'] as const) {
-      if (obj[flag] !== undefined) {
-        if (typeof obj[flag] !== 'boolean') return { ok: false, reason: `mode="style" 的 ${flag} 必须是布尔值。` }
-        out[flag] = obj[flag]
-      }
-    }
-    if (obj.color !== undefined) {
-      if (typeof obj.color !== 'string' || !HEX_COLOR.test(obj.color.trim())) {
-        return { ok: false, reason: 'mode="style" 的 color 必须是 6 位十六进制颜色（如 "185ABD"）。' }
-      }
-      out.color = normalizeHex(obj.color.trim())
-    }
-    if (obj.background !== undefined) {
-      if (typeof obj.background !== 'string') {
-        return { ok: false, reason: 'mode="style" 的 background 必须是 6 位十六进制颜色或常见色名（如 "FFF2CC" / "yellow"）。' }
-      }
-      const trimmed = obj.background.trim()
-      const mapped = NAMED_BG_COLORS[trimmed.toLowerCase()] ?? NAMED_BG_COLORS[trimmed]
-      if (mapped) {
-        out.background = mapped
-      } else if (HEX_COLOR.test(trimmed)) {
-        out.background = normalizeHex(trimmed)
-      } else {
-        return { ok: false, reason: 'mode="style" 的 background 必须是 6 位十六进制颜色或常见色名（如 "FFF2CC" / "yellow"）。' }
-      }
-    }
-    if (obj.highlight !== undefined) {
-      if (typeof obj.highlight !== 'string') {
-        return { ok: false, reason: 'mode="style" 的 highlight 必须是 Word 标准高亮色名（如 "yellow"）。' }
-      }
-      const trimmed = obj.highlight.trim()
-      const mapped = HIGHLIGHT_COLORS.has(trimmed) ? trimmed : (NAMED_HIGHLIGHT_COLORS[trimmed] ?? NAMED_HIGHLIGHT_COLORS[trimmed.toLowerCase()])
-      if (mapped) {
-        out.highlight = mapped
-      } else if (HEX_COLOR.test(trimmed)) {
-        out.background ??= normalizeHex(trimmed)
-      } else {
-        return { ok: false, reason: 'mode="style" 的 highlight 必须是 Word 标准高亮色名（如 "yellow"）。' }
-      }
-    }
-    if (obj.fontSize !== undefined) {
-      if (typeof obj.fontSize !== 'number' || !Number.isFinite(obj.fontSize) || obj.fontSize < 6 || obj.fontSize > 96) {
-        return { ok: false, reason: 'mode="style" 的 fontSize 必须是 6~96 之间的磅值数字。`'.slice(0, -1) }
-      }
-      out.fontSize = obj.fontSize
-    }
-    const hasStyle = out.headingLevel !== undefined || out.align !== undefined || out.bold !== undefined
-      || out.italic !== undefined || out.underline !== undefined || out.color !== undefined
-      || out.background !== undefined || out.highlight !== undefined || out.fontSize !== undefined
-    if (!hasStyle) return { ok: false, reason: 'mode="style" 至少需要提供一项样式属性（headingLevel / align / bold / italic / underline / color / background / highlight / fontSize）。' }
-    return { ok: true, proposal: out }
+    const { mode: _m, requestId: _r, ...rest } = obj
+    const parsed = parseStyleItem(rest, 'mode="style"')
+    if (!parsed.ok) return parsed
+    return { ok: true, proposal: { mode: 'style', ...(requestId !== undefined ? { requestId } : {}), ...parsed.edit } }
   }
   if (mode === 'document') {
     const extra = Object.keys(obj).filter(k => !['mode', 'requestId', 'baseDocRevision', 'blocks'].includes(k))

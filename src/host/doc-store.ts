@@ -14,9 +14,10 @@ import {
 import { parseDocxProposalResult, type DocxProposal } from '../shared/docx-proposal.js'
 import { parsePptxProposalResult, type PptxProposal } from '../shared/pptx-proposal.js'
 import {
-  applyRanges, extractManagedAssets, htmlBlockText, leaves, parseHtml, renderDocument, replaceImageByPath, replaceSubtreeByPath,
-  replaceTableCol, replaceTableRow, sanitizeFragment, scopeBlockHtmlStyles, spliceTextAsInlineHtml,
-  validateBody, validateDocHtml, validateSelection, verifyNonAdjustedPreserved,
+  applyRanges, extractManagedAssets, finalizeStructuredInlineSlots, htmlBlockText, leaves, parseHtml,
+  prepareInlineHtmlFragment, renderDocument, replaceImageByPath, replaceSubtreeByPath,
+  replaceTableCol, replaceTableRow, sanitizeFragment, scopeBlockHtmlStyles, spliceStructuredLeafInlineSlot,
+  spliceTextAsInlineHtml, validateBody, validateDocHtml, validateSelection, verifyNonAdjustedPreserved,
 } from '../shared/doc-sanitize.js'
 import { hasInteractiveScript, prepareImportedHtml } from '../shared/doc-import.js'
 import { inspectRawHtmlSlice } from '../shared/doc-raw.js'
@@ -1396,44 +1397,76 @@ export class DocStore {
             node.parentNode?.removeChild(node)
           }
         } else if (proposal.mode === 'style') {
-          if (scope.mode === 'ranges') {
-            const targets = selectionTargets(scope.selection)
-            const targetNo = proposal.target ?? (targets.length === 1 ? 1 : undefined)
-            const resolved = targetNo !== undefined ? targets.find(t => t.target === targetNo) : undefined
-            if (!resolved || resolved.kind !== 'range') { diagnostic = '仅支持对文字段落或表格目标调整样式。'; throw new FailureError('invalid') }
-            if (resolved.anchor.table) {
-              const tbl = findTableById(xmlDoc, resolved.anchor.blockId)
-              if (!tbl) { diagnostic = '未找到目标表格。'; throw new FailureError('missing') }
-              applyStyleToTableCells(xmlDoc, tbl, resolved.anchor.table.scope, resolved.anchor.table, proposal)
+          const applyOneDocxStyle = (spec: {
+            target?: number
+            targets?: number[]
+            blockId?: string
+            rowIndex?: number
+            headingLevel?: 0 | 1 | 2 | 3 | 4 | 5 | 6
+            align?: 'left' | 'center' | 'right' | 'justify'
+            bold?: boolean
+            italic?: boolean
+            underline?: boolean
+            color?: string
+            background?: string
+            highlight?: string
+            fontSize?: number
+          }) => {
+            if (scope.mode === 'ranges' && !spec.blockId) {
+              const allTargets = selectionTargets(scope.selection)
+              const targetNos = spec.targets && spec.targets.length > 0
+                ? spec.targets
+                : [spec.target ?? (allTargets.length === 1 ? 1 : undefined)]
+              for (const targetNo of targetNos) {
+                const resolved = targetNo !== undefined ? allTargets.find(t => t.target === targetNo) : undefined
+                if (!resolved || resolved.kind !== 'range') {
+                  diagnostic = '仅支持对文字段落或表格目标调整样式。'
+                  throw new FailureError('invalid')
+                }
+                if (resolved.anchor.table) {
+                  const tbl = findTableById(xmlDoc, resolved.anchor.blockId)
+                  if (!tbl) { diagnostic = '未找到目标表格。'; throw new FailureError('missing') }
+                  applyStyleToTableCells(xmlDoc, tbl, resolved.anchor.table.scope, resolved.anchor.table, spec)
+                } else {
+                  const para = resolveNodeForBlock(resolved.anchor.blockId, resolved.anchor.leafId)
+                  if (para.localName !== 'p') { diagnostic = '目标不是段落或表格，无法直接应用样式。'; throw new FailureError('invalid') }
+                  applyStyleToParagraph(xmlDoc, para, spec, {
+                    start: resolved.anchor.start,
+                    end: resolved.anchor.end,
+                    quote: resolved.anchor.quote,
+                  })
+                }
+              }
+            } else if (spec.blockId) {
+              if (spec.blockId.startsWith('tbl-')) {
+                const tbl = findTableById(xmlDoc, spec.blockId)
+                if (!tbl) { diagnostic = `未找到目标表格：${spec.blockId}`; throw new FailureError('missing') }
+                const tblScope = spec.rowIndex !== undefined ? 'row' : 'table'
+                applyStyleToTableCells(xmlDoc, tbl, tblScope, { rowIndex: spec.rowIndex }, spec)
+              } else {
+                const para = resolveNodeForBlock(spec.blockId)
+                if (para.localName !== 'p') { diagnostic = '目标不是段落或表格，无法直接应用样式。'; throw new FailureError('invalid') }
+                applyStyleToParagraph(xmlDoc, para, spec)
+              }
             } else {
-              const para = resolveNodeForBlock(resolved.anchor.blockId, resolved.anchor.leafId)
-              if (para.localName !== 'p') { diagnostic = '目标不是段落或表格，无法直接应用样式。'; throw new FailureError('invalid') }
-              applyStyleToParagraph(xmlDoc, para, proposal, {
-                start: resolved.anchor.start,
-                end: resolved.anchor.end,
-                quote: resolved.anchor.quote,
-              })
+              diagnostic = '调整样式请先在文档中选中目标，或在 mode="style" 中传入 blockId（表格行可附带 rowIndex）。'
+              throw new FailureError('invalid')
             }
-          } else if (proposal.blockId) {
-            if (proposal.blockId.startsWith('tbl-')) {
-              const tbl = findTableById(xmlDoc, proposal.blockId)
-              if (!tbl) { diagnostic = `未找到目标表格：${proposal.blockId}`; throw new FailureError('missing') }
-              const tblScope = proposal.rowIndex !== undefined ? 'row' : 'table'
-              applyStyleToTableCells(xmlDoc, tbl, tblScope, { rowIndex: proposal.rowIndex }, proposal)
-            } else {
-              const para = resolveNodeForBlock(proposal.blockId)
-              if (para.localName !== 'p') { diagnostic = '目标不是段落或表格，无法直接应用样式。'; throw new FailureError('invalid') }
-              applyStyleToParagraph(xmlDoc, para, proposal)
-            }
+          }
+          if (proposal.edits && proposal.edits.length > 0) {
+            for (const item of proposal.edits) applyOneDocxStyle(item)
           } else {
-            diagnostic = '调整样式请先在文档中选中目标，或在 mode="style" 中传入 blockId（表格行可附带 rowIndex）。'
-            throw new FailureError('invalid')
+            applyOneDocxStyle(proposal)
           }
         } else if (proposal.mode === 'replace') {
           if (scope.mode !== 'ranges') {
             diagnostic = '当前没有选中的局部目标，整篇起草请用 mode="document"，文末追加请用 mode="insert", position="end"。'
             throw new FailureError('invalid')
           }
+          const hasDocxStyle = (e: typeof proposal.edits[number]) =>
+            e.headingLevel !== undefined || e.align !== undefined || e.bold !== undefined
+            || e.italic !== undefined || e.underline !== undefined || e.color !== undefined
+            || e.background !== undefined || e.highlight !== undefined || e.fontSize !== undefined
           const targets = selectionTargets(scope.selection)
           const sorted = [...proposal.edits].sort((a, b) => {
             const ta = targets.find(t => t.target === (a.target ?? 1))
@@ -1456,12 +1489,14 @@ export class DocStore {
               continue
             }
             const anchor = resolved.anchor
+            const withStyle = hasDocxStyle(edit)
             if (anchor.table && (anchor.table.scope === 'cell' || anchor.table.scope === 'row' || anchor.table.scope === 'col')) {
               const tbl = findTableById(xmlDoc, anchor.blockId)
               if (!tbl) { diagnostic = '未找到目标表格。'; throw new FailureError('missing') }
               const values = edit.cells ?? (edit.text !== undefined ? [edit.text] : undefined)
-              if (!values) { diagnostic = '修改表格行列或单元格请提供 cells 数组或 text。'; throw new FailureError('invalid') }
-              updateTableCells(xmlDoc, tbl, anchor.table.scope, anchor.table, values)
+              if (!values && !withStyle) { diagnostic = '修改表格行列或单元格请提供 cells 数组或 text。'; throw new FailureError('invalid') }
+              if (values) updateTableCells(xmlDoc, tbl, anchor.table.scope, anchor.table, values)
+              if (withStyle) applyStyleToTableCells(xmlDoc, tbl, anchor.table.scope, anchor.table, edit)
               continue
             }
             if (edit.blocks && edit.blocks.length > 0) {
@@ -1473,11 +1508,26 @@ export class DocStore {
             if (edit.text !== undefined) {
               const para = resolveNodeForBlock(anchor.blockId, anchor.leafId)
               if (para.localName !== 'p') { diagnostic = '目标不是文本段落，请传 blocks 或 cells。'; throw new FailureError('invalid') }
-              if (anchor.start === 0 && anchor.end === paragraphFlatText(para).length) {
+              const fullReplace = anchor.start === 0 && anchor.end === paragraphFlatText(para).length
+              if (fullReplace) {
                 replaceParagraphText(xmlDoc, para, edit.text)
               } else {
                 spliceParagraphText(xmlDoc, para, anchor.start, anchor.end, anchor.quote, edit.text)
               }
+              if (withStyle) {
+                applyStyleToParagraph(
+                  xmlDoc,
+                  para,
+                  edit,
+                  fullReplace ? undefined : { start: anchor.start, end: anchor.start + edit.text.length, quote: edit.text },
+                )
+              }
+              continue
+            }
+            if (withStyle) {
+              const para = resolveNodeForBlock(anchor.blockId, anchor.leafId)
+              if (para.localName !== 'p') { diagnostic = '目标不是段落，无法直接应用样式。'; throw new FailureError('invalid') }
+              applyStyleToParagraph(xmlDoc, para, edit, { start: anchor.start, end: anchor.end, quote: anchor.quote })
               continue
             }
             diagnostic = `target ${targetNo} 缺少有效替换内容。`
@@ -1721,7 +1771,29 @@ export class DocStore {
         } else if (proposal.mode === 'style') {
           const slides = listSlides(parts)
           const slideMap = new Map(slides.map(s => [s.slideId, s.partPath]))
-          const applyBlockStyle = (blockId: string, leafId: string | undefined, tableScope: 'cell' | 'row' | 'col' | 'table' | undefined, coords: { rowIndex?: number; colIndex?: number }, range?: { start: number; end: number; quote: string }) => {
+          type PptxStyleSpec = {
+            target?: number
+            targets?: number[]
+            blockId?: string
+            rowIndex?: number
+            slideNumber?: number
+            align?: 'left' | 'center' | 'right' | 'justify'
+            bold?: boolean
+            italic?: boolean
+            underline?: boolean
+            color?: string
+            background?: string
+            highlight?: string
+            fontSize?: number
+          }
+          const applyBlockStyle = (
+            blockId: string,
+            leafId: string | undefined,
+            tableScope: 'cell' | 'row' | 'col' | 'table' | undefined,
+            coords: { rowIndex?: number; colIndex?: number },
+            spec: PptxStyleSpec,
+            range?: { start: number; end: number; quote: string },
+          ) => {
             const spMatch = /^s([^-]+)-sp([^-]+)-p(\d+)/.exec(blockId)
             const tblMatch = /^s([^-]+)-tbl([^-]+)/.exec(blockId)
             const cellMatch = leafId ? /^s([^-]+)-tbl([^-]+)-r(\d+)-c(\d+)/.exec(leafId) : null
@@ -1736,7 +1808,7 @@ export class DocStore {
                 rowIndex: coords.rowIndex ?? (cellMatch ? Number.parseInt(cellMatch[3]!, 10) : undefined),
                 colIndex: coords.colIndex ?? (cellMatch ? Number.parseInt(cellMatch[4]!, 10) : undefined),
               }
-              applyStyleToPptxTableCells(sDoc, tbl, effScope, effCoords, proposal)
+              applyStyleToPptxTableCells(sDoc, tbl, effScope, effCoords, spec)
               saveSlideDoc(partPath, sDoc)
               return
             }
@@ -1746,12 +1818,12 @@ export class DocStore {
               const sDoc = loadSlideDocByPath(partPath)
               const sp = findShapeById(sDoc, spMatch[2]!)
               if (!sp) throw new PptxError('missing', `未找到目标文本框：${blockId}`)
-              if (proposal.background !== undefined) {
-                applyStyleToPptxShape(sDoc, sp, proposal)
+              if (spec.background !== undefined) {
+                applyStyleToPptxShape(sDoc, sp, spec)
               } else {
                 const p = getShapeParagraphs(sp)[Number.parseInt(spMatch[3]!, 10)]
                 if (!p) throw new PptxError('missing', `未找到目标段落：${blockId}`)
-                applyStyleToPptxParagraph(sDoc, p, proposal, range)
+                applyStyleToPptxParagraph(sDoc, p, spec, range)
               }
               saveSlideDoc(partPath, sDoc)
               return
@@ -1759,38 +1831,55 @@ export class DocStore {
             throw new PptxError('invalid', `不支持对该块类型直接应用样式：${blockId}`)
           }
 
-          if (scope.mode === 'ranges') {
-            const targets = selectionTargets(scope.selection)
-            const targetNo = proposal.target ?? (targets.length === 1 ? 1 : undefined)
-            const resolved = targetNo !== undefined ? targets.find(t => t.target === targetNo) : undefined
-            if (!resolved || resolved.kind !== 'range') {
-              diagnostic = '仅支持对文本框段落或表格目标调整样式。'
+          const applyOnePptxStyle = (spec: PptxStyleSpec) => {
+            if (scope.mode === 'ranges' && !spec.blockId && spec.slideNumber === undefined) {
+              const allTargets = selectionTargets(scope.selection)
+              const targetNos = spec.targets && spec.targets.length > 0
+                ? spec.targets
+                : [spec.target ?? (allTargets.length === 1 ? 1 : undefined)]
+              for (const targetNo of targetNos) {
+                const resolved = targetNo !== undefined ? allTargets.find(t => t.target === targetNo) : undefined
+                if (!resolved || resolved.kind !== 'range') {
+                  diagnostic = '仅支持对文本框段落或表格目标调整样式。'
+                  throw new FailureError('invalid')
+                }
+                applyBlockStyle(
+                  resolved.anchor.blockId,
+                  resolved.anchor.leafId,
+                  resolved.anchor.table?.scope,
+                  { rowIndex: resolved.anchor.table?.rowIndex, colIndex: resolved.anchor.table?.colIndex },
+                  spec,
+                  { start: resolved.anchor.start, end: resolved.anchor.end, quote: resolved.anchor.quote },
+                )
+              }
+            } else if (spec.blockId) {
+              applyBlockStyle(spec.blockId, undefined, undefined, { rowIndex: spec.rowIndex }, spec)
+            } else if (spec.slideNumber !== undefined && spec.background) {
+              const ref = slides[spec.slideNumber - 1]
+              if (!ref) throw new PptxError('missing', `未找到第 ${spec.slideNumber} 张幻灯片。`)
+              const sDoc = loadSlideDocByPath(ref.partPath)
+              setSlideBackground(sDoc, spec.background)
+              saveSlideDoc(ref.partPath, sDoc)
+            } else {
+              diagnostic = '调整样式请先在幻灯片中选中目标，或传入 blockId（表格行可附带 rowIndex）/ slideNumber。'
               throw new FailureError('invalid')
             }
-            applyBlockStyle(
-              resolved.anchor.blockId,
-              resolved.anchor.leafId,
-              resolved.anchor.table?.scope,
-              { rowIndex: resolved.anchor.table?.rowIndex, colIndex: resolved.anchor.table?.colIndex },
-              { start: resolved.anchor.start, end: resolved.anchor.end, quote: resolved.anchor.quote },
-            )
-          } else if (proposal.blockId) {
-            applyBlockStyle(proposal.blockId, undefined, undefined, { rowIndex: proposal.rowIndex })
-          } else if (proposal.slideNumber !== undefined && proposal.background) {
-            const ref = slides[proposal.slideNumber - 1]
-            if (!ref) throw new PptxError('missing', `未找到第 ${proposal.slideNumber} 张幻灯片。`)
-            const sDoc = loadSlideDocByPath(ref.partPath)
-            setSlideBackground(sDoc, proposal.background)
-            saveSlideDoc(ref.partPath, sDoc)
+          }
+
+          if (proposal.edits && proposal.edits.length > 0) {
+            for (const item of proposal.edits) applyOnePptxStyle(item)
           } else {
-            diagnostic = '调整样式请先在幻灯片中选中目标，或传入 blockId（表格行可附带 rowIndex）/ slideNumber。'
-            throw new FailureError('invalid')
+            applyOnePptxStyle(proposal)
           }
         } else if (proposal.mode === 'replace') {
           if (scope.mode !== 'ranges') {
             diagnostic = '当前没有选中的局部目标。整套起草请用 mode="deck"，新增页面请用 mode="add_slide"，更新整页请用 mode="update_slide"。'
             throw new FailureError('invalid')
           }
+          const hasPptxStyle = (e: typeof proposal.edits[number]) =>
+            e.align !== undefined || e.bold !== undefined || e.italic !== undefined
+            || e.underline !== undefined || e.color !== undefined || e.background !== undefined
+            || e.highlight !== undefined || e.fontSize !== undefined
           const slideMap = new Map(listSlides(parts).map(s => [s.slideId, s.partPath]))
           const targets = selectionTargets(scope.selection)
           const sorted = [...proposal.edits].sort((a, b) => {
@@ -1821,6 +1910,7 @@ export class DocStore {
               continue
             }
             const anchor = resolved.anchor
+            const withStyle = hasPptxStyle(edit)
             const tblMatch = /^s([^-]+)-tbl([^-]+)/.exec(anchor.blockId)
             if (tblMatch && anchor.table && (anchor.table.scope === 'cell' || anchor.table.scope === 'row' || anchor.table.scope === 'col')) {
               const partPath = slideMap.get(tblMatch[1]!)
@@ -1829,12 +1919,13 @@ export class DocStore {
               const tbl = findTableByShapeId(sDoc, tblMatch[2]!)
               if (!tbl) throw new PptxError('missing', '未找到目标表格。')
               const values = edit.cells ?? (edit.text !== undefined ? [edit.text] : undefined)
-              if (!values) throw new PptxError('invalid', '修改表格行列或单元格请提供 cells 数组或 text。')
-              updatePptxTableCells(sDoc, tbl, anchor.table.scope, anchor.table, values)
+              if (!values && !withStyle) throw new PptxError('invalid', '修改表格行列或单元格请提供 cells 数组或 text。')
+              if (values) updatePptxTableCells(sDoc, tbl, anchor.table.scope, anchor.table, values)
+              if (withStyle) applyStyleToPptxTableCells(sDoc, tbl, anchor.table.scope, anchor.table, edit)
               saveSlideDoc(partPath, sDoc)
               continue
             }
-            if (edit.text !== undefined) {
+            if (edit.text !== undefined || withStyle) {
               const spMatch = /^s([^-]+)-sp([^-]+)-p(\d+)/.exec(anchor.blockId)
               const cellMatch = /^s([^-]+)-tbl([^-]+)-r(\d+)-c(\d+)/.exec(anchor.leafId)
               if (spMatch) {
@@ -1845,10 +1936,24 @@ export class DocStore {
                 if (!sp) throw new PptxError('missing', '未找到目标文本框。')
                 const p = getShapeParagraphs(sp)[Number.parseInt(spMatch[3]!, 10)]
                 if (!p) throw new PptxError('missing', '未找到目标段落。')
-                if (anchor.start === 0 && anchor.end === drawingParagraphFlatText(p).length) {
-                  replaceDrawingParagraphText(sDoc, p, edit.text)
-                } else {
-                  spliceDrawingParagraphText(sDoc, p, anchor.start, anchor.end, anchor.quote, edit.text)
+                let fullReplace = false
+                if (edit.text !== undefined) {
+                  fullReplace = anchor.start === 0 && anchor.end === drawingParagraphFlatText(p).length
+                  if (fullReplace) {
+                    replaceDrawingParagraphText(sDoc, p, edit.text)
+                  } else {
+                    spliceDrawingParagraphText(sDoc, p, anchor.start, anchor.end, anchor.quote, edit.text)
+                  }
+                }
+                if (withStyle) {
+                  if (edit.background !== undefined) {
+                    applyStyleToPptxShape(sDoc, sp, edit)
+                  } else {
+                    const styleRange = edit.text !== undefined
+                      ? (fullReplace ? undefined : { start: anchor.start, end: anchor.start + edit.text.length, quote: edit.text })
+                      : { start: anchor.start, end: anchor.end, quote: anchor.quote }
+                    applyStyleToPptxParagraph(sDoc, p, edit, styleRange)
+                  }
                 }
                 saveSlideDoc(partPath, sDoc)
                 continue
@@ -1859,10 +1964,16 @@ export class DocStore {
                 const sDoc = loadSlideDocByPath(partPath)
                 const tbl = findTableByShapeId(sDoc, cellMatch[2]!)
                 if (!tbl) throw new PptxError('missing', '未找到目标表格。')
-                updatePptxTableCells(sDoc, tbl, 'cell', {
+                const cellCoords = {
                   rowIndex: Number.parseInt(cellMatch[3]!, 10),
                   colIndex: Number.parseInt(cellMatch[4]!, 10),
-                }, [edit.text])
+                }
+                if (edit.text !== undefined) {
+                  updatePptxTableCells(sDoc, tbl, 'cell', cellCoords, [edit.text])
+                }
+                if (withStyle) {
+                  applyStyleToPptxTableCells(sDoc, tbl, 'cell', cellCoords, edit)
+                }
                 saveSlideDoc(partPath, sDoc)
                 continue
               }
@@ -2249,7 +2360,12 @@ export class DocStore {
           diagnostic = '当前选区为空，无法执行局部替换。'
           throw new FailureError('invalid')
         }
-        const working = new Map<string, { blockId: string; baseRevision: number; body: Body }>()
+        const working = new Map<string, {
+          blockId: string
+          baseRevision: number
+          body: Body
+          pendingInlineSlots?: Map<string, string>
+        }>()
         const getWorking = (blockId: string) => {
           let entry = working.get(blockId)
           if (!entry) {
@@ -2370,21 +2486,34 @@ export class DocStore {
           }
 
           // Text range with styled HTML upgrade. HTML blocks stamp leafId === blockId
-          // even for a partial sentence quote, so a missing domPath/table means the
-          // user selected words rather than the whole element.
-          const htmlTextRange = entry.body.kind === 'html' && !anchor.domPath && !anchor.table
+          // even for a text selection, so a missing domPath/table/html means the
+          // user selected words (not a picked element) and expects an inline splice
+          // that preserves the block's outer container/list/card markup.
+          const htmlTextRange = entry.body.kind === 'html' && !anchor.domPath && !anchor.table && anchor.html === undefined
           const htmlTextPartial = htmlTextRange && entry.body.kind === 'html'
             && (anchor.start > 0 || anchor.end < htmlBlockText(entry.body.html).length)
-          if (edit.html !== undefined && (anchor.leafId !== anchor.blockId || htmlTextPartial)) {
+          if (edit.html !== undefined && (anchor.leafId !== anchor.blockId || htmlTextRange)) {
             if (htmlTextPartial && entry.body.kind === 'html') {
               const blockText = htmlBlockText(entry.body.html)
               const payloadText = htmlBlockText(edit.html).replace(/\s+/g, ' ').trim()
+              const quoteNorm = anchor.quote.replace(/\s+/g, ' ').trim()
               const before = blockText.slice(0, anchor.start).replace(/\s+/g, ' ').trim()
               const after = blockText.slice(anchor.end).replace(/\s+/g, ' ').trim()
-              if ((before.length >= 2 && payloadText.includes(before)) || (after.length >= 2 && payloadText.includes(after))) {
+              const leakedBefore = before.length >= 2 && !quoteNorm.includes(before) && payloadText.includes(before)
+              const leakedAfter = after.length >= 2 && !quoteNorm.includes(after) && payloadText.includes(after)
+              if (leakedBefore || leakedAfter) {
                 diagnostic = `target ${targetNo} 只引用了部分文字。请只提交该选区的替换 html（行内片段），不要重写整段或整块。`
                 throw new FailureError('invalid')
               }
+            }
+            if (entry.body.kind !== 'html') {
+              const prepared = prepareInlineHtmlFragment(edit.html, entry.blockId)
+              if (!prepared.ok) { diagnostic = prepared.reason; throw new FailureError('invalid') }
+              const slot = spliceStructuredLeafInlineSlot(entry.body, anchor, prepared.html)
+              if (!slot.ok) { diagnostic = slot.reason; throw new FailureError('invalid') }
+              entry.pendingInlineSlots ??= new Map()
+              entry.pendingInlineSlots.set(slot.marker, slot.html)
+              return
             }
             const res = spliceTextAsInlineHtml(entry.body, anchor, edit.html, entry.blockId)
             if (!res.ok) { diagnostic = res.reason; throw new FailureError('invalid') }
@@ -2435,7 +2564,14 @@ export class DocStore {
         for (const edit of sortedEdits) {
           await applySingleReplace(edit)
         }
-        return editBlocks(doc, [...working.values()], 'agent')
+        for (const entry of working.values()) {
+          if (entry.pendingInlineSlots && entry.pendingInlineSlots.size > 0) {
+            const finalized = finalizeStructuredInlineSlots(entry.body, entry.pendingInlineSlots)
+            if (!finalized.ok) { diagnostic = finalized.reason; throw new FailureError('invalid') }
+            entry.body = finalized.body
+          }
+        }
+        return editBlocks(doc, [...working.values()].map(({ blockId, baseRevision, body }) => ({ blockId, baseRevision, body })), 'agent')
       }
 
       // 2. Controlled whole-document regeneration (`mode: 'regenerate'`)

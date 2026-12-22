@@ -20,7 +20,6 @@
 import { DOC_TOOL_NAME, parseProposalResult, type Proposal } from '../shared/doc.js'
 import { hasInteractiveScript } from '../shared/doc-import.js'
 import { validateDocHtml } from '../shared/doc-sanitize.js'
-import { DOC_STYLE_GUIDE } from '../shared/doc-theme.js'
 import type { DocStore } from './doc-store.js'
 
 /** The model-facing name of the HTML document tool. */
@@ -220,7 +219,7 @@ export function createDocToolDefinition(docs?: DocStore): HostToolDefinition {
       + '2. 整篇起草：使用 kind="document"（带上下文 requestId、baseDocRevision、html）或 mode="regenerate"。\n'
       + '3. 实在不得已的整篇兜底重生成：仅当局部替换确实无法完成（如必须调整全局布局/主题）时使用 mode="regenerate"（必填 reason 与 html；已有托管图片可用 asset:<assetId> 保留，非调整区严禁丢失或擅自修改）。\n'
       + '4. 若工具返回校验或保全错误，必须根据报错自动修复并重新调用本工具直到通过。\n'
-      + `html 支持的标准内容标签与视觉组件：\n${HTML_VOCABULARY}\n\n${DOC_STYLE_GUIDE}`,
+      + `html 支持的标准内容标签：\n${HTML_VOCABULARY}`,
     parameters: {
       type: 'object',
       properties: {

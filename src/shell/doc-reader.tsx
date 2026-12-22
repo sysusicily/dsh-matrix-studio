@@ -217,6 +217,7 @@ tr[data-picked]>td,tr[data-picked]>th{background:color-mix(in srgb,var(--doc-acc
 .ms-pick-tag{position:absolute;top:-22px;left:-2px;padding:1px 7px;border-radius:4px;background:var(--doc-accent,#2563eb);color:#fff;font:600 11px/18px -apple-system,BlinkMacSystemFont,sans-serif;white-space:nowrap;box-shadow:0 2px 6px rgba(0,0,0,.16)}
 .doc-empty-hint{margin:2.4em 0;padding:1.8em 1.6em;border-radius:16px;border:1.5px dashed var(--doc-line);background:var(--doc-wash);text-align:center;color:var(--doc-ink-faint);font-size:.95em;line-height:1.75}
 .doc-empty-hint strong{display:block;margin-bottom:.35em;color:var(--doc-ink-soft);font-size:1.05em}
+html.ms-patching .doc-content>*{content-visibility:visible!important}
 `
 
 const MAX_THUMBNAIL_CACHE = 256
@@ -287,20 +288,115 @@ try{window.localStorage}catch(e){
   try{Object.defineProperty(window,'sessionStorage',{value:mk(),configurable:true})}catch(_){}
 }
 function post(payload){payload.token=TOKEN;try{window.parent.postMessage(payload,'*')}catch(_){}}
-function reportScroll(){
-  post({type:'ms-doc-scroll',x:window.scrollX||window.pageXOffset||0,y:window.scrollY||window.pageYOffset||0});
+var scrolledContainers=Object.create(null);
+var scrollRestoreStop=null;
+function readRootScroll(){
+  var de=document.documentElement,b=document.body;
+  var x=window.scrollX||window.pageXOffset||(de&&de.scrollLeft)||(b&&b.scrollLeft)||0;
+  var y=window.scrollY||window.pageYOffset||(de&&de.scrollTop)||(b&&b.scrollTop)||0;
+  return {x:x,y:y};
 }
-function restoreScroll(x,y){
+function snapshotContainers(){
+  var out=[],keys=Object.keys(scrolledContainers);
+  for(var i=0;i<keys.length&&out.length<8;i++){
+    var sel=keys[i],v=scrolledContainers[sel];
+    if(v&&(v.x>0||v.y>0))out.push({selector:sel,x:v.x,y:v.y});
+  }
+  return out;
+}
+function reportScroll(ev){
+  if(ev&&ev.target&&ev.target.nodeType===1&&ev.target!==document.documentElement&&ev.target!==document.body){
+    var el=ev.target;
+    var sel=selectorOf(el);
+    if(sel&&sel!=='body'){
+      if((el.scrollLeft||0)>0||(el.scrollTop||0)>0){
+        scrolledContainers[sel]={x:el.scrollLeft||0,y:el.scrollTop||0};
+      }else{
+        delete scrolledContainers[sel];
+      }
+    }
+  }
+  var root=readRootScroll();
+  post({type:'ms-doc-scroll',x:root.x,y:root.y,containers:snapshotContainers()});
+}
+function applyScrollOnce(x,y,containers){
+  var root=document.documentElement,b=document.body;
+  var ok=true;
+  if(x>0||y>0){
+    try{window.scrollTo({left:x,top:y,behavior:'instant'})}catch(_){window.scrollTo(x,y)}
+    if(root&&(root.scrollHeight>root.clientHeight||root.scrollWidth>root.clientWidth)){
+      if(y>0&&Math.abs((window.scrollY||root.scrollTop||0)-y)>2)root.scrollTop=y;
+      if(x>0&&Math.abs((window.scrollX||root.scrollLeft||0)-x)>2)root.scrollLeft=x;
+    }
+    if(b&&(b.scrollHeight>b.clientHeight||b.scrollWidth>b.clientWidth)){
+      if(y>0&&Math.abs((window.scrollY||root.scrollTop||b.scrollTop||0)-y)>2)b.scrollTop=y;
+      if(x>0&&Math.abs((window.scrollX||root.scrollLeft||b.scrollLeft||0)-x)>2)b.scrollLeft=x;
+    }
+    var now=readRootScroll();
+    if((y>0&&Math.abs(now.y-y)>2)||(x>0&&Math.abs(now.x-x)>2))ok=false;
+  }
+  if(Array.isArray(containers)){
+    for(var i=0;i<containers.length;i++){
+      var item=containers[i];
+      if(!item||typeof item.selector!=='string')continue;
+      try{
+        var el=document.querySelector(item.selector);
+        if(!el){ok=false;continue}
+        var prevB=el.style.scrollBehavior;
+        el.style.scrollBehavior='auto';
+        if(typeof item.x==='number')el.scrollLeft=item.x;
+        if(typeof item.y==='number')el.scrollTop=item.y;
+        el.style.scrollBehavior=prevB;
+        if((item.y>0&&Math.abs(el.scrollTop-item.y)>2)||(item.x>0&&Math.abs(el.scrollLeft-item.x)>2))ok=false;
+      }catch(_){}
+    }
+  }
+  return ok;
+}
+function restoreScroll(x,y,containers){
+  if(scrollRestoreStop){scrollRestoreStop();scrollRestoreStop=null}
   var root=document.documentElement;
   var prev=root.style.scrollBehavior;
   root.style.scrollBehavior='auto';
-  try{window.scrollTo({left:x,top:y,behavior:'instant'})}catch(_){window.scrollTo(x,y)}
+  var timers=[],rafId=0,done=false;
+  function finish(){
+    if(done)return;
+    done=true;
+    for(var i=0;i<timers.length;i++)clearTimeout(timers[i]);
+    if(rafId&&window.cancelAnimationFrame)window.cancelAnimationFrame(rafId);
+    window.removeEventListener('wheel',onUser,true);
+    window.removeEventListener('touchstart',onUser,true);
+    window.removeEventListener('pointerdown',onUser,true);
+    window.removeEventListener('keydown',onUser,true);
+    root.style.scrollBehavior=prev;
+    scrollRestoreStop=null;
+    post({type:'ms-doc-scroll-restored'});
+  }
+  function onUser(){finish()}
+  scrollRestoreStop=finish;
+  window.addEventListener('wheel',onUser,{passive:true,capture:true});
+  window.addEventListener('touchstart',onUser,{passive:true,capture:true});
+  window.addEventListener('pointerdown',onUser,{passive:true,capture:true});
+  window.addEventListener('keydown',onUser,{passive:true,capture:true});
+  applyScrollOnce(x,y,containers);
   if(window.requestAnimationFrame){
-    window.requestAnimationFrame(function(){
-      try{window.scrollTo({left:x,top:y,behavior:'instant'})}catch(_){window.scrollTo(x,y)}
-      root.style.scrollBehavior=prev;
+    rafId=window.requestAnimationFrame(function(){
+      rafId=0;
+      if(done)return;
+      if(applyScrollOnce(x,y,containers)){finish();return}
+      var delays=[60,180,420];
+      for(var i=0;i<delays.length;i++){
+        (function(isLast){
+          timers.push(setTimeout(function(){
+            if(done)return;
+            if(applyScrollOnce(x,y,containers)||isLast)finish();
+          },delays[i]));
+        })(i===delays.length-1);
+      }
     });
-  }else root.style.scrollBehavior=prev;
+  }else{
+    finish();
+  }
 }
 window.addEventListener('scroll',reportScroll,{passive:true});
 document.addEventListener('scroll',reportScroll,{passive:true,capture:true});
@@ -360,6 +456,7 @@ function clearPicked(){
   picked=null;parents=[];history=[];
 }
 function emitPicked(el){
+  reportScroll();
   if(picked&&picked!==el){try{picked.removeAttribute('data-ms-picked')}catch(_){}}
   picked=el;try{picked.setAttribute('data-ms-picked','1')}catch(_){}
   var r=el.getBoundingClientRect();
@@ -417,6 +514,7 @@ function reportSelection(){
   var node=range.commonAncestorContainer;
   var el=node&&node.nodeType===1?node:(node?node.parentElement:null);
   if(!el||el===document.documentElement)el=document.body;
+  reportScroll();
   post({
     type:'ms-doc-select',
     selector:selectorOf(el),
@@ -459,7 +557,7 @@ window.addEventListener('message',function(e){
       }
     }catch(_){}
   }else if(d.type==='ms-doc-restore-scroll'){
-    restoreScroll(Number(d.x)||0,Number(d.y)||0);
+    restoreScroll(Number(d.x)||0,Number(d.y)||0,Array.isArray(d.containers)?d.containers:[]);
   }
 });
 })();`
@@ -526,12 +624,12 @@ export const DocInteractivePreview = React.forwardRef<DocInteractivePreviewHandl
   const nonce = useMemo(() => docId(), [])
   const srcDoc = useMemo(() => prepareInteractiveHtml(html, nonce), [html, nonce])
   const [candidate, setCandidate] = useState<InteractiveCandidate>()
-  const scrollRef = useRef({ x: 0, y: 0 })
+  const scrollRef = useRef<{ x: number; y: number; containers: Array<{ selector: string; x: number; y: number }> }>({ x: 0, y: 0, containers: [] })
   const restoringRef = useRef(false)
   const htmlRef = useRef(html)
   if (htmlRef.current !== html) {
     htmlRef.current = html
-    restoringRef.current = scrollRef.current.x > 0 || scrollRef.current.y > 0
+    restoringRef.current = scrollRef.current.x > 0 || scrollRef.current.y > 0 || scrollRef.current.containers.length > 0
   }
 
   const postToFrame = useCallback((msg: Record<string, unknown>) => {
@@ -542,8 +640,8 @@ export const DocInteractivePreview = React.forwardRef<DocInteractivePreviewHandl
 
   const restoreFrameScroll = useCallback(() => {
     const keep = scrollRef.current
-    if (keep.x > 0 || keep.y > 0) {
-      postToFrame({ type: 'ms-doc-restore-scroll', x: keep.x, y: keep.y })
+    if (keep.x > 0 || keep.y > 0 || keep.containers.length > 0) {
+      postToFrame({ type: 'ms-doc-restore-scroll', x: keep.x, y: keep.y, containers: keep.containers })
     }
   }, [postToFrame])
 
@@ -568,7 +666,7 @@ export const DocInteractivePreview = React.forwardRef<DocInteractivePreviewHandl
 
   useEffect(() => {
     if (!restoringRef.current) return
-    const timer = window.setTimeout(() => { restoringRef.current = false }, 800)
+    const timer = window.setTimeout(() => { restoringRef.current = false }, 1200)
     return () => window.clearTimeout(timer)
   }, [html])
 
@@ -582,11 +680,24 @@ export const DocInteractivePreview = React.forwardRef<DocInteractivePreviewHandl
         onRuntimeError?.(data.message)
         return
       }
+      if (data.type === 'ms-doc-scroll-restored') {
+        restoringRef.current = false
+        return
+      }
       if (data.type === 'ms-doc-scroll') {
         if (restoringRef.current) return
+        const rawContainers = Array.isArray(data.containers) ? data.containers : []
+        const containers = rawContainers
+          .filter((item): item is { selector: string; x: number; y: number } =>
+            Boolean(item && typeof item === 'object'
+              && typeof (item as { selector?: unknown }).selector === 'string'
+              && typeof (item as { x?: unknown }).x === 'number'
+              && typeof (item as { y?: unknown }).y === 'number'))
+          .slice(0, 8)
         scrollRef.current = {
           x: typeof data.x === 'number' ? data.x : 0,
           y: typeof data.y === 'number' ? data.y : 0,
+          containers,
         }
         return
       }
@@ -665,10 +776,6 @@ export const DocInteractivePreview = React.forwardRef<DocInteractivePreviewHandl
         onLoad={() => {
           syncFrameState()
           restoreFrameScroll()
-          requestAnimationFrame(() => {
-            restoreFrameScroll()
-            restoringRef.current = false
-          })
         }}
       />
       {candidate && onAppend && (
@@ -1057,6 +1164,10 @@ export function patchIframeDocument(
   if (nextTocAttr === null) curShell.removeAttribute('data-toc')
   else if (curShell.getAttribute('data-toc') !== nextTocAttr) curShell.setAttribute('data-toc', nextTocAttr)
 
+  const prevScrollBehavior = idoc.documentElement.style.scrollBehavior
+  idoc.documentElement.style.scrollBehavior = 'auto'
+  idoc.documentElement.classList.add('ms-patching')
+
   syncElementSlot(curShell, ':scope > .doc-toc', nextShell, curSheet, idoc)
   syncElementSlot(curSheet, ':scope > .doc-meta', nextSheet, curSheet.firstChild, idoc)
   const afterMeta = curSheet.querySelector(':scope > .doc-meta')?.nextSibling ?? curSheet.firstChild
@@ -1066,6 +1177,13 @@ export function patchIframeDocument(
   diffContentChildren(curContent, nextContent, idoc, prevBlockRevs, nextBlockRevs)
 
   // 5. Restore viewport position so the reader stays anchored without jumping.
+  let targetY = prevScrollY
+  const applyScroll = () => {
+    if (!win || typeof win.scrollTo !== 'function') return
+    if (Math.abs(win.scrollY - targetY) > 0.5 || Math.abs(win.scrollX - prevScrollX) > 0.5) {
+      win.scrollTo(prevScrollX, targetY)
+    }
+  }
   if (win && typeof win.scrollTo === 'function') {
     if (prevScrollY > 4 && anchorBlockId) {
       const nextAnchor = Array.from(curContent.querySelectorAll<HTMLElement>('[data-block]'))
@@ -1073,16 +1191,52 @@ export function patchIframeDocument(
       if (nextAnchor) {
         const delta = nextAnchor.getBoundingClientRect().top - anchorTop
         if (Math.abs(delta) > 0.5) {
-          win.scrollTo(prevScrollX, Math.max(0, win.scrollY + delta))
-        } else if (Math.abs(win.scrollY - prevScrollY) > 0.5) {
-          win.scrollTo(prevScrollX, prevScrollY)
+          targetY = Math.max(0, win.scrollY + delta)
         }
-      } else {
-        win.scrollTo(prevScrollX, prevScrollY)
       }
-    } else if (Math.abs(win.scrollY - prevScrollY) > 0.5 || Math.abs(win.scrollX - prevScrollX) > 0.5) {
-      win.scrollTo(prevScrollX, prevScrollY)
     }
+    applyScroll()
+  }
+  const finishPatch = () => {
+    idoc.documentElement.classList.remove('ms-patching')
+    // content-visibility:auto comes back here. A replaced HTML block can briefly
+    // collapse to its intrinsic placeholder, which clamps the iframe to the top.
+    idoc.documentElement.style.scrollBehavior = 'auto'
+    applyScroll()
+  }
+  if (win && typeof win.requestAnimationFrame === 'function' && (prevScrollY > 4 || prevScrollX > 0)) {
+    let userScrolled = false
+    const onUser = () => { userScrolled = true }
+    win.addEventListener?.('wheel', onUser, { passive: true, capture: true })
+    win.addEventListener?.('touchstart', onUser, { passive: true, capture: true })
+    win.addEventListener?.('pointerdown', onUser, { passive: true, capture: true })
+    win.addEventListener?.('keydown', onUser, { passive: true, capture: true })
+    const stopWatching = () => {
+      win.removeEventListener?.('wheel', onUser, true)
+      win.removeEventListener?.('touchstart', onUser, true)
+      win.removeEventListener?.('pointerdown', onUser, true)
+      win.removeEventListener?.('keydown', onUser, true)
+      idoc.documentElement.style.scrollBehavior = prevScrollBehavior
+    }
+    win.requestAnimationFrame(() => {
+      if (!userScrolled) applyScroll()
+      finishPatch()
+      let frames = 0
+      const pin = () => {
+        if (userScrolled) {
+          stopWatching()
+          return
+        }
+        applyScroll()
+        frames += 1
+        if (frames < 8) win.requestAnimationFrame(pin)
+        else stopWatching()
+      }
+      win.requestAnimationFrame(pin)
+    })
+  } else {
+    finishPatch()
+    idoc.documentElement.style.scrollBehavior = prevScrollBehavior
   }
   return true
 }
@@ -1124,7 +1278,7 @@ function tableScopeLabel(picked: PickedTable, zh: boolean): string {
   }
 }
 
-export const DocReader = React.forwardRef<DocReaderHandle, Props>(function DocReader(
+export const DocReader = React.memo(React.forwardRef<DocReaderHandle, Props>(function DocReader(
   { api, doc, title, zh, zoom = 100, ranges = [], images = [], pickMode = false, onPickModeChange, onLayoutIssue, onAppend, onManualEdit },
   ref,
 ): ReactNode {
@@ -1495,15 +1649,30 @@ export const DocReader = React.forwardRef<DocReaderHandle, Props>(function DocRe
   useEffect(() => {
     if (state === 'loading' || state === 'error') return
     let cleanup: (() => void) | undefined
-    const attach = () => {
+    const attach = (fromLoad = false) => {
       cleanup?.()
       const idoc = frameDoc()
       if (!idoc) return
       bindFrame()
-      if (pendingScrollRef.current && idoc.defaultView && typeof idoc.defaultView.scrollTo === 'function') {
+      if (fromLoad && pendingScrollRef.current && idoc.defaultView && typeof idoc.defaultView.scrollTo === 'function') {
         const { x, y } = pendingScrollRef.current
         pendingScrollRef.current = undefined
-        idoc.defaultView.scrollTo(x, y)
+        const prevBehavior = idoc.documentElement.style.scrollBehavior
+        idoc.documentElement.style.scrollBehavior = 'auto'
+        const pin = () => { idoc.defaultView?.scrollTo(x, y) }
+        pin()
+        if (typeof idoc.defaultView.requestAnimationFrame === 'function') {
+          let frames = 0
+          const again = () => {
+            pin()
+            frames += 1
+            if (frames < 8) idoc.defaultView?.requestAnimationFrame(again)
+            else idoc.documentElement.style.scrollBehavior = prevBehavior
+          }
+          idoc.defaultView.requestAnimationFrame(again)
+        } else {
+          idoc.documentElement.style.scrollBehavior = prevBehavior
+        }
       }
       let selRaf: number | undefined
       let moveRaf: number | undefined
@@ -1744,10 +1913,11 @@ export const DocReader = React.forwardRef<DocReaderHandle, Props>(function DocRe
       }
     }
     const frame = frameRef.current
-    frame?.addEventListener('load', attach)
-    attach()
+    const onFrameLoad = () => attach(true)
+    frame?.addEventListener('load', onFrameLoad)
+    attach(false)
     return () => {
-      frame?.removeEventListener('load', attach)
+      frame?.removeEventListener('load', onFrameLoad)
       cleanup?.()
     }
   }, [state, bindFrame, updateSelection, quoteCurrent, measureBar])
@@ -1989,4 +2159,4 @@ export const DocReader = React.forwardRef<DocReaderHandle, Props>(function DocRe
       </div>}
     </div>
   )
-})
+}))

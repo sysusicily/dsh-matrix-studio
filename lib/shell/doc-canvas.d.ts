@@ -19,6 +19,7 @@ interface Props {
         zh: boolean;
     }) => ReactNode;
 }
+export declare function base64ToBlobUrl(base64: string, mime: string): Promise<string>;
 export declare function DocCanvas(props: Props): import("react").JSX.Element;
 export {};
 //# sourceMappingURL=doc-canvas.d.ts.map

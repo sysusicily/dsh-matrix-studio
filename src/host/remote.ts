@@ -188,6 +188,15 @@ export class StudioRemote extends TypertRemoteService {
   readonly hasDocContext: boolean
   /** The Kingsoft browser login currently in progress, if the page started one. */
   private readonly wpsAuth = new WpsAuthSession()
+  private readonly pptxPreviewCache = new Map<string, {
+    available: boolean
+    mode?: 'images' | 'pdf'
+    pageCount?: number
+    slides?: { page: number; pngBase64: string; width: number; height: number }[]
+    pdfBase64?: string
+    missingFonts?: string[]
+  }>()
+  private readonly docxPdfCache = new Map<string, { available: boolean; pdfBase64?: string; missingFonts?: string[] }>()
 
   constructor(ctx: Context, config?: unknown) {
     super(ctx, 'studio')
@@ -326,6 +335,13 @@ export class StudioRemote extends TypertRemoteService {
     pdfBase64?: string
     missingFonts?: string[]
   }> {
+    const cacheKey = `${workId}:${revision}`
+    const cached = this.pptxPreviewCache.get(cacheKey)
+    if (cached) {
+      this.pptxPreviewCache.delete(cacheKey)
+      this.pptxPreviewCache.set(cacheKey, cached)
+      return cached
+    }
     const officeKit = this.ctx.get('officeKit', false) as OfficeKitLike | undefined
     if (!officeKit || (typeof officeKit.renderImages !== 'function' && typeof officeKit.convert !== 'function' && typeof officeKit.convertTo !== 'function')) {
       return { available: false }
@@ -341,6 +357,24 @@ export class StudioRemote extends TypertRemoteService {
         return { bytes, version }
       },
     }
+    const remember = (result: {
+      available: boolean
+      mode?: 'images' | 'pdf'
+      pageCount?: number
+      slides?: { page: number; pngBase64: string; width: number; height: number }[]
+      pdfBase64?: string
+      missingFonts?: string[]
+    }) => {
+      if (result.available) {
+        this.pptxPreviewCache.delete(cacheKey)
+        this.pptxPreviewCache.set(cacheKey, result)
+        while (this.pptxPreviewCache.size > 8) {
+          const oldest = this.pptxPreviewCache.keys().next().value
+          if (oldest !== undefined) this.pptxPreviewCache.delete(oldest)
+        }
+      }
+      return result
+    }
     try {
       if (typeof officeKit.renderImages === 'function') {
         const res = await officeKit.renderImages({
@@ -353,7 +387,7 @@ export class StudioRemote extends TypertRemoteService {
           maxBytes: 40 * 1024 * 1024,
         })
         if (res.images.length > 0) {
-          return {
+          return remember({
             available: true,
             mode: 'images',
             pageCount: res.pageCount,
@@ -364,18 +398,18 @@ export class StudioRemote extends TypertRemoteService {
               height: img.height,
             })),
             ...(res.missingFonts?.length ? { missingFonts: res.missingFonts } : {}),
-          }
+          })
         }
       }
       if (typeof officeKit.convert === 'function') {
         const res = await officeKit.convert({ extension: 'pptx', priority: 'foreground', source })
         if (res.pdf instanceof Uint8Array && res.pdf.length > 0) {
-          return {
+          return remember({
             available: true,
             mode: 'pdf',
             pdfBase64: Buffer.from(res.pdf).toString('base64'),
             ...(res.missingFonts?.length ? { missingFonts: res.missingFonts } : {}),
-          }
+          })
         }
       }
       if (typeof officeKit.convertTo === 'function') {
@@ -387,7 +421,7 @@ export class StudioRemote extends TypertRemoteService {
           output: { owner: `matrix-studio:${workId}`, name: `v${revision}.pdf` },
         })
         const pdf = await readFile(out.path)
-        return { available: true, mode: 'pdf', pdfBase64: Buffer.from(pdf).toString('base64') }
+        return remember({ available: true, mode: 'pdf', pdfBase64: Buffer.from(pdf).toString('base64') })
       }
       return { available: false }
     } catch {
@@ -398,6 +432,13 @@ export class StudioRemote extends TypertRemoteService {
   /** Optional paginated PDF preview for a Word work via host `ctx.officeKit`. */
   @Remote
   async renderDocxPdf(workId: string, revision: number): Promise<{ available: boolean; pdfBase64?: string; missingFonts?: string[] }> {
+    const cacheKey = `${workId}:${revision}`
+    const cached = this.docxPdfCache.get(cacheKey)
+    if (cached) {
+      this.docxPdfCache.delete(cacheKey)
+      this.docxPdfCache.set(cacheKey, cached)
+      return cached
+    }
     const officeKit = this.ctx.get('officeKit', false) as OfficeKitLike | undefined
     if (!officeKit || (typeof officeKit.convert !== 'function' && typeof officeKit.convertTo !== 'function')) {
       return { available: false }
@@ -413,15 +454,26 @@ export class StudioRemote extends TypertRemoteService {
         return { bytes, version }
       },
     }
+    const remember = (result: { available: boolean; pdfBase64?: string; missingFonts?: string[] }) => {
+      if (result.available) {
+        this.docxPdfCache.delete(cacheKey)
+        this.docxPdfCache.set(cacheKey, result)
+        while (this.docxPdfCache.size > 8) {
+          const oldest = this.docxPdfCache.keys().next().value
+          if (oldest !== undefined) this.docxPdfCache.delete(oldest)
+        }
+      }
+      return result
+    }
     try {
       if (typeof officeKit.convert === 'function') {
         const res = await officeKit.convert({ extension: 'docx', priority: 'foreground', source })
         if (res.pdf instanceof Uint8Array && res.pdf.length > 0) {
-          return {
+          return remember({
             available: true,
             pdfBase64: Buffer.from(res.pdf).toString('base64'),
             ...(res.missingFonts?.length ? { missingFonts: res.missingFonts } : {}),
-          }
+          })
         }
       }
       if (typeof officeKit.convertTo === 'function') {
@@ -433,7 +485,7 @@ export class StudioRemote extends TypertRemoteService {
           output: { owner: `matrix-studio:${workId}`, name: `v${revision}.pdf` },
         })
         const pdf = await readFile(out.path)
-        return { available: true, pdfBase64: Buffer.from(pdf).toString('base64') }
+        return remember({ available: true, pdfBase64: Buffer.from(pdf).toString('base64') })
       }
       return { available: false }
     } catch {

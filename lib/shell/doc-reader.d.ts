@@ -75,6 +75,6 @@ export declare const DocInteractivePreview: React.ForwardRefExoticComponent<{
  */
 export declare function openDocument(html: string): void;
 export declare function patchIframeDocument(idoc: Document, nextHtml: string, prevBlockRevs?: ReadonlyMap<string, number>, nextBlockRevs?: ReadonlyMap<string, number>): boolean;
-export declare const DocReader: React.ForwardRefExoticComponent<Props & React.RefAttributes<DocReaderHandle>>;
+export declare const DocReader: React.MemoExoticComponent<React.ForwardRefExoticComponent<Props & React.RefAttributes<DocReaderHandle>>>;
 export {};
 //# sourceMappingURL=doc-reader.d.ts.map

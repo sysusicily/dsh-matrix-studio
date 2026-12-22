@@ -53,10 +53,10 @@ export declare function extractUserMessageMeta(entries: readonly MirrorEntry[], 
  * Portal Cursor-style inline quote chips directly into the start of each
  * matching user message bubble in the native chat transcript.
  */
-export declare function SentQuotesOverlay({ stageRef, records, zh, onLocate }: {
+export declare const SentQuotesOverlay: import("react").MemoExoticComponent<({ stageRef, records, zh, onLocate }: {
     stageRef: RefObject<HTMLDivElement | null>;
     records: readonly SentQuoteRecord[];
     zh: boolean;
     onLocate?: (item: SentQuoteItem) => void;
-}): import("react").JSX.Element;
+}) => import("react").JSX.Element>;
 //# sourceMappingURL=doc-sent-quotes.d.ts.map
