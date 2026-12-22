@@ -31,6 +31,7 @@ import { recoverSentQuotesFromEntries } from '../src/shell/doc-sent-quotes.js'
 import { base64ToBlobUrl } from '../src/shell/doc-canvas.js'
 import { useDocActivities, type SessionStatusLike, type SessionStatusSource } from '../src/shell/session-activity.js'
 import { DocList } from '../src/shell/doc-list.js'
+import { newWork } from '../src/shared/work.js'
 
 describe('office-doc-perf-3: context slimming, batch/combined tools, preview cache & UI isolation', () => {
   it('slims PPTX docContextText by >50%, preserves instructions under >16KB load, and scopes style hints', async () => {
@@ -419,7 +420,7 @@ describe('office-doc-perf-3: context slimming, batch/combined tools, preview cac
       root.render(
         <DocList
           t={k => k}
-          works={[{ id: 'w1', channel: 'doc', title: 'Doc 1', status: '创作中', blocks: [], sessionId: 's1', createdAt: '', updatedAt: '' }]}
+          works={[{ ...newWork('doc', 'w1', 'Doc 1'), sessionId: 's1' }]}
           controls={{
             editingId: undefined, draftTitle: '', confirmId: undefined,
             onEdit: () => {}, onDraftTitle: () => {}, onSaveTitle: () => {}, onCancelEdit: () => {},
