@@ -184,7 +184,7 @@ pnpm test           # 全量 Vitest：工作台 + 已实现但默认关闭的多
 pnpm run e2e:office # 隔离宿主上的默认真机点击：工作台 HTML / Word / PPT
 ```
 
-`pnpm run accept` 依次执行 `pnpm run build`、`pnpm run check:lib` 与 `pnpm run test:office`，任一步失败则整体失败。`test:office` 覆盖 HTML、Word、PPT 的存储、工具、阅读、选区、版本与导出，不含 `tests/office-parse.spec.ts`（公众号来源解析）。`pnpm run e2e:office` 用独立 `DSH_HOME` 启动宿主，并打开 Chromium 窗口，点击矩阵工坊，走默认工作台的新建、导入、划词、人工修改、撤销和导出。对话改文档会等待写作助手本轮执行结束，再核对目标文字已改上、未点名原文仍在。CI 或设置 `E2E_OFFICE_HEADLESS=1` 时改为无头运行。
+`pnpm run accept` 依次执行 `pnpm run build`、`pnpm run check:lib` 与 `pnpm run test:office`，任一步失败则整体失败。`test:office` 覆盖 HTML、Word、PPT 的存储、工具、阅读、选区、版本与导出，不含 `tests/office-parse.spec.ts`（公众号来源解析）。`pnpm run e2e:office` 用独立 `DSH_HOME` 启动宿主，并打开 Chromium 窗口，点击矩阵工坊，走默认工作台的新建、导入、划词、表格/区块/图片引用、人工修改、撤销、版本恢复和导出。对话改文档会等待写作助手本轮执行结束，再核对目标内容已改上、未点名原文仍在，并检查选中态、引用块和消息气泡引用。CI 或设置 `E2E_OFFICE_HEADLESS=1` 时改为无头运行。
 
 共享面（存储、阅读器、选区、版本、素材）变更须先让 `pnpm run test:office` 与 `pnpm run accept` 通过。功能红灯时，`doc-perf-bench` 的耗时结果不能作为放行依据。
 

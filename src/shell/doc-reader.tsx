@@ -1044,8 +1044,11 @@ export const DocReader = React.forwardRef<DocReaderHandle, Props>(function DocRe
     const attachedBlocks = new Set(imagesRef.current.map(item => item.blockId))
     for (const img of Array.from(root.querySelectorAll<HTMLImageElement>('img'))) {
       const assetId = img.dataset.asset ?? ''
-      const blockId = img.closest<HTMLElement>('[data-block]')?.dataset.block ?? ''
-      const key = assetId || `${blockId}:${img.getAttribute('src') ?? ''}`
+      const blockEl = img.closest<HTMLElement>('[data-block]')
+      const blockId = blockEl?.dataset.block ?? ''
+      const src = img.currentSrc || img.getAttribute('src') || ''
+      const domPath = blockEl?.hasAttribute('data-html') ? computeElementLocator(blockEl, img) : undefined
+      const key = domPath ? `${blockId}:${domPath.path.join('.')}` : (assetId || `${blockId}:${src}`)
       const isAttached = (assetId && attachedAssets.has(assetId)) || (!assetId && blockId && attachedBlocks.has(blockId))
       if (isAttached) img.dataset.attached = ''
       else delete img.dataset.attached
