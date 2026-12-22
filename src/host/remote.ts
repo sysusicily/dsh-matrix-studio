@@ -442,8 +442,10 @@ export class StudioRemote extends TypertRemoteService {
   }
 
   @Remote
-  async readDoc(workId: string): Promise<DocDocument> {
-    return this.store.docs.readDoc(workId)
+  async readDoc(workId: string, knownRevision: number): Promise<DocDocument | { unchanged: true; revision: number }> {
+    return knownRevision > 0
+      ? this.store.docs.readDoc(workId, knownRevision)
+      : this.store.docs.readDoc(workId)
   }
 
   @Remote

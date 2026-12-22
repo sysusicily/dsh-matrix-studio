@@ -456,6 +456,51 @@ function insertBeforeFirst(parent: XmlElement, node: XmlElement, afterLocalNames
   parent.appendChild(node)
 }
 
+function trimDocxRun(run: XmlElement, keepStart: number, keepEnd: number): void {
+  let pos = 0
+  for (let child = run.firstChild; child; ) {
+    const next = child.nextSibling
+    if (child.nodeType === 1) {
+      const el = child as XmlElement
+      if (el.namespaceURI === W_NS && el.localName === 't') {
+        const text = el.textContent ?? ''
+        const start = pos
+        const end = pos + text.length
+        const sliceStart = Math.max(0, keepStart - start)
+        const sliceEnd = Math.min(text.length, keepEnd - start)
+        if (sliceEnd <= sliceStart) run.removeChild(el)
+        else el.textContent = text.slice(sliceStart, sliceEnd)
+        pos = end
+      } else if (el.namespaceURI === W_NS && (el.localName === 'br' || el.localName === 'cr' || el.localName === 'tab')) {
+        if (pos < keepStart || pos >= keepEnd) run.removeChild(el)
+        pos += 1
+      }
+    }
+    child = next
+  }
+}
+
+function splitDocxParagraphAt(para: XmlElement, offset: number): void {
+  let pos = 0
+  for (let child = para.firstChild; child; child = child.nextSibling) {
+    if (child.nodeType !== 1) continue
+    const el = child as XmlElement
+    if (el.localName === 'r' && el.namespaceURI === W_NS) {
+      const text = runFlatText(el)
+      if (pos < offset && offset < pos + text.length) {
+        const clone = el.cloneNode(true) as XmlElement
+        trimDocxRun(el, 0, offset - pos)
+        trimDocxRun(clone, offset - pos, text.length)
+        para.insertBefore(clone, el.nextSibling)
+        return
+      }
+      pos += text.length
+    } else if (el.localName === 'hyperlink' && el.namespaceURI === W_NS) {
+      for (const r of directChildren(el, W_NS, 'r')) pos += runFlatText(r).length
+    }
+  }
+}
+
 /** Apply paragraph & run style tweaks in-place on a `<w:p>`. */
 export function applyStyleToParagraph(
   xmlDoc: XmlDocument,
@@ -471,6 +516,7 @@ export function applyStyleToParagraph(
     highlight?: string
     fontSize?: number
   },
+  range?: { start: number; end: number; quote: string },
 ): void {
   let pPr = firstDirectChild(para, W_NS, 'pPr')
   if (!pPr && (style.headingLevel !== undefined || style.align !== undefined || style.background !== undefined)) {
@@ -505,7 +551,31 @@ export function applyStyleToParagraph(
   const hasRunStyle = style.bold !== undefined || style.italic !== undefined || style.underline !== undefined
     || style.color !== undefined || style.highlight !== undefined || style.fontSize !== undefined
   if (!hasRunStyle) return
-  for (const r of directChildren(para, W_NS, 'r')) {
+  const full = paragraphFlatText(para)
+  const partial = range !== undefined && !(range.start === 0 && range.end === full.length)
+  if (partial) {
+    if (range.start < 0 || range.end < range.start || range.end > full.length || full.slice(range.start, range.end) !== range.quote) {
+      throw new DocxError('stale', '段落原文已变化，无法安全定位样式区间')
+    }
+    splitDocxParagraphAt(para, range.end)
+    splitDocxParagraphAt(para, range.start)
+  }
+  let pos = 0
+  const styleRuns: Array<{ run: XmlElement; start: number; end: number }> = []
+  for (let child = para.firstChild; child; child = child.nextSibling) {
+    if (child.nodeType !== 1) continue
+    const el = child as XmlElement
+    if (el.localName === 'r' && el.namespaceURI === W_NS) {
+      const text = runFlatText(el)
+      styleRuns.push({ run: el, start: pos, end: pos + text.length })
+      pos += text.length
+    } else if (el.localName === 'hyperlink' && el.namespaceURI === W_NS) {
+      for (const r of directChildren(el, W_NS, 'r')) pos += runFlatText(r).length
+    }
+  }
+  for (const item of styleRuns) {
+    const r = item.run
+    if (partial && (item.end <= range!.start || item.start >= range!.end)) continue
     let rPr = firstDirectChild(r, W_NS, 'rPr')
     if (!rPr) {
       rPr = xmlDoc.createElementNS(W_NS, 'w:rPr')

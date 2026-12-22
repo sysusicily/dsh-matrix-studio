@@ -294,6 +294,7 @@ export async function projectPptx(bytes: Uint8Array, options: ProjectPptxOptions
   const updatedAt = options.updatedAt ?? new Date().toISOString()
   const rawBlocks: Array<{ id: string; body: Body }> = []
   const usedIds = new Set<string>()
+  const registeredByMedia = new Map<string, string>()
   const uniqueId = (base: string): string => {
     let id = base
     let n = 2
@@ -387,9 +388,13 @@ export async function projectPptx(bytes: Uint8Array, options: ProjectPptxOptions
         if (imgBytes && mime) {
           const cNvPr = el.getElementsByTagNameNS(P_NS, 'cNvPr')[0]
           const alt = cNvPr?.getAttribute('descr') || cNvPr?.getAttribute('name') || '幻灯片图片'
-          const assetId = options.registerImage
-            ? await options.registerImage(imgBytes, mime)
-            : createHash('sha256').update(imgBytes).digest('hex')
+          let assetId = registeredByMedia.get(mediaPath!)
+          if (!assetId) {
+            assetId = options.registerImage
+              ? await options.registerImage(imgBytes, mime)
+              : createHash('sha256').update(imgBytes).digest('hex')
+            registeredByMedia.set(mediaPath!, assetId)
+          }
           const blockId = uniqueId(`s${slide.slideId}-pic${sid}`)
           rawBlocks.push({
             id: blockId,

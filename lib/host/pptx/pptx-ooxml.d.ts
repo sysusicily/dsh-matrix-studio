@@ -61,7 +61,12 @@ export interface PptxStyleInput {
     highlight?: string;
     fontSize?: number;
 }
-export declare function applyStyleToPptxParagraph(xmlDoc: XmlDocument, aP: XmlElement, style: PptxStyleInput): void;
+export interface PptxStyleRange {
+    start: number;
+    end: number;
+    quote: string;
+}
+export declare function applyStyleToPptxParagraph(xmlDoc: XmlDocument, aP: XmlElement, style: PptxStyleInput, range?: PptxStyleRange): void;
 export declare function applyStyleToPptxShape(xmlDoc: XmlDocument, sp: XmlElement, style: PptxStyleInput): void;
 export declare function applyStyleToPptxTableCells(xmlDoc: XmlDocument, tbl: XmlElement, scope: 'cell' | 'row' | 'col' | 'table', coords: {
     rowIndex?: number;

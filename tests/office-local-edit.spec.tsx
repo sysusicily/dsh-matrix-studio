@@ -408,6 +408,56 @@ describe('office HTML local edit — inline image, inline HTML upgrade, and DocR
     expect(html).toContain('这里是需要高亮的<mark><strong>核心重点</strong></mark>，前后不动。')
   })
 
+  it('styles one quoted sentence inside a styled HTML paragraph and leaves the next line alone', async () => {
+    const profile = await makeTempDir('dsh-office-one-sentence-')
+    const ctx = new Context()
+    const remote = apply(ctx, { profileDir: profile })
+    const { work } = await remote.createDocWork('op-create', 'html', '指标', 'sess-one-sentence')
+    await remote.writeDocBodies(work.id, 'op-seed', 1, parseHtml(
+      '<h1>会员与新手：两项关键指标明显抬升</h1>'
+      + '<p style="color:#2563eb">会员活动：转付费率 6.0% → 9.1%<br>新手改版：D1激活率 28.1% → 35.5%</p>'
+      + '<p style="color:#2563eb">注：前后观察，非随机对照。</p>',
+    ), true)
+    const doc = await remote.readDoc(work.id)
+    const target = doc.blocks.find(b => b.kind === 'html' && htmlBlockText(b.html).includes('会员活动'))!
+    const text = target.kind === 'html' ? htmlBlockText(target.html) : ''
+    const quote = '会员活动：转付费率 6.0% → 9.1%'
+    const start = text.indexOf(quote)
+    const turn = selectionTurn(doc, work.id, 'sess-one-sentence', [{
+      rangeId: docId(),
+      blockId: target.id,
+      leafId: target.id,
+      baseRevision: target.revision,
+      start,
+      end: start + quote.length,
+      quote,
+    }], [])
+    const context = (await import('../src/shared/doc.ts')).docContextText(turn, doc, undefined, '把这句标黑')
+    expect(context).toContain('"type":"text"')
+    expect(context).not.toContain('"type":"element"')
+    expect(context).toContain('只提交该选区的行内片段')
+    await remote.prepareDocTurn(turn)
+
+    const tool = createDocToolDefinition(remote.store.docs)
+    const painted = target.kind === 'html' ? target.html.replace(/color:\s*#2563eb/gi, 'color:#000000') : ''
+    await expect(tool.execute({
+      mode: 'replace',
+      edits: [{ target: 1, html: painted }],
+    }, { sessionId: 'sess-one-sentence' })).rejects.toThrow(/部分文字/)
+
+    const res = await tool.execute({
+      mode: 'replace',
+      edits: [{ target: 1, html: `<span style="color:#000000">${quote}</span>` }],
+    }, { sessionId: 'sess-one-sentence' }) as { applied?: boolean }
+    expect(res.applied).toBe(true)
+    const updated = await remote.readDoc(work.id)
+    const html = updated.blocks.find(b => b.id === target.id)
+    const after = html?.kind === 'html' ? html.html : ''
+    expect(after).toContain(`<span style="color:#000000">${quote}</span>`)
+    expect(after).toContain('新手改版：D1激活率 28.1% → 35.5%')
+    expect(after).toContain('color:#2563eb')
+  })
+
   it('renders hover dashed overlay in pickMode, exits on Esc, and switches table bar to column scope', async () => {
     const host = document.createElement('div')
     document.body.append(host)
@@ -709,5 +759,17 @@ describe('sent quotes persistence across plugin restarts', () => {
     const mergedOnce = mergeSentQuotes([], recovered)
     const mergedTwice = mergeSentQuotes(mergedOnce, recovered)
     expect(mergedTwice).toHaveLength(1)
+
+    // Also recovers when user/message arrives before turn/start.
+    const reversedOrder = [
+      { type: 'event' as const, event: { type: 'user/message', sessionId: sid, data: { message: { id: 'm-2', content: '字体标蓝' } } } },
+      { type: 'event' as const, event: { type: 'turn/start', sessionId: sid } },
+      { type: 'event' as const, event: { type: 'user/message', sessionId: sid, data: { message: { id: 'm-ctx-2', content: `${DOC_CONTEXT_MARKER}\n${header}\n【要求】...` } } } },
+      { type: 'event' as const, event: { type: 'turn/end', sessionId: sid } },
+    ]
+    const recoveredReversed = recoverSentQuotesFromEntries(reversedOrder, sid)
+    expect(recoveredReversed).toHaveLength(1)
+    expect(recoveredReversed[0]!.messageId).toBe('m-2')
+    expect(recoveredReversed[0]!.messageText).toBe('字体标蓝')
   })
 })

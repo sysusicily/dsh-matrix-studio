@@ -180,7 +180,9 @@ export async function apply(ctx: Context): Promise<void> {
         return unwrap(studioCtx.remote.studio.importPptxWork(opId, title, handle, ext, sessionId ?? ''))
       },
       renderPptxPreview: (workId, revision) => unwrap(studioCtx.remote.studio.renderPptxPreview(workId, revision)),
-      readDoc: (workId) => unwrap(studioCtx.remote.studio.readDoc(workId)),
+      readDoc: ((workId: string, knownRevision?: number) => unwrap(
+        studioCtx.remote.studio.readDoc(workId, knownRevision ?? 0),
+      )) as StudioApi['readDoc'],
       saveDocBlocks: (workId, edit) => unwrap(studioCtx.remote.studio.saveDocBlocks(workId, edit)),
       saveDocStructure: (workId, opId, epoch, baseDocRevision, blocks) => unwrap(studioCtx.remote.studio.saveDocStructure(workId, opId, epoch, baseDocRevision, blocks)),
       prepareDocTurn: (turn) => unwrap(studioCtx.remote.studio.prepareDocTurn(turn)),

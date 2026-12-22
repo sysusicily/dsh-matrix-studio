@@ -38,6 +38,7 @@ export interface SessionBindingLike {
 /** The slice of `ctx.sessions` the mirror uses. */
 export interface SessionsLike {
   binding?(sessionId: string): SessionBindingLike | undefined
+  retainInfo?(sessionId: string): { subscribe(listener: () => void): () => void } | undefined
   using?<T>(
     target: string,
     options: { source: string },
@@ -99,13 +100,39 @@ export function createMirrorPort(sessions: SessionsLike | undefined): MirrorPort
       }
     },
     subscribe(sessionId, listener) {
-      const binding = bindingOf(sessions, sessionId)
-      if (binding === undefined) return () => undefined
+      let activeBinding: SessionBindingLike | undefined
+      let stopEvents: (() => void) | undefined
+      const attach = (): boolean => {
+        const next = bindingOf(sessions, sessionId)
+        if (next === activeBinding) return false
+        stopEvents?.()
+        stopEvents = undefined
+        activeBinding = next
+        if (next === undefined) return false
+        try {
+          const release = next.eventSource.subscribe(listener)
+          stopEvents = typeof release === 'function' ? release : undefined
+        } catch {
+          stopEvents = undefined
+        }
+        return true
+      }
+      attach()
+      let stopRetain: (() => void) | undefined
       try {
-        const release = binding.eventSource.subscribe(listener)
-        return typeof release === 'function' ? release : () => undefined
+        const info = sessions.retainInfo?.(sessionId)
+        if (info !== undefined && typeof info.subscribe === 'function') {
+          const release = info.subscribe(() => {
+            if (attach()) listener()
+          })
+          stopRetain = typeof release === 'function' ? release : undefined
+        }
       } catch {
-        return () => undefined
+        stopRetain = undefined
+      }
+      return () => {
+        stopRetain?.()
+        stopEvents?.()
       }
     },
     async prompt(sessionId, content, requestId) {

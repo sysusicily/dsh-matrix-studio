@@ -58,6 +58,10 @@ export declare function applyStyleToParagraph(xmlDoc: XmlDocument, para: XmlElem
     background?: string;
     highlight?: string;
     fontSize?: number;
+}, range?: {
+    start: number;
+    end: number;
+    quote: string;
 }): void;
 /** Apply cell shading (`background`) and paragraph/run styles to a table cell, row, column, or whole table. */
 export declare function applyStyleToTableCells(xmlDoc: XmlDocument, tbl: XmlElement, scope: 'cell' | 'row' | 'col' | 'table', coords: {

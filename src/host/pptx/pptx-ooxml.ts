@@ -565,7 +565,63 @@ export interface PptxStyleInput {
   fontSize?: number
 }
 
-export function applyStyleToPptxParagraph(xmlDoc: XmlDocument, aP: XmlElement, style: PptxStyleInput): void {
+export interface PptxStyleRange {
+  start: number
+  end: number
+  quote: string
+}
+
+function splitDrawingRunAt(xmlDoc: XmlDocument, aP: XmlElement, run: XmlElement, offset: number): void {
+  const tEl = firstDirectChild(run, A_NS, 't')
+  const text = tEl?.textContent ?? ''
+  if (!tEl || offset <= 0 || offset >= text.length) return
+  tEl.textContent = text.slice(0, offset)
+  aP.insertBefore(cloneDrawingRun(xmlDoc, run, text.slice(offset)), run.nextSibling)
+}
+
+function splitDrawingParagraphAt(xmlDoc: XmlDocument, aP: XmlElement, offset: number): void {
+  const span = collectDrawingSpans(aP).find(s => s.kind === 'run' && s.start < offset && offset < s.end)
+  if (span) splitDrawingRunAt(xmlDoc, aP, span.node, offset - span.start)
+}
+
+function applyRunStyle(xmlDoc: XmlDocument, r: XmlElement, style: PptxStyleInput): void {
+  let rPr = firstDirectChild(r, A_NS, 'rPr')
+  if (!rPr) {
+    rPr = xmlDoc.createElementNS(A_NS, 'a:rPr')
+    r.insertBefore(rPr, r.firstChild)
+  }
+  if (style.bold !== undefined) rPr.setAttribute('b', style.bold ? '1' : '0')
+  if (style.italic !== undefined) rPr.setAttribute('i', style.italic ? '1' : '0')
+  if (style.underline !== undefined) rPr.setAttribute('u', style.underline ? 'sng' : 'none')
+  if (style.fontSize !== undefined) rPr.setAttribute('sz', String(Math.round(style.fontSize * 100)))
+  if (style.color !== undefined) {
+    for (const tag of ['noFill', 'solidFill', 'gradFill']) {
+      const old = firstDirectChild(rPr, A_NS, tag)
+      if (old) rPr.removeChild(old)
+    }
+    const solid = xmlDoc.createElementNS(A_NS, 'a:solidFill')
+    const clr = xmlDoc.createElementNS(A_NS, 'a:srgbClr')
+    clr.setAttribute('val', style.color.replace(/^#/, '').toUpperCase())
+    solid.appendChild(clr)
+    insertBeforeFirst(rPr, solid, ['effectLst', 'highlight', 'uLnTx', 'uLn', 'uFillTx', 'uFill', 'latin', 'ea', 'cs', 'sym', 'hlinkClick', 'hlinkMouseOver', 'rtl', 'extLst'])
+  }
+  if (style.highlight !== undefined) {
+    const old = firstDirectChild(rPr, A_NS, 'highlight')
+    if (old) rPr.removeChild(old)
+    const hl = xmlDoc.createElementNS(A_NS, 'a:highlight')
+    const clr = xmlDoc.createElementNS(A_NS, 'a:srgbClr')
+    clr.setAttribute('val', style.highlight.replace(/^#/, '').toUpperCase())
+    hl.appendChild(clr)
+    insertBeforeFirst(rPr, hl, ['uLnTx', 'uLn', 'uFillTx', 'uFill', 'latin', 'ea', 'cs', 'sym', 'hlinkClick', 'hlinkMouseOver', 'rtl', 'extLst'])
+  }
+}
+
+export function applyStyleToPptxParagraph(
+  xmlDoc: XmlDocument,
+  aP: XmlElement,
+  style: PptxStyleInput,
+  range?: PptxStyleRange,
+): void {
   if (style.align !== undefined) {
     let pPr = firstDirectChild(aP, A_NS, 'pPr')
     if (!pPr) {
@@ -578,36 +634,19 @@ export function applyStyleToPptxParagraph(xmlDoc: XmlDocument, aP: XmlElement, s
   const hasRunStyle = style.bold !== undefined || style.italic !== undefined || style.underline !== undefined
     || style.color !== undefined || style.highlight !== undefined || style.fontSize !== undefined
   if (!hasRunStyle) return
-  for (const r of directChildren(aP, A_NS, 'r')) {
-    let rPr = firstDirectChild(r, A_NS, 'rPr')
-    if (!rPr) {
-      rPr = xmlDoc.createElementNS(A_NS, 'a:rPr')
-      r.insertBefore(rPr, r.firstChild)
+  const full = drawingParagraphFlatText(aP)
+  const partial = range !== undefined && !(range.start === 0 && range.end === full.length)
+  if (partial) {
+    if (range.start < 0 || range.end < range.start || range.end > full.length || full.slice(range.start, range.end) !== range.quote) {
+      throw new PptxError('stale', '原文已变化，请重新选中后再修改。')
     }
-    if (style.bold !== undefined) rPr.setAttribute('b', style.bold ? '1' : '0')
-    if (style.italic !== undefined) rPr.setAttribute('i', style.italic ? '1' : '0')
-    if (style.underline !== undefined) rPr.setAttribute('u', style.underline ? 'sng' : 'none')
-    if (style.fontSize !== undefined) rPr.setAttribute('sz', String(Math.round(style.fontSize * 100)))
-    if (style.color !== undefined) {
-      for (const tag of ['noFill', 'solidFill', 'gradFill']) {
-        const old = firstDirectChild(rPr, A_NS, tag)
-        if (old) rPr.removeChild(old)
-      }
-      const solid = xmlDoc.createElementNS(A_NS, 'a:solidFill')
-      const clr = xmlDoc.createElementNS(A_NS, 'a:srgbClr')
-      clr.setAttribute('val', style.color.replace(/^#/, '').toUpperCase())
-      solid.appendChild(clr)
-      insertBeforeFirst(rPr, solid, ['effectLst', 'highlight', 'uLnTx', 'uLn', 'uFillTx', 'uFill', 'latin', 'ea', 'cs', 'sym', 'hlinkClick', 'hlinkMouseOver', 'rtl', 'extLst'])
-    }
-    if (style.highlight !== undefined) {
-      const old = firstDirectChild(rPr, A_NS, 'highlight')
-      if (old) rPr.removeChild(old)
-      const hl = xmlDoc.createElementNS(A_NS, 'a:highlight')
-      const clr = xmlDoc.createElementNS(A_NS, 'a:srgbClr')
-      clr.setAttribute('val', style.highlight.replace(/^#/, '').toUpperCase())
-      hl.appendChild(clr)
-      insertBeforeFirst(rPr, hl, ['uLnTx', 'uLn', 'uFillTx', 'uFill', 'latin', 'ea', 'cs', 'sym', 'hlinkClick', 'hlinkMouseOver', 'rtl', 'extLst'])
-    }
+    splitDrawingParagraphAt(xmlDoc, aP, range.end)
+    splitDrawingParagraphAt(xmlDoc, aP, range.start)
+  }
+  for (const span of collectDrawingSpans(aP)) {
+    if (span.kind !== 'run') continue
+    if (partial && (span.end <= range!.start || span.start >= range!.end)) continue
+    applyRunStyle(xmlDoc, span.node, style)
   }
 }
 

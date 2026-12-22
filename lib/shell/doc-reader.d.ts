@@ -38,6 +38,10 @@ interface Props {
     /** Commit a same-level text selection as a direct edit of those words. */
     onManualEdit?: (anchor: Anchor, text: string) => Promise<void> | void;
 }
+/** Fetch a document image thumbnail with content-addressed caching and in-flight coalescing. */
+export declare function cachedDocThumbnail(api: StudioApi, workId: string, assetId: string): Promise<string>;
+/** Clear client-side thumbnail cache (for tests). */
+export declare function clearDocThumbnailCache(): void;
 /** Render the whole standalone page, with stored images inlined. */
 export declare function documentHtml(api: StudioApi, doc: DocDocument, title: string, options?: {
     annotate?: boolean;

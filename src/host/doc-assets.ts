@@ -11,6 +11,36 @@ const MiB = 1024 * 1024
 const digest = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex')
 const options = { limitInputPixels: 24_000_000, failOn: 'warning' } as const
 
+interface DirAssetCache {
+  rawHashToAssetId: Map<string, string>
+  metaById: Map<string, DocAsset>
+  rawIndexLoaded: boolean
+}
+
+const MAX_DIR_CACHES = 64
+const dirCaches = new Map<string, DirAssetCache>()
+
+function getDirCache(dir: string): DirAssetCache {
+  let cache = dirCaches.get(dir)
+  if (cache) return cache
+  if (dirCaches.size >= MAX_DIR_CACHES) {
+    const oldest = dirCaches.keys().next().value
+    if (oldest !== undefined) dirCaches.delete(oldest)
+  }
+  cache = { rawHashToAssetId: new Map(), metaById: new Map(), rawIndexLoaded: false }
+  dirCaches.set(dir, cache)
+  return cache
+}
+
+function expectedFormatFromMime(mime?: string): 'png' | 'jpeg' | 'webp' | undefined {
+  if (!mime) return undefined
+  const lower = mime.toLowerCase().trim()
+  if (lower === 'image/png') return 'png'
+  if (lower === 'image/jpeg' || lower === 'image/jpg') return 'jpeg'
+  if (lower === 'image/webp') return 'webp'
+  return undefined
+}
+
 const SHARP_CACHE_RE = /[\\/]node_modules[\\/]sharp[\\/](?:package\.json|dist[\\/]index\.[cm]?js|lib[\\/]index\.js)$/
 const SHARP_ADDON_RE = /[\\/]@img[\\/]sharp-[^\\/]+[\\/]/
 
@@ -183,22 +213,132 @@ export class DocAssets {
     return data
   }
 
+  private rawIndexPath() {
+    return join(this.dir, '.raw-index.json')
+  }
+
+  private thumbPath(id: string) {
+    if (!/^[a-f0-9]{64}$/.test(id)) throw new Error('invalid')
+    return join(this.dir, 'thumbs', `${id}.webp`)
+  }
+
+  private async ensureRawIndex(cache: DirAssetCache): Promise<void> {
+    if (cache.rawIndexLoaded) return
+    cache.rawIndexLoaded = true
+    try {
+      const raw = await readFile(this.rawIndexPath(), 'utf8')
+      const parsed = JSON.parse(raw) as unknown
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+          if (/^[a-f0-9]{64}$/.test(k) && typeof v === 'string' && /^[a-f0-9]{64}$/.test(v)) {
+            cache.rawHashToAssetId.set(k, v)
+          }
+        }
+      }
+    } catch {
+      /* Missing or unreadable index is non-fatal; rebuilt lazily on import. */
+    }
+  }
+
+  private async persistRawIndex(cache: DirAssetCache): Promise<void> {
+    try {
+      await mkdir(this.dir, { recursive: true })
+      const obj: Record<string, string> = {}
+      for (const [k, v] of cache.rawHashToAssetId) obj[k] = v
+      const temp = join(this.dir, `.raw-index-${randomUUID()}.tmp`)
+      try {
+        await writeFile(temp, JSON.stringify(obj), { flag: 'wx', mode: 0o600 })
+        await rename(temp, this.rawIndexPath())
+      } finally {
+        await rm(temp, { force: true })
+      }
+    } catch {
+      /* Index persistence is best-effort; in-memory cache remains authoritative. */
+    }
+  }
+
+  private async assetMetaFromBuffer(id: string, data: Buffer): Promise<DocAsset> {
+    const parsed = readWebpDimensions(data)
+    if (parsed) {
+      return { assetId: id, sha256: id, width: parsed.width, height: parsed.height, mime: 'image/webp', alt: '' }
+    }
+    const sharp = await loadSharp()
+    const { width, height } = await sharp(data, options).metadata()
+    return { assetId: id, sha256: id, width, height, mime: 'image/webp', alt: '' }
+  }
+
   private async put(data: Buffer) {
     const id = digest(data)
+    const cache = getDirCache(this.dir)
+    const targetPath = this.path(id)
+    if (existsSync(targetPath)) {
+      const cached = cache.metaById.get(id)
+      if (cached) return cached
+      const meta = await this.assetMetaFromBuffer(id, data)
+      cache.metaById.set(id, meta)
+      return meta
+    }
     await mkdir(this.dir, { recursive: true })
     const files = (await readdir(this.dir)).filter(name => name.endsWith('.webp'))
-    if (files.includes(`${id}.webp`)) return this.read(id)
+    if (files.includes(`${id}.webp`)) {
+      const meta = await this.assetMetaFromBuffer(id, data)
+      cache.metaById.set(id, meta)
+      return meta
+    }
     let size = data.length
     for (const name of files) size += (await stat(join(this.dir, name))).size
     if (size > 32 * MiB || data.length > 8 * MiB) throw new Error('too-large')
     const temp = join(this.dir, `${randomUUID()}.tmp`)
     try {
       await writeFile(temp, data, { flag: 'wx', flush: true, mode: 0o600 })
-      await rename(temp, this.path(id))
+      await rename(temp, targetPath)
     } finally {
       await rm(temp, { force: true })
     }
-    return this.read(id)
+    const meta = await this.assetMetaFromBuffer(id, data)
+    cache.metaById.set(id, meta)
+    return meta
+  }
+
+  /**
+   * Import raw image bytes directly without base64 encode/decode round-trips.
+   * Deduplicates by original byte SHA-256 so unchanged embedded images in
+   * PPTX/DOCX edits skip `sharp` WebP re-encoding completely.
+   */
+  async importBytes(bytes: Uint8Array | Buffer, mime?: string): Promise<DocAsset> {
+    if (!(bytes instanceof Uint8Array) || bytes.length === 0) throw new Error('invalid')
+    if (bytes.length > 8 * MiB) throw new Error('too-large')
+    const expected = mime !== undefined ? expectedFormatFromMime(mime) : undefined
+    if (mime !== undefined && !expected) throw new Error('invalid')
+    const buf = Buffer.isBuffer(bytes) ? bytes : Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+    const rawHash = digest(buf)
+    const cache = getDirCache(this.dir)
+    await this.ensureRawIndex(cache)
+
+    const existingId = cache.rawHashToAssetId.get(rawHash)
+    if (existingId && existsSync(this.path(existingId))) {
+      const cachedMeta = cache.metaById.get(existingId)
+      if (cachedMeta) return cachedMeta
+      const loaded = await this.read(existingId)
+      cache.metaById.set(existingId, loaded)
+      return loaded
+    }
+
+    const sharp = await loadSharp()
+    const image = sharp(buf, options)
+    const meta = await image.metadata().catch(() => { throw new Error('invalid') })
+    if (expected) {
+      if (meta.format !== expected || (meta.pages ?? 1) !== 1) throw new Error('invalid')
+    } else if (!meta.format || !['png', 'jpeg', 'webp'].includes(meta.format) || (meta.pages ?? 1) !== 1) {
+      throw new Error('invalid')
+    }
+    const data = await image.rotate().webp({ quality: 92 }).toBuffer()
+    const asset = await this.put(data)
+    if (cache.rawHashToAssetId.get(rawHash) !== asset.assetId) {
+      cache.rawHashToAssetId.set(rawHash, asset.assetId)
+      await this.persistRawIndex(cache)
+    }
+    return asset
   }
 
   async import(dataUrl: string): Promise<DocAsset> {
@@ -208,12 +348,7 @@ export class DocAssets {
     if (!match) throw new Error('invalid')
     const bytes = Buffer.from(match[2], 'base64')
     if (bytes.length > 8 * MiB) throw new Error('too-large')
-    const sharp = await loadSharp()
-    const image = sharp(bytes, options)
-    const meta = await image.metadata().catch(() => { throw new Error('invalid') })
-    if (meta.format !== match[1] || (meta.pages ?? 1) !== 1) throw new Error('invalid')
-    const data = await image.rotate().webp({ quality: 92 }).toBuffer()
-    return this.put(data)
+    return this.importBytes(bytes, `image/${match[1]}`)
   }
 
   /** Import a local image file (e.g. generated by an image tool) after validating magic bytes and size. */
@@ -225,25 +360,14 @@ export class DocAssets {
     if (!info.isFile() || info.size <= 0 || info.size > 8 * MiB) throw new Error(info.size > 8 * MiB ? 'too-large' : 'invalid')
     const bytes = await readFile(filePath)
     if (bytes.length > 8 * MiB) throw new Error('too-large')
-    const sharp = await loadSharp()
-    const image = sharp(bytes, options)
-    const meta = await image.metadata().catch(() => { throw new Error('invalid') })
-    if (!meta.format || !['png', 'jpeg', 'webp'].includes(meta.format) || (meta.pages ?? 1) !== 1) {
-      throw new Error('invalid')
-    }
-    const data = await image.rotate().webp({ quality: 92 }).toBuffer()
-    return this.put(data)
+    return this.importBytes(bytes)
   }
 
   async read(assetId: string): Promise<DocAsset> {
     const raw = await this.bytes(assetId)
-    const parsed = readWebpDimensions(raw)
-    if (parsed) {
-      return { assetId, sha256: assetId, width: parsed.width, height: parsed.height, mime: 'image/webp', alt: '' }
-    }
-    const sharp = await loadSharp()
-    const { width, height } = await sharp(raw, options).metadata()
-    return { assetId, sha256: assetId, width, height, mime: 'image/webp', alt: '' }
+    const meta = await this.assetMetaFromBuffer(assetId, raw)
+    getDirCache(this.dir).metaById.set(assetId, meta)
+    return meta
   }
 
   async url(assetId: string, thumbnail = false): Promise<string> {
@@ -252,10 +376,28 @@ export class DocAssets {
     if (!thumbnail) return fallbackUrl
     const dims = readWebpDimensions(data)
     if (dims && dims.width <= 2048 && dims.height <= 2048) return fallbackUrl
+    const thumbFile = this.thumbPath(assetId)
+    if (existsSync(thumbFile)) {
+      try {
+        const cached = await readFile(thumbFile)
+        if (cached.length > 0) return `data:image/webp;base64,${cached.toString('base64')}`
+      } catch { /* Fall through and regenerate thumbnail. */ }
+    }
     try {
       const sharp = await loadSharp()
       const preview = await sharp(data, options)
         .resize(2048, 2048, { fit: 'inside', withoutEnlargement: true }).webp().toBuffer()
+      try {
+        const thumbsDir = dirname(thumbFile)
+        await mkdir(thumbsDir, { recursive: true })
+        const temp = join(thumbsDir, `${randomUUID()}.tmp`)
+        try {
+          await writeFile(temp, preview, { flag: 'wx', mode: 0o600 })
+          await rename(temp, thumbFile)
+        } finally {
+          await rm(temp, { force: true })
+        }
+      } catch { /* Thumbnail cache write is best-effort. */ }
       return `data:image/webp;base64,${preview.toString('base64')}`
     } catch {
       return fallbackUrl

@@ -94,6 +94,55 @@ describe('createMirrorPort', () => {
     expect(loadOlder).toHaveBeenCalledOnce()
   })
 
+  it('attaches automatically when the session binding appears later via retainInfo', () => {
+    let bound = false
+    const eventListeners = new Set<() => void>()
+    const retainListeners = new Set<() => void>()
+    const service: SessionsLike = {
+      binding(sessionId: string) {
+        if (!bound) return undefined
+        return {
+          sessionId,
+          session: { prompt: async () => ({ ok: true }) },
+          eventSource: {
+            getSnapshot: () => emptyWindow,
+            subscribe(listener: () => void) {
+              eventListeners.add(listener)
+              return () => { eventListeners.delete(listener) }
+            },
+          },
+        }
+      },
+      retainInfo() {
+        return {
+          subscribe(listener: () => void) {
+            retainListeners.add(listener)
+            return () => { retainListeners.delete(listener) }
+          },
+        }
+      },
+    }
+    const port = createMirrorPort(service)
+    const listener = vi.fn()
+    const release = port?.subscribe('s1', listener)
+    expect(eventListeners.size).toBe(0)
+    expect(retainListeners.size).toBe(1)
+
+    // Session is retained after subscribe (e.g. DocChatSeat mounts after readDoc).
+    bound = true
+    for (const fn of retainListeners) fn()
+    expect(eventListeners.size).toBe(1)
+    expect(listener).toHaveBeenCalledTimes(1)
+
+    // Subsequent session events reach the listener.
+    for (const fn of eventListeners) fn()
+    expect(listener).toHaveBeenCalledTimes(2)
+
+    release?.()
+    expect(eventListeners.size).toBe(0)
+    expect(retainListeners.size).toBe(0)
+  })
+
   it('tolerates a binding method that throws', () => {
     const broken: SessionsLike = {
       binding() { throw new Error('boom') },

@@ -138,10 +138,14 @@ export function bookmarkLeaves(root: HTMLElement, range: Range) {
   }
 }
 
+const graphemeSegmenter = typeof Intl !== 'undefined' && typeof Intl.Segmenter === 'function'
+  ? new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+  : undefined
+
 function boundary(text: string, index: number) {
   if (index === 0 || index === text.length) return true
-  if (!Intl.Segmenter) return /^[\x00-\x7f]*$/.test(text)
-  return new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(text).containing(index)?.index === index
+  if (!graphemeSegmenter) return /^[\x00-\x7f]*$/.test(text)
+  return graphemeSegmenter.segment(text).containing(index)?.index === index
 }
 
 function blockElements(root: HTMLElement): HTMLElement[] {
@@ -243,17 +247,29 @@ export interface DomTableGrid {
   cellsInCol(colIndex: number): HTMLTableCellElement[]
 }
 
+const domTableGridCache = new WeakMap<HTMLTableElement, { rowCount: number; cellCount: number; grid: DomTableGrid }>()
+
 /** Expand a DOM `<table>` (including `colspan`/`rowspan`) into a 2D logical grid. */
 export function buildDomTableGrid(table: HTMLTableElement): DomTableGrid {
   const rows: HTMLTableRowElement[] = []
+  let cellCount = 0
   for (const child of Array.from(table.children)) {
     const tag = child.nodeName.toLowerCase()
-    if (tag === 'tr') rows.push(child as HTMLTableRowElement)
-    else if (tag === 'thead' || tag === 'tbody' || tag === 'tfoot') {
+    if (tag === 'tr') {
+      rows.push(child as HTMLTableRowElement)
+      cellCount += child.children.length
+    } else if (tag === 'thead' || tag === 'tbody' || tag === 'tfoot') {
       for (const tr of Array.from(child.children)) {
-        if (tr.nodeName.toLowerCase() === 'tr') rows.push(tr as HTMLTableRowElement)
+        if (tr.nodeName.toLowerCase() === 'tr') {
+          rows.push(tr as HTMLTableRowElement)
+          cellCount += tr.children.length
+        }
       }
     }
+  }
+  const cached = domTableGridCache.get(table)
+  if (cached && cached.rowCount === rows.length && cached.cellCount === cellCount) {
+    return cached.grid
   }
   const grid: (DomTableCellEntry | undefined)[][] = Array.from({ length: rows.length }, () => [])
   let colCount = 0
@@ -277,7 +293,7 @@ export function buildDomTableGrid(table: HTMLTableElement): DomTableGrid {
       if (c > colCount) colCount = c
     }
   }
-  return {
+  const result: DomTableGrid = {
     rows,
     grid,
     colCount,
@@ -295,6 +311,8 @@ export function buildDomTableGrid(table: HTMLTableElement): DomTableGrid {
       return out
     },
   }
+  domTableGridCache.set(table, { rowCount: rows.length, cellCount, grid: result })
+  return result
 }
 
 /** Capture an anchor for a table cell, logical row, logical column, or whole table. */

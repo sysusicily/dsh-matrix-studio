@@ -65,7 +65,11 @@ export declare class DocStore {
     updateWork(id: string, update: (work: Work) => Work): Promise<Work>;
     remove(id: string): Promise<void>;
     private finishRemoval;
-    readDoc(id: string, _knownRevision?: number): Promise<DocDocument>;
+    readDoc(id: string): Promise<DocDocument>;
+    readDoc(id: string, knownRevision: number): Promise<DocDocument | {
+        unchanged: true;
+        revision: number;
+    }>;
     private touch;
     listDocVersions(id: string, cursor?: number): Promise<DocVersion[]>;
     getDocVersion(id: string, revision: number): Promise<DocDocument>;

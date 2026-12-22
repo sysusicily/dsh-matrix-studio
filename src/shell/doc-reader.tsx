@@ -219,6 +219,40 @@ tr[data-picked]>td,tr[data-picked]>th{background:color-mix(in srgb,var(--doc-acc
 .doc-empty-hint strong{display:block;margin-bottom:.35em;color:var(--doc-ink-soft);font-size:1.05em}
 `
 
+const MAX_THUMBNAIL_CACHE = 256
+const thumbnailCache = new Map<string, string>()
+const thumbnailInflight = new Map<string, Promise<string>>()
+
+/** Fetch a document image thumbnail with content-addressed caching and in-flight coalescing. */
+export function cachedDocThumbnail(api: StudioApi, workId: string, assetId: string): Promise<string> {
+  const key = `${workId}:${assetId}`
+  const hit = thumbnailCache.get(key)
+  if (hit !== undefined) return Promise.resolve(hit)
+  const inflight = thumbnailInflight.get(key)
+  if (inflight) return inflight
+  const req = api.getDocThumbnail(workId, assetId)
+    .then(url => {
+      if (url) {
+        if (thumbnailCache.size >= MAX_THUMBNAIL_CACHE) {
+          const oldest = thumbnailCache.keys().next().value
+          if (oldest !== undefined) thumbnailCache.delete(oldest)
+        }
+        thumbnailCache.set(key, url)
+      }
+      return url
+    })
+    .catch(() => '')
+    .finally(() => { thumbnailInflight.delete(key) })
+  thumbnailInflight.set(key, req)
+  return req
+}
+
+/** Clear client-side thumbnail cache (for tests). */
+export function clearDocThumbnailCache(): void {
+  thumbnailCache.clear()
+  thumbnailInflight.clear()
+}
+
 /** Render the whole standalone page, with stored images inlined. */
 export async function documentHtml(
   api: StudioApi,
@@ -229,7 +263,7 @@ export async function documentHtml(
   if (doc.rawHtml !== undefined && !options?.annotate) return doc.rawHtml
   const assetIds = extractManagedAssets(doc.blocks)
   const pairs = await Promise.all(
-    assetIds.map(async assetId => [assetId, await api.getDocThumbnail(doc.workId, assetId).catch(() => '')] as const),
+    assetIds.map(async assetId => [assetId, await cachedDocThumbnail(api, doc.workId, assetId)] as const),
   )
   const urls = new Map(pairs)
   return renderDocument(doc, title, id => urls.get(id) ?? '', options)
@@ -253,6 +287,25 @@ try{window.localStorage}catch(e){
   try{Object.defineProperty(window,'sessionStorage',{value:mk(),configurable:true})}catch(_){}
 }
 function post(payload){payload.token=TOKEN;try{window.parent.postMessage(payload,'*')}catch(_){}}
+function reportScroll(){
+  post({type:'ms-doc-scroll',x:window.scrollX||window.pageXOffset||0,y:window.scrollY||window.pageYOffset||0});
+}
+function restoreScroll(x,y){
+  var root=document.documentElement;
+  var prev=root.style.scrollBehavior;
+  root.style.scrollBehavior='auto';
+  try{window.scrollTo({left:x,top:y,behavior:'instant'})}catch(_){window.scrollTo(x,y)}
+  if(window.requestAnimationFrame){
+    window.requestAnimationFrame(function(){
+      try{window.scrollTo({left:x,top:y,behavior:'instant'})}catch(_){window.scrollTo(x,y)}
+      root.style.scrollBehavior=prev;
+    });
+  }else root.style.scrollBehavior=prev;
+}
+window.addEventListener('scroll',reportScroll,{passive:true});
+document.addEventListener('scroll',reportScroll,{passive:true,capture:true});
+if(document.readyState==='complete')reportScroll();
+else window.addEventListener('load',reportScroll);
 window.addEventListener('error',function(ev){
   var msg=ev&&ev.message?String(ev.message):'Script error';
   post({type:'ms-doc-runtime-error',message:msg+(ev&&ev.lineno?' (L'+ev.lineno+')':'')});
@@ -405,6 +458,8 @@ window.addEventListener('message',function(e){
         if(el.animate)el.animate([{outline:'3px solid #d09c2e',outlineOffset:'3px'},{outline:'3px solid transparent',outlineOffset:'3px'}],{duration:900});
       }
     }catch(_){}
+  }else if(d.type==='ms-doc-restore-scroll'){
+    restoreScroll(Number(d.x)||0,Number(d.y)||0);
   }
 });
 })();`
@@ -471,12 +526,26 @@ export const DocInteractivePreview = React.forwardRef<DocInteractivePreviewHandl
   const nonce = useMemo(() => docId(), [])
   const srcDoc = useMemo(() => prepareInteractiveHtml(html, nonce), [html, nonce])
   const [candidate, setCandidate] = useState<InteractiveCandidate>()
+  const scrollRef = useRef({ x: 0, y: 0 })
+  const restoringRef = useRef(false)
+  const htmlRef = useRef(html)
+  if (htmlRef.current !== html) {
+    htmlRef.current = html
+    restoringRef.current = scrollRef.current.x > 0 || scrollRef.current.y > 0
+  }
 
   const postToFrame = useCallback((msg: Record<string, unknown>) => {
     try {
       frameRef.current?.contentWindow?.postMessage(msg, '*')
     } catch { /* Opaque frame not ready yet. */ }
   }, [])
+
+  const restoreFrameScroll = useCallback(() => {
+    const keep = scrollRef.current
+    if (keep.x > 0 || keep.y > 0) {
+      postToFrame({ type: 'ms-doc-restore-scroll', x: keep.x, y: keep.y })
+    }
+  }, [postToFrame])
 
   useImperativeHandle(ref, () => ({
     reveal(selector: string) {
@@ -498,6 +567,12 @@ export const DocInteractivePreview = React.forwardRef<DocInteractivePreviewHandl
   }, [html])
 
   useEffect(() => {
+    if (!restoringRef.current) return
+    const timer = window.setTimeout(() => { restoringRef.current = false }, 800)
+    return () => window.clearTimeout(timer)
+  }, [html])
+
+  useEffect(() => {
     const onMessage = (event: MessageEvent) => {
       const win = frameRef.current?.contentWindow
       if (!win || event.source !== win) return
@@ -505,6 +580,14 @@ export const DocInteractivePreview = React.forwardRef<DocInteractivePreviewHandl
       if (!data || typeof data !== 'object' || data.token !== nonce) return
       if (data.type === 'ms-doc-runtime-error' && typeof data.message === 'string') {
         onRuntimeError?.(data.message)
+        return
+      }
+      if (data.type === 'ms-doc-scroll') {
+        if (restoringRef.current) return
+        scrollRef.current = {
+          x: typeof data.x === 'number' ? data.x : 0,
+          y: typeof data.y === 'number' ? data.y : 0,
+        }
         return
       }
       if (data.type === 'ms-doc-clear') {
@@ -579,7 +662,14 @@ export const DocInteractivePreview = React.forwardRef<DocInteractivePreviewHandl
         srcDoc={srcDoc}
         sandbox="allow-scripts allow-forms allow-modals allow-downloads allow-popups allow-popups-to-escape-sandbox"
         referrerPolicy="no-referrer"
-        onLoad={syncFrameState}
+        onLoad={() => {
+          syncFrameState()
+          restoreFrameScroll()
+          requestAnimationFrame(() => {
+            restoreFrameScroll()
+            restoringRef.current = false
+          })
+        }}
       />
       {candidate && onAppend && (
         <div className="ms-doc-reader-bar" role="group" aria-label={t('选区操作', 'Selection')} style={{ top: candidate.top, left: candidate.left }}>
@@ -944,6 +1034,9 @@ export const DocReader = React.forwardRef<DocReaderHandle, Props>(function DocRe
     const idoc = frameDoc()
     const root = contentRoot()
     if (!idoc || !root) return
+    const curPickedImage = pickedImageRef.current
+    const curPickedBlock = pickedBlockRef.current
+    const curPickedTable = pickedTableRef.current
     for (const el of Array.from(root.querySelectorAll<HTMLElement>('[data-picked]'))) {
       delete el.dataset.picked
     }
@@ -956,7 +1049,7 @@ export const DocReader = React.forwardRef<DocReaderHandle, Props>(function DocRe
       const isAttached = (assetId && attachedAssets.has(assetId)) || (!assetId && blockId && attachedBlocks.has(blockId))
       if (isAttached) img.dataset.attached = ''
       else delete img.dataset.attached
-      if (pickedImage?.key === key) img.dataset.picked = ''
+      if (curPickedImage?.key === key) img.dataset.picked = ''
     }
     const attachedTableBlocks = new Set(rangesRef.current.filter(r => r.leafId === r.blockId).map(r => r.blockId))
     for (const table of Array.from(root.querySelectorAll<HTMLElement>('table'))) {
@@ -964,20 +1057,20 @@ export const DocReader = React.forwardRef<DocReaderHandle, Props>(function DocRe
       if (blockId && attachedTableBlocks.has(blockId)) table.dataset.attached = ''
       else delete table.dataset.attached
     }
-    if (pickedBlock?.element && root.contains(pickedBlock.element)) {
-      pickedBlock.element.dataset.picked = ''
+    if (curPickedBlock?.element && root.contains(curPickedBlock.element)) {
+      curPickedBlock.element.dataset.picked = ''
     }
-    if (pickedTable && root.contains(pickedTable.table)) {
-      const grid = buildDomTableGrid(pickedTable.table)
-      if (pickedTable.scope === 'table') {
-        pickedTable.table.dataset.picked = ''
-      } else if (pickedTable.scope === 'row') {
-        const tr = grid.rows[pickedTable.rowIndex]
+    if (curPickedTable && root.contains(curPickedTable.table)) {
+      const grid = buildDomTableGrid(curPickedTable.table)
+      if (curPickedTable.scope === 'table') {
+        curPickedTable.table.dataset.picked = ''
+      } else if (curPickedTable.scope === 'row') {
+        const tr = grid.rows[curPickedTable.rowIndex]
         if (tr) tr.dataset.picked = ''
-      } else if (pickedTable.scope === 'col') {
-        for (const cell of grid.cellsInCol(pickedTable.colIndex)) cell.dataset.picked = ''
+      } else if (curPickedTable.scope === 'col') {
+        for (const cell of grid.cellsInCol(curPickedTable.colIndex)) cell.dataset.picked = ''
       } else {
-        const cell = grid.grid[pickedTable.rowIndex]?.[pickedTable.colIndex]?.cell
+        const cell = grid.grid[curPickedTable.rowIndex]?.[curPickedTable.colIndex]?.cell
         if (cell) cell.dataset.picked = ''
       }
     }
@@ -990,7 +1083,7 @@ export const DocReader = React.forwardRef<DocReaderHandle, Props>(function DocRe
       .filter((r): r is Range => r !== undefined)
     if (found.length > 0) registry.set('doc-ref', new HighlightCtor(...found))
     else registry.delete('doc-ref')
-  }, [pickedImage, pickedBlock, pickedTable])
+  }, [])
 
   useImperativeHandle(ref, () => ({
     reveal(id: string) {
@@ -1083,28 +1176,30 @@ export const DocReader = React.forwardRef<DocReaderHandle, Props>(function DocRe
     const half = Math.min(170, Math.max(8, cBox.width / 2))
     const center = fBox.left - cBox.left + rect.left + rect.width / 2
     const left = Math.max(half, Math.min(Math.max(half, cBox.width - half), center))
-    const pos = { top, left }
+    const pos = { top: Math.round(top), left: Math.round(left) }
     barPos.current = pos
-    setBar(pos)
+    setBar(prev => (prev && prev.top === pos.top && prev.left === pos.left ? prev : pos))
   }, [])
 
-  const updateSelection = useCallback(() => {
+  const updateSelection = useCallback((computeEditable = true) => {
     if (editingRef.current) return
     const root = contentRoot()
     if (!root) { setBar(undefined); setSameLevel(false); return }
     const range = paperRange(root)
     if (range && !range.collapsed && range.toString().trim().length > 0) {
       bookmarkRef.current = range.cloneRange()
-      setPickedImage(undefined)
-      setPickedBlock(undefined)
-      setPickedTable(undefined)
-      let editable = false
-      try {
-        if (sameLevelTextHost(root, range)) {
-          editable = captureRanges(root, docRef.current.blocks, range, [], zh).length === 1
-        }
-      } catch { editable = false }
-      setSameLevel(editable)
+      if (pickedImageRef.current) setPickedImage(undefined)
+      if (pickedBlockRef.current) setPickedBlock(undefined)
+      if (pickedTableRef.current) setPickedTable(undefined)
+      if (computeEditable) {
+        let editable = false
+        try {
+          if (sameLevelTextHost(root, range)) {
+            editable = captureRanges(root, docRef.current.blocks, range, [], zh).length === 1
+          }
+        } catch { editable = false }
+        setSameLevel(editable)
+      }
       const rect = range.getBoundingClientRect()
       const box = (rect.width === 0 && rect.height === 0 ? range.getClientRects()[0] : undefined) ?? rect
       if (box.width === 0 && box.height === 0) {
@@ -1207,13 +1302,16 @@ export const DocReader = React.forwardRef<DocReaderHandle, Props>(function DocRe
     }
   }, [api, zh])
 
+  const lastProbedRevRef = useRef<string>('')
   const bindFrame = useCallback(() => {
     const idoc = frameDoc()
     if (!idoc) return
     idoc.documentElement.style.zoom = zoom === 100 ? '' : `${zoom}%`
     syncHighlights()
     const root = contentRoot()
-    if (root && onLayoutIssueRef.current) {
+    const revKey = `${docRef.current.workId}:${docRef.current.revision}:${zh ? 'zh' : 'en'}`
+    if (root && onLayoutIssueRef.current && lastProbedRevRef.current !== revKey) {
+      lastProbedRevRef.current = revKey
       onLayoutIssueRef.current(probeReaderLayout(root, zh))
     }
   }, [syncHighlights, zoom, zh])
@@ -1251,8 +1349,22 @@ export const DocReader = React.forwardRef<DocReaderHandle, Props>(function DocRe
         pendingScrollRef.current = undefined
         idoc.defaultView.scrollTo(x, y)
       }
-      const onPointerUp = () => updateSelection()
-      const onSelectionChange = () => updateSelection()
+      let selRaf: number | undefined
+      let moveRaf: number | undefined
+      let scrollRaf: number | undefined
+      let pendingHoverTarget: Element | null = null
+      let lastHoverTarget: Element | null = null
+      const onPointerUp = () => {
+        if (selRaf !== undefined) { cancelAnimationFrame(selRaf); selRaf = undefined }
+        updateSelection(true)
+      }
+      const onSelectionChange = () => {
+        if (selRaf !== undefined) return
+        selRaf = requestAnimationFrame(() => {
+          selRaf = undefined
+          updateSelection(false)
+        })
+      }
       const onKeyDown = (event: KeyboardEvent) => {
         if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
           if (editingRef.current) return
@@ -1299,22 +1411,39 @@ export const DocReader = React.forwardRef<DocReaderHandle, Props>(function DocRe
         return blockEl && rootEl.contains(blockEl) && !blockEl.hasAttribute('data-slide') && !blockEl.hasAttribute('data-opaque') && blockEl.nodeName.toLowerCase() !== 'hr' ? blockEl : undefined
       }
       const onMouseMove = (event: MouseEvent) => {
-        if (!pickModeRef.current || !overlay) { hideOverlay(); return }
-        const rootEl = contentRoot()
-        if (!rootEl) { hideOverlay(); return }
-        const hit = resolveHoverTarget(event.target as Element | null, rootEl)
-        if (!hit) { hideOverlay(); return }
-        const rect = hit.getBoundingClientRect()
-        if (rect.width <= 0 || rect.height <= 0) { hideOverlay(); return }
-        overlay.style.display = 'block'
-        overlay.style.top = `${Math.round(rect.top)}px`
-        overlay.style.left = `${Math.round(rect.left)}px`
-        overlay.style.width = `${Math.round(rect.width)}px`
-        overlay.style.height = `${Math.round(rect.height)}px`
-        const tagEl = overlay.querySelector<HTMLElement>('.ms-pick-tag')
-        if (tagEl) tagEl.textContent = hoverLabel(hit, zh)
+        if (!pickModeRef.current || !overlay) { hideOverlay(); lastHoverTarget = null; return }
+        const target = event.target as Element | null
+        if (target === lastHoverTarget) return
+        pendingHoverTarget = target
+        if (moveRaf !== undefined) return
+        moveRaf = requestAnimationFrame(() => {
+          moveRaf = undefined
+          if (!pickModeRef.current || !overlay) { hideOverlay(); lastHoverTarget = null; return }
+          const nextTarget = pendingHoverTarget
+          if (nextTarget === lastHoverTarget) return
+          lastHoverTarget = nextTarget
+          const rootEl = contentRoot()
+          if (!rootEl) { hideOverlay(); return }
+          const hit = resolveHoverTarget(nextTarget, rootEl)
+          if (!hit) { hideOverlay(); return }
+          const rect = hit.getBoundingClientRect()
+          if (rect.width <= 0 || rect.height <= 0) { hideOverlay(); return }
+          const label = hoverLabel(hit, zh)
+          overlay.style.display = 'block'
+          overlay.style.top = `${Math.round(rect.top)}px`
+          overlay.style.left = `${Math.round(rect.left)}px`
+          overlay.style.width = `${Math.round(rect.width)}px`
+          overlay.style.height = `${Math.round(rect.height)}px`
+          const tagEl = overlay.querySelector<HTMLElement>('.ms-pick-tag')
+          if (tagEl && tagEl.textContent !== label) tagEl.textContent = label
+        })
       }
-      const onMouseLeave = () => hideOverlay()
+      const onMouseLeave = () => {
+        lastHoverTarget = null
+        pendingHoverTarget = null
+        if (moveRaf !== undefined) { cancelAnimationFrame(moveRaf); moveRaf = undefined }
+        hideOverlay()
+      }
       const onDblClick = (event: MouseEvent) => {
         const target = event.target as Node | null
         if (target && target.nodeType === 1 && (target as Element).matches('img')) {
@@ -1426,8 +1555,12 @@ export const DocReader = React.forwardRef<DocReaderHandle, Props>(function DocRe
       }
       const onScroll = () => {
         hideOverlay()
-        if (bookmarkRef.current) measureBar(bookmarkRef.current.getBoundingClientRect())
-        else setBar(undefined)
+        if (scrollRaf !== undefined) return
+        scrollRaf = requestAnimationFrame(() => {
+          scrollRaf = undefined
+          if (bookmarkRef.current) measureBar(bookmarkRef.current.getBoundingClientRect())
+          else setBar(undefined)
+        })
       }
       idoc.addEventListener('mouseup', onPointerUp)
       idoc.addEventListener('keyup', onPointerUp)
@@ -1439,6 +1572,9 @@ export const DocReader = React.forwardRef<DocReaderHandle, Props>(function DocRe
       idoc.addEventListener('mouseleave', onMouseLeave)
       idoc.defaultView?.addEventListener('scroll', onScroll, { passive: true })
       cleanup = () => {
+        if (selRaf !== undefined) cancelAnimationFrame(selRaf)
+        if (moveRaf !== undefined) cancelAnimationFrame(moveRaf)
+        if (scrollRaf !== undefined) cancelAnimationFrame(scrollRaf)
         hideOverlay()
         idoc.removeEventListener('mouseup', onPointerUp)
         idoc.removeEventListener('keyup', onPointerUp)

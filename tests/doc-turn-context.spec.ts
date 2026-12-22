@@ -126,7 +126,7 @@ it('injects a prepared selection turn once on pre-step and falls back to documen
     { kind: 'paragraph', leaf: { id: 'l1', runs: [{ text: '苏堤春晓。', marks: [] }] } },
   ], true)
   if (seeded.status !== 'accepted') throw new Error('expected accepted')
-  const block = seeded.blocks[0]!
+  const block = seeded.document.blocks[0]!
   const leafId = block.kind === 'paragraph' ? block.leaf.id : ''
   const prep = await remote.prepareDocTurn({
     workId: work.id,

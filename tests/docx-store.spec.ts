@@ -56,7 +56,7 @@ describe('DocStore Word (.docx) persistence, inline edit, restore, and export', 
     expect(saved.status).toBe('accepted')
     if (saved.status !== 'accepted') throw new Error('expected accepted')
     expect(saved.revision).toBe(2)
-    expect(saved.blocks[0]?.kind === 'paragraph' && leafText(saved.blocks[0].leaf)).toBe('第三季度内容矩阵增长明显')
+    expect(saved.document.blocks[0]?.kind === 'paragraph' && leafText(saved.document.blocks[0].leaf)).toBe('第三季度内容矩阵增长明显')
 
     // Export v2 returns real .docx binary with updated text
     const exported = await store.docs.exportDoc(imp.work.id, 2)

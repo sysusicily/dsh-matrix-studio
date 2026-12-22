@@ -275,11 +275,15 @@ export type DocEdit = {
 export type CommitResult = {
     status: 'accepted' | 'unchanged';
     revision: number;
-    blocks: DocBlock[];
     document: DocDocument;
+    blocks?: DocBlock[];
 } | {
     status: 'stale' | 'missing' | 'invalid' | 'too-large' | 'io-error';
     ids: string[];
+};
+export type ConditionalDocResult = DocDocument | {
+    unchanged: true;
+    revision: number;
 };
 /** The one tool name the model calls to write into an HTML document (ASCII identifier for LLM API). */
 export declare const DOC_TOOL_NAME = "matrix_studio_edit_doc";

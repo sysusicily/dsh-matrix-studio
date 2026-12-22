@@ -14,7 +14,7 @@ import {
 import { parseDocxProposalResult, type DocxProposal } from '../shared/docx-proposal.js'
 import { parsePptxProposalResult, type PptxProposal } from '../shared/pptx-proposal.js'
 import {
-  applyRanges, extractManagedAssets, leaves, parseHtml, renderDocument, replaceImageByPath, replaceSubtreeByPath,
+  applyRanges, extractManagedAssets, htmlBlockText, leaves, parseHtml, renderDocument, replaceImageByPath, replaceSubtreeByPath,
   replaceTableCol, replaceTableRow, sanitizeFragment, scopeBlockHtmlStyles, spliceTextAsInlineHtml,
   validateBody, validateDocHtml, validateSelection, verifyNonAdjustedPreserved,
 } from '../shared/doc-sanitize.js'
@@ -25,7 +25,7 @@ import { DocAssets } from './doc-assets.js'
 import { createBlankDocx, DOCX_MIME, newParaId } from './docx/docx-template.js'
 import {
   applyStyleToParagraph, applyStyleToTableCells, DocxError, ensureParaIds, findParagraphById, findTableById, insertBlocksInBody,
-  parseXmlStrict, replaceBodyWithBlocks, replaceImageInParagraph, replaceParagraphText, serializeXml,
+  paragraphFlatText, parseXmlStrict, replaceBodyWithBlocks, replaceImageInParagraph, replaceParagraphText, serializeXml,
   spliceParagraphText, unpackDocx, updateTableCells, validateAndPackDocx,
 } from './docx/docx-ooxml.js'
 import { projectDocx } from './docx/docx-project.js'
@@ -35,7 +35,7 @@ import {
   deleteSlideFromDeck, directChildren as pptxChildren, duplicateSlideInDeck, findPicByShapeId,
   findShapeById, findTableByShapeId, firstDirectChild as pptxFirstChild, getShapeParagraphs, listSlides,
   P_NS, parseXmlStrict as parsePptxXml, PptxError, registerPptxImage, reorderSlidesInDeck,
-  replaceDrawingParagraphText, replacePptxImage, serializeXml as serializePptxXml,
+  drawingParagraphFlatText, replaceDrawingParagraphText, replacePptxImage, serializeXml as serializePptxXml,
   setSlideBackground, setSlideNotes, spliceDrawingParagraphText, unpackPptx, updatePptxTableCells,
   validateAndPackPptx,
 } from './pptx/pptx-ooxml.js'
@@ -512,10 +512,7 @@ export class DocStore {
     const blocks = await projectPptx(normalized, {
       author: 'import',
       updatedAt: stamp,
-      registerImage: async (bytes, mime) => {
-        const dataUrl = `data:${mime};base64,${Buffer.from(bytes).toString('base64')}`
-        return (await assets.import(dataUrl)).assetId
-      },
+      registerImage: async (bytes, mime) => (await assets.importBytes(bytes, mime)).assetId,
     })
     const from: DocDocument = {
       schemaVersion: 1, workId: id, format: 'pptx', lang: 'zh-CN', epoch: 1, revision: 1, updatedAt: stamp, blocks,
@@ -549,10 +546,7 @@ export class DocStore {
     const blocks = await projectDocx(normalized, {
       author: 'import',
       updatedAt: stamp,
-      registerImage: async (bytes, mime) => {
-        const dataUrl = `data:${mime};base64,${Buffer.from(bytes).toString('base64')}`
-        return (await assets.import(dataUrl)).assetId
-      },
+      registerImage: async (bytes, mime) => (await assets.importBytes(bytes, mime)).assetId,
     })
     const from: DocDocument = {
       schemaVersion: 1, workId: id, format: 'docx', lang: 'zh-CN', epoch: 1, revision: 1, updatedAt: stamp, blocks,
@@ -733,9 +727,15 @@ export class DocStore {
     await rm(join(this.root, '.deleting', id), { force: true })
   }
 
-  async readDoc(id: string, _knownRevision?: number) {
+  async readDoc(id: string): Promise<DocDocument>
+  async readDoc(id: string, knownRevision: number): Promise<DocDocument | { unchanged: true; revision: number }>
+  async readDoc(id: string, knownRevision?: number): Promise<DocDocument | { unchanged: true; revision: number }> {
     return this.access(id, async work => {
-      const doc = await this.snapshot(work, await this.head(id))
+      const head = await this.head(id)
+      if (knownRevision !== undefined && knownRevision > 0 && head.revision === knownRevision) {
+        return { unchanged: true as const, revision: head.revision }
+      }
+      const doc = await this.snapshot(work, head)
       if (doc.updatedAt !== work.updatedAt) await this.touch(work, doc)
       return doc
     })
@@ -841,7 +841,7 @@ export class DocStore {
           const document = await this.snapshot(work, head, replayable ? head.revision : prior.revision)
           return {
             status: replayable || !receipt ? 'unchanged' : 'accepted',
-            revision: document.revision, blocks: document.blocks, document,
+            revision: document.revision, document,
           }
         }
         const old = await this.snapshot(work, head)
@@ -880,7 +880,7 @@ export class DocStore {
           if (reset) this.invalidate(id)
         }
         if (requestId) this.consume(requestId)
-        return { status: same ? 'unchanged' : 'accepted', revision, blocks: document.blocks, document }
+        return { status: same ? 'unchanged' : 'accepted', revision, document }
       })
     } catch (error) {
       const { status, ids } = failure(error)
@@ -1205,7 +1205,11 @@ export class DocStore {
             } else {
               const para = resolveNodeForBlock(resolved.anchor.blockId, resolved.anchor.leafId)
               if (para.localName !== 'p') { diagnostic = '目标不是段落或表格，无法直接应用样式。'; throw new FailureError('invalid') }
-              applyStyleToParagraph(xmlDoc, para, proposal)
+              applyStyleToParagraph(xmlDoc, para, proposal, {
+                start: resolved.anchor.start,
+                end: resolved.anchor.end,
+                quote: resolved.anchor.quote,
+              })
             }
           } else if (proposal.blockId) {
             if (proposal.blockId.startsWith('tbl-')) {
@@ -1266,7 +1270,7 @@ export class DocStore {
             if (edit.text !== undefined) {
               const para = resolveNodeForBlock(anchor.blockId, anchor.leafId)
               if (para.localName !== 'p') { diagnostic = '目标不是文本段落，请传 blocks 或 cells。'; throw new FailureError('invalid') }
-              if (anchor.start === 0 && anchor.end === anchor.quote.length) {
+              if (anchor.start === 0 && anchor.end === paragraphFlatText(para).length) {
                 replaceParagraphText(xmlDoc, para, edit.text)
               } else {
                 spliceParagraphText(xmlDoc, para, anchor.start, anchor.end, anchor.quote, edit.text)
@@ -1297,10 +1301,7 @@ export class DocStore {
         author: 'agent',
         updatedAt: new Date().toISOString(),
         previous: proposal.mode === 'document' ? undefined : doc.blocks,
-        registerImage: async (bytes, mime) => {
-          const dataUrl = `data:${mime};base64,${Buffer.from(bytes).toString('base64')}`
-          return (await assets.import(dataUrl)).assetId
-        },
+        registerImage: async (bytes, mime) => (await assets.importBytes(bytes, mime)).assetId,
       })
     }, { requestId, author: 'agent', reset: proposal.mode === 'document', docxBytes: () => nextDocxBytes })
 
@@ -1465,7 +1466,7 @@ export class DocStore {
         } else if (proposal.mode === 'style') {
           const slides = listSlides(parts)
           const slideMap = new Map(slides.map(s => [s.slideId, s.partPath]))
-          const applyBlockStyle = (blockId: string, leafId: string | undefined, tableScope: 'cell' | 'row' | 'col' | 'table' | undefined, coords: { rowIndex?: number; colIndex?: number }) => {
+          const applyBlockStyle = (blockId: string, leafId: string | undefined, tableScope: 'cell' | 'row' | 'col' | 'table' | undefined, coords: { rowIndex?: number; colIndex?: number }, range?: { start: number; end: number; quote: string }) => {
             const spMatch = /^s([^-]+)-sp([^-]+)-p(\d+)/.exec(blockId)
             const tblMatch = /^s([^-]+)-tbl([^-]+)/.exec(blockId)
             const cellMatch = leafId ? /^s([^-]+)-tbl([^-]+)-r(\d+)-c(\d+)/.exec(leafId) : null
@@ -1495,7 +1496,7 @@ export class DocStore {
               } else {
                 const p = getShapeParagraphs(sp)[Number.parseInt(spMatch[3]!, 10)]
                 if (!p) throw new PptxError('missing', `未找到目标段落：${blockId}`)
-                applyStyleToPptxParagraph(sDoc, p, proposal)
+                applyStyleToPptxParagraph(sDoc, p, proposal, range)
               }
               saveSlideDoc(partPath, sDoc)
               return
@@ -1516,6 +1517,7 @@ export class DocStore {
               resolved.anchor.leafId,
               resolved.anchor.table?.scope,
               { rowIndex: resolved.anchor.table?.rowIndex, colIndex: resolved.anchor.table?.colIndex },
+              { start: resolved.anchor.start, end: resolved.anchor.end, quote: resolved.anchor.quote },
             )
           } else if (proposal.blockId) {
             applyBlockStyle(proposal.blockId, undefined, undefined, { rowIndex: proposal.rowIndex })
@@ -1588,7 +1590,7 @@ export class DocStore {
                 if (!sp) throw new PptxError('missing', '未找到目标文本框。')
                 const p = getShapeParagraphs(sp)[Number.parseInt(spMatch[3]!, 10)]
                 if (!p) throw new PptxError('missing', '未找到目标段落。')
-                if (anchor.start === 0 && anchor.end === anchor.quote.length) {
+                if (anchor.start === 0 && anchor.end === drawingParagraphFlatText(p).length) {
                   replaceDrawingParagraphText(sDoc, p, edit.text)
                 } else {
                   spliceDrawingParagraphText(sDoc, p, anchor.start, anchor.end, anchor.quote, edit.text)
@@ -1634,10 +1636,7 @@ export class DocStore {
         author: 'agent',
         updatedAt: new Date().toISOString(),
         previous: isReset ? undefined : doc.blocks,
-        registerImage: async (bytes, mime) => {
-          const dataUrl = `data:${mime};base64,${Buffer.from(bytes).toString('base64')}`
-          return (await assets.import(dataUrl)).assetId
-        },
+        registerImage: async (bytes, mime) => (await assets.importBytes(bytes, mime)).assetId,
       })
     }, { requestId, author: 'agent', reset: isReset, docxBytes: () => nextPptxBytes })
 
@@ -2110,8 +2109,23 @@ export class DocStore {
             return
           }
 
-          // Text range with styled HTML upgrade
-          if (edit.html !== undefined && anchor.leafId !== anchor.blockId) {
+          // Text range with styled HTML upgrade. HTML blocks stamp leafId === blockId
+          // even for a partial sentence quote, so a missing domPath/table means the
+          // user selected words rather than the whole element.
+          const htmlTextRange = entry.body.kind === 'html' && !anchor.domPath && !anchor.table
+          const htmlTextPartial = htmlTextRange && entry.body.kind === 'html'
+            && (anchor.start > 0 || anchor.end < htmlBlockText(entry.body.html).length)
+          if (edit.html !== undefined && (anchor.leafId !== anchor.blockId || htmlTextPartial)) {
+            if (htmlTextPartial && entry.body.kind === 'html') {
+              const blockText = htmlBlockText(entry.body.html)
+              const payloadText = htmlBlockText(edit.html).replace(/\s+/g, ' ').trim()
+              const before = blockText.slice(0, anchor.start).replace(/\s+/g, ' ').trim()
+              const after = blockText.slice(anchor.end).replace(/\s+/g, ' ').trim()
+              if ((before.length >= 2 && payloadText.includes(before)) || (after.length >= 2 && payloadText.includes(after))) {
+                diagnostic = `target ${targetNo} 只引用了部分文字。请只提交该选区的替换 html（行内片段），不要重写整段或整块。`
+                throw new FailureError('invalid')
+              }
+            }
             const res = spliceTextAsInlineHtml(entry.body, anchor, edit.html, entry.blockId)
             if (!res.ok) { diagnostic = res.reason; throw new FailureError('invalid') }
             entry.body = res.body

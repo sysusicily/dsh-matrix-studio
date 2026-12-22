@@ -8,7 +8,7 @@ import { lastTurnScope, latestWrite, type LatestWrite } from './chat-proposals.j
 import { chatFor } from './doc-chat-bridge.js'
 import { selectionContext, selectionTurn } from './doc-context.js'
 import { committed, DocDraft } from './doc-draft.js'
-import { DocInteractivePreview, DocReader, documentHtml, openDocument, type DocInteractivePreviewHandle, type DocReaderHandle, type LayoutIssue } from './doc-reader.js'
+import { cachedDocThumbnail, DocInteractivePreview, DocReader, documentHtml, openDocument, type DocInteractivePreviewHandle, type DocReaderHandle, type LayoutIssue } from './doc-reader.js'
 import {
   extractUserMessageMeta, inferAnchorKind, loadSentQuotes, mergeSentQuotes, quoteItemsOf, quoteKindMeta,
   recoverSentQuotesFromEntries, saveSentQuotes, SentQuotesOverlay,
@@ -146,7 +146,7 @@ function newEntriesSince(
 }
 
 function Workspace({ api, work, onBack, onWork, zh, beforeLeave, renderChat }: Props) {
-  const t = (cn: string, en: string) => zh ? cn : en
+  const t = useCallback((cn: string, en: string) => zh ? cn : en, [zh])
   const id = work.id
   const [, redraw] = useReducer(n => n + 1, 0)
   const [draft, setDraft] = useState<DocDraft>()
@@ -210,6 +210,10 @@ function Workspace({ api, work, onBack, onWork, zh, beforeLeave, renderChat }: P
   const turns = useRef(new Map<string, TurnContext>())
   /** Data URLs for quoted inline images inside `kind: 'html'` blocks, keyed by `refId`. */
   const inlineImageUrls = useRef(new Map<string, string>())
+  /** Image refIds already attached to the native chat composer in this quote batch. */
+  const attachedImageIds = useRef(new Set<string>())
+  /** Highest revision synced or in-flight via live tool/result or turn/end. */
+  const lastSyncedRev = useRef(0)
   /** Visual object kinds (`table`, `card`, `grid`, `svg`, ...) for quoted ranges, keyed by `rangeId`. */
   const anchorKinds = useRef(new Map<string, QuoteKind>())
   /** Pending selection scope waiting for the next user turn in the native chat. */
@@ -249,12 +253,15 @@ function Workspace({ api, work, onBack, onWork, zh, beforeLeave, renderChat }: P
     let raf: number | undefined
     const ro = typeof ResizeObserver === 'function' ? new ResizeObserver(() => scheduleMeasure()) : undefined
     const measure = () => {
-      const composer = findComposer(stage)
+      const composer = (tracked && tracked.isConnected && stage.contains(tracked)) ? tracked : findComposer(stage)
       if (!composer) { setRefsDock(undefined); return }
       if (composer !== tracked) {
         if (tracked) ro?.unobserve(tracked)
         tracked = composer
         ro?.observe(composer)
+        // Once the composer is found and tracked by ResizeObserver, disconnect MutationObserver
+        // so streaming message DOM insertions never trigger layout reads.
+        mo?.disconnect()
       }
       const stageRect = stage.getBoundingClientRect()
       const compRect = composer.getBoundingClientRect()
@@ -272,11 +279,11 @@ function Workspace({ api, work, onBack, onWork, zh, beforeLeave, renderChat }: P
         measure()
       })
     }
+    const mo = typeof MutationObserver === 'function' ? new MutationObserver(() => scheduleMeasure()) : undefined
     measure()
     ro?.observe(stage)
     if (native) ro?.observe(native)
-    const mo = typeof MutationObserver === 'function' ? new MutationObserver(() => scheduleMeasure()) : undefined
-    mo?.observe(stage, { childList: true, subtree: true })
+    if (!tracked) mo?.observe(stage, { childList: true, subtree: true })
     window.addEventListener('resize', scheduleMeasure)
     scheduleMeasure()
     return () => {
@@ -286,6 +293,11 @@ function Workspace({ api, work, onBack, onWork, zh, beforeLeave, renderChat }: P
       mo?.disconnect()
     }
   }, [hasRefs, view.split])
+  const updateLayoutIssues = useCallback((next: LayoutIssue[]) => {
+    setLayoutIssues(prev => (
+      prev.length === next.length && prev.every((v, i) => v.blockId === next[i]?.blockId && v.message === next[i]?.message)
+    ) ? prev : next)
+  }, [])
   const fail = useCallback((error: unknown) => {
     const reason = error instanceof Error ? error.message : String(error)
     setNotice(reason.includes('stale') ? (zh ? '原文已变化，请重新核对' : 'The original has changed')
@@ -321,7 +333,9 @@ function Workspace({ api, work, onBack, onWork, zh, beforeLeave, renderChat }: P
     let alive = true
     const refresh = async () => {
       if (draft.dirty || lock.current) return
-      const latest = await api.readDoc(id)
+      const res = await api.readDoc(id, draft.saved.revision)
+      if ('unchanged' in res && res.unchanged) return
+      const latest = res as DocDocument
       if (alive && !draft.dirty && !lock.current && latest.revision > draft.saved.revision) {
         draft.undo.length = draft.redo.length = 0
         draft.reset(latest)
@@ -371,10 +385,12 @@ function Workspace({ api, work, onBack, onWork, zh, beforeLeave, renderChat }: P
   const repairCount = useRef(0)
   /** Re-run the scan when the document stops being dirty, so a held-back answer lands. */
   const scanWrites = useRef<() => void>(() => {})
+  const hasDraft = draft !== undefined
+  const mirrorPort = api.mirror
   useEffect(() => {
-    const port = api.mirror
+    const port = mirrorPort
     const sessionId = work.sessionId
-    if (!port || !sessionId) return
+    if (!port || !sessionId || !hasDraft) return
     let alive = true
 
     /**
@@ -498,14 +514,28 @@ function Workspace({ api, work, onBack, onWork, zh, beforeLeave, renderChat }: P
     }
 
     let syncing: Promise<boolean> | undefined
-    const syncFromStore = async (): Promise<boolean> => {
+    const syncFromStore = async (expectedRevision?: number): Promise<boolean> => {
+      const liveNow = live.current
+      if (expectedRevision !== undefined && liveNow && expectedRevision <= Math.max(liveNow.current.revision, lastSyncedRev.current)) {
+        return false
+      }
       if (syncing) return syncing
       const task = (async () => {
-        const latest = await api.readDoc(id)
+        const knownRev = live.current?.current.revision
+        const res = knownRev !== undefined && knownRev > 0
+          ? await api.readDoc(id, knownRev)
+          : await api.readDoc(id)
+        if ('unchanged' in res && res.unchanged) {
+          lastSyncedRev.current = Math.max(lastSyncedRev.current, res.revision)
+          return false
+        }
+        const latest = res as DocDocument
         const liveDraft = live.current
         if (liveDraft && (latest.revision !== liveDraft.current.revision || latest.updatedAt !== liveDraft.current.updatedAt)) {
+          lastSyncedRev.current = Math.max(lastSyncedRev.current, latest.revision)
           liveDraft.remember(latest)
           liveDraft.reset(latest)
+          attachedImageIds.current.clear()
           setRanges([])
           setImages([])
           setContext(undefined)
@@ -524,13 +554,13 @@ function Workspace({ api, work, onBack, onWork, zh, beforeLeave, renderChat }: P
 
     const write = async (found: LatestWrite, opId: string, current: DocDocument) => {
       if (found.kind === 'applied') {
-        await syncFromStore()
+        await syncFromStore(found.revision)
         return
       }
       if (found.kind === 'proposal') {
         if (found.applied === true) {
           // The host tool already validated and committed this edit atomically in DocStore.
-          await syncFromStore()
+          await syncFromStore(found.revision)
           return
         }
         if ('mode' in found.proposal) {
@@ -669,11 +699,82 @@ function Workspace({ api, work, onBack, onWork, zh, beforeLeave, renderChat }: P
       commit(await api.writeDocBodies(id, opId, current.revision, bodies, true))
     }
 
+    let lastEntriesLen = 0
+    let lastTailSeq: number | undefined
+    let lastTailEntry: unknown
+    const callNames = new Map<string, string>()
+
     const read = () => {
       const current = live.current
       if (!alive || lock.current || current === undefined) return
       const entries = port.window(sessionId)?.entries ?? []
-      if (entries.length > 0) {
+      const tailEntry = entries.length > 0 ? entries[entries.length - 1] : undefined
+      const tailSeq = tailEntry?.event.seq
+      let isReset = entries.length < lastEntriesLen
+      let startIdx = isReset ? 0 : lastEntriesLen
+      if (lastEntriesLen > 0 && entries.length > 0) {
+        if (lastTailSeq !== undefined) {
+          let foundIdx = -1
+          for (let i = entries.length - 1; i >= 0; i--) {
+            if (entries[i]?.event.seq === lastTailSeq) {
+              foundIdx = i
+              break
+            }
+          }
+          if (foundIdx >= 0) {
+            isReset = false
+            startIdx = foundIdx + 1
+          } else {
+            isReset = true
+            startIdx = 0
+          }
+        } else if (lastTailEntry !== undefined) {
+          const foundIdx = entries.lastIndexOf(lastTailEntry as typeof entries[number])
+          if (foundIdx >= 0) {
+            isReset = false
+            startIdx = foundIdx + 1
+          } else {
+            isReset = true
+            startIdx = 0
+          }
+        }
+      }
+      if (isReset) callNames.clear()
+
+      let hasUserOrTurnStart = isReset || lastEntriesLen === 0
+      let hasToolResult = isReset || lastEntriesLen === 0
+      let hasTurnOrMessageEnd = isReset || lastEntriesLen === 0
+
+      if (entries.length === lastEntriesLen && tailSeq === lastTailSeq && tailEntry === lastTailEntry && lastEntriesLen > 0) {
+        // Explicit rescan (e.g. after document settled from dirty -> clean): allow write check only.
+        hasTurnOrMessageEnd = true
+      } else {
+        for (let i = startIdx; i < entries.length; i++) {
+          const ev = entries[i]?.event
+          if (!ev) continue
+          if (ev.sessionId !== undefined && ev.sessionId !== sessionId) continue
+          const type = ev.type
+          if (type === 'tool/call') {
+            const data = ev.data as { callId?: unknown; toolName?: unknown; name?: unknown } | undefined
+            const name = data?.toolName ?? data?.name
+            if (typeof data?.callId === 'string' && typeof name === 'string') callNames.set(data.callId, name)
+          } else if (type === 'user/message' || type === 'turn/start') {
+            hasUserOrTurnStart = true
+          } else if (type === 'tool/result') {
+            hasToolResult = true
+            hasTurnOrMessageEnd = true
+          } else if (type === 'turn/end' || type === 'assistant/message') {
+            hasTurnOrMessageEnd = true
+          }
+        }
+        lastEntriesLen = entries.length
+        lastTailSeq = tailSeq
+        lastTailEntry = tailEntry
+        // Pure streaming text delta: O(1) fast return without rescanning history.
+        if (!hasUserOrTurnStart && !hasToolResult && !hasTurnOrMessageEnd) return
+      }
+
+      if (hasUserOrTurnStart && entries.length > 0) {
         const recovered = recoverSentQuotesFromEntries(entries, sessionId)
         if (recovered.length > 0) {
           setSentQuotes(prev => {
@@ -684,7 +785,7 @@ function Workspace({ api, work, onBack, onWork, zh, beforeLeave, renderChat }: P
           })
         }
       }
-      if (pendingScope.current && !pendingScope.current.consumed) {
+      if (hasUserOrTurnStart && pendingScope.current && !pendingScope.current.consumed) {
         const fresh = newEntriesSince(entries, pendingScope.current.cursor)
         const started = fresh.some(entry => entry.event.type === 'turn/start' || entry.event.type === 'user/message')
         if (started) {
@@ -700,11 +801,12 @@ function Workspace({ api, work, onBack, onWork, zh, beforeLeave, renderChat }: P
               return next
             })
           }
+          attachedImageIds.current.clear()
           setRanges([])
           setImages([])
           setContext(undefined)
         }
-      } else if (pendingScope.current?.consumed && pendingScope.current.recordId) {
+      } else if (hasUserOrTurnStart && pendingScope.current?.consumed && pendingScope.current.recordId) {
         const fresh = newEntriesSince(entries, pendingScope.current.cursor)
         const { messageId, messageText } = extractUserMessageMeta(fresh, 0)
         if (messageText || messageId) {
@@ -720,17 +822,8 @@ function Workspace({ api, work, onBack, onWork, zh, beforeLeave, renderChat }: P
       }
       // Immediately sync live tool commits (e.g. `matrix_studio_edit_pptx` / `matrix_studio_edit_docx` / `matrix_studio_edit_doc`)
       // as soon as their `tool/result` arrives, without waiting for `turn/end`.
-      if (!current.dirty) {
+      if (hasToolResult && !current.dirty) {
         let liveKey: string | undefined
-        const callNames = new Map<string, string>()
-        for (let i = 0; i < entries.length; i++) {
-          const ev = entries[i]?.event
-          if (!ev || ev.type !== 'tool/call') continue
-          if (ev.sessionId !== undefined && ev.sessionId !== sessionId) continue
-          const data = ev.data as { callId?: unknown; toolName?: unknown; name?: unknown } | undefined
-          const name = data?.toolName ?? data?.name
-          if (typeof data?.callId === 'string' && typeof name === 'string') callNames.set(data.callId, name)
-        }
         const isEditToolName = (n: unknown) => n === 'matrix_studio_edit_doc' || n === 'matrix_studio_edit_docx' || n === 'matrix_studio_edit_pptx' || n === '提出文档编辑'
         const metaFrom = (raw: unknown): { applied?: unknown; revision?: unknown; workId?: unknown } | undefined => {
           if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
@@ -771,11 +864,15 @@ function Workspace({ api, work, onBack, onWork, zh, beforeLeave, renderChat }: P
         }
         if (liveKey && !seenWrites.current.has(liveKey)) {
           const keyToRecord = liveKey
+          const revMatch = /^live-applied:(\d+)$/.exec(keyToRecord)
+          const targetRev = revMatch ? Number.parseInt(revMatch[1]!, 10) : undefined
+          if (targetRev !== undefined) lastSyncedRev.current = Math.max(lastSyncedRev.current, targetRev)
           void syncFromStore().then(() => {
             seenWrites.current.add(keyToRecord)
           }).catch(fail)
         }
       }
+      if (!hasTurnOrMessageEnd) return
       const found = latestWrite(entries, sessionId)
       if (found === undefined || seenWrites.current.has(found.key)) return
       // A dirty document means the user is typing: writing under them would move
@@ -838,7 +935,7 @@ function Workspace({ api, work, onBack, onWork, zh, beforeLeave, renderChat }: P
     scanWrites.current = read
     read()
     return () => { alive = false; stop(); scanWrites.current = () => {} }
-  }, [api, fail, id, t, work.sessionId])
+  }, [api, fail, hasDraft, id, mirrorPort, t, work.sessionId])
   /**
    * An answer that arrived while the user was typing was held back, not dropped:
    * once the document stops being dirty it is written. The same scan runs when
@@ -873,7 +970,7 @@ function Workspace({ api, work, onBack, onWork, zh, beforeLeave, renderChat }: P
   </div>
 
   const doc = draft.current
-  const clear = () => { setRanges([]); setImages([]) }
+  const clear = () => { attachedImageIds.current.clear(); setRanges([]); setImages([]) }
   const discard = () => {
     const requestId = patch?.turn.requestId
     if (requestId) void api.cancelDocTurn(id, requestId).catch(() => undefined)
@@ -963,18 +1060,25 @@ function Workspace({ api, work, onBack, onWork, zh, beforeLeave, renderChat }: P
    * model sees the same pixels the composer would send from anywhere else.
    */
   const attachImages = async (chat: ReturnType<typeof chatFor>, pictures: readonly ImageRef[]) => {
-    const files: File[] = []
-    for (const picture of pictures) {
+    const fresh = pictures.filter(p => !attachedImageIds.current.has(p.refId))
+    if (fresh.length === 0) return
+    const loaded = await Promise.all(fresh.map(async picture => {
       const data = inlineImageUrls.current.get(picture.refId)
-        ?? await api.getDocThumbnail(id, picture.assetId).catch(() => '')
+        ?? await cachedDocThumbnail(api, id, picture.assetId)
+      return { picture, data }
+    }))
+    const files: File[] = []
+    for (const { picture, data } of loaded) {
       const match = /^data:(image\/(?:png|jpeg|webp));base64,(.+)$/.exec(data)
       if (!match) continue
       const bytes = Uint8Array.from(atob(match[2]), char => char.charCodeAt(0))
       files.push(new File([bytes], `image-${picture.ordinal}.${match[1] === 'image/png' ? 'png' : match[1].split('/')[1]}`, { type: match[1] }))
+      attachedImageIds.current.add(picture.refId)
     }
     if (files.length) chat.attach(files)
   }
   const clearAllRefs = () => {
+    attachedImageIds.current.clear()
     setRanges([])
     setImages([])
     pendingScope.current = undefined
@@ -986,6 +1090,7 @@ function Workspace({ api, work, onBack, onWork, zh, beforeLeave, renderChat }: P
     setNotice(t('已移除引用，范围回到全文', 'References cleared. Scope reset to the entire document.'))
   }
   const removeRef = async (key: string) => {
+    attachedImageIds.current.delete(key)
     const next = { ranges: ranges.filter(item => item.rangeId !== key), images: images.filter(item => item.refId !== key) }
     setRanges(next.ranges)
     setImages(next.images)
@@ -1026,12 +1131,13 @@ function Workspace({ api, work, onBack, onWork, zh, beforeLeave, renderChat }: P
     }
     try {
       const captured = draft.current
-      const saved = await flush()
+      const saved = draft.dirty ? await flush() : captured
+      const sameSnapshot = captured === saved
       const revision = (blockId: string) => {
         const before = captured.blocks.find(b => b.id === blockId)
-        const after = saved.blocks.find(b => b.id === blockId)
-        if (!before || !after || captured.epoch !== saved.epoch ||
-          JSON.stringify(validateBody(before)) !== JSON.stringify(validateBody(after))) throw Error('stale')
+        const after = sameSnapshot ? before : saved.blocks.find(b => b.id === blockId)
+        if (!before || !after || captured.epoch !== saved.epoch) throw Error('stale')
+        if (!sameSnapshot && JSON.stringify(validateBody(before)) !== JSON.stringify(validateBody(after))) throw Error('stale')
         return after.revision
       }
       const attached = added.map(a => {
@@ -1633,7 +1739,7 @@ function Workspace({ api, work, onBack, onWork, zh, beforeLeave, renderChat }: P
         )}
         <div className="ms-doc-paper-pane" style={{ display: pane === 'read' ? 'flex' : 'none' }}>
           <DocReader ref={reader} api={api} doc={doc} title={work.title} zh={zh} zoom={view.zoom}
-            pickMode={pane === 'read' ? pickMode : false} onPickModeChange={setPickMode} onLayoutIssue={setLayoutIssues}
+            pickMode={pane === 'read' ? pickMode : false} onPickModeChange={setPickMode} onLayoutIssue={updateLayoutIssues}
             ranges={refs?.ranges ?? ranges} images={refs?.images ?? images} onAppend={append}
             onManualEdit={doc.rawHtml === undefined ? editSelectionText : undefined} />
         </div>

@@ -140,4 +140,51 @@ describe('DocReader flicker-free in-place updates', () => {
     // scrollY compensated by +120px (500 + 120 = 620) so b2 remains at viewport top=40.
     expect(scrollToSpy).toHaveBeenCalledWith(0, 620)
   })
+
+  it('keeps the reader scrolled after a quoted sentence is restyled in place', async () => {
+    const host = document.createElement('div')
+    document.body.append(host)
+    const root = createRoot(host)
+    try {
+      const doc1 = makeDoc('w-jump', 1, '<h1>标题</h1><p>第一段</p><p style="color:#2563eb">会员活动：转付费率 6.0% → 9.1%<br>新手改版：D1激活率 28.1% → 35.5%</p>')
+      await act(async () => {
+        root.render(<DocReader api={stubApi} doc={doc1} title="指标" zh={true} />)
+      })
+      await vi.waitFor(() => expect(host.querySelector('iframe.ms-doc-reader-frame')).not.toBeNull())
+      const iframe = host.querySelector<HTMLIFrameElement>('iframe.ms-doc-reader-frame')!
+      const initialSrcDoc = iframe.getAttribute('srcdoc') ?? ''
+      const idoc = iframe.contentDocument!
+      if (!idoc.querySelector('.doc-shell')) {
+        idoc.open(); idoc.write(initialSrcDoc); idoc.close()
+      }
+      const win = idoc.defaultView!
+      let y = 640
+      Object.defineProperty(win, 'scrollX', { get: () => 0, configurable: true })
+      Object.defineProperty(win, 'scrollY', { get: () => y, configurable: true })
+      win.scrollTo = ((...args: unknown[]) => {
+        const next = typeof args[0] === 'object' && args[0] !== null && 'top' in (args[0] as { top?: number })
+          ? Number((args[0] as { top?: number }).top)
+          : Number(args[1])
+        if (Number.isFinite(next)) y = next
+      }) as typeof win.scrollTo
+
+      const edited = doc1.blocks.map(block => {
+        if (block.kind !== 'html' || !block.html.includes('会员活动')) return block
+        return { ...block, revision: 2, html: block.html.replace('会员活动', '<span style="color:#000000">会员活动</span>') }
+      })
+      await act(async () => {
+        root.render(<DocReader api={stubApi} doc={{ ...doc1, revision: 2, blocks: edited }} title="指标" zh={true} />)
+      })
+      await vi.waitFor(() => {
+        expect(idoc.querySelector('.doc-content')?.innerHTML).toContain('color:#000000')
+      })
+      expect(host.querySelector('[data-reader="loading"]')).toBeNull()
+      expect(iframe.getAttribute('srcdoc')).toBe(initialSrcDoc)
+      expect(idoc.querySelector('.doc-content')?.textContent).toContain('新手改版：D1激活率 28.1% → 35.5%')
+      expect(y).toBeGreaterThan(100)
+    } finally {
+      act(() => root.unmount())
+      host.remove()
+    }
+  })
 })

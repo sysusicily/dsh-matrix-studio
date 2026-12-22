@@ -228,6 +228,7 @@ export async function projectDocx(bytes: Uint8Array, options: ProjectDocxOptions
   const updatedAt = options.updatedAt ?? new Date().toISOString()
 
   const rawBlocks: Array<{ id: string; body: Body }> = []
+  const registeredByTarget = new Map<string, string>()
   let tableIdx = 0
 
   for (let child = body.firstChild; child; child = child.nextSibling) {
@@ -298,9 +299,13 @@ export async function projectDocx(bytes: Uint8Array, options: ProjectDocxOptions
       if (imgBytes && mime) {
         const docPr = el.getElementsByTagNameNS(WP_NS, 'docPr')[0]
         const alt = docPr?.getAttribute('descr') || docPr?.getAttribute('name') || 'Word 图片'
-        const assetId = options.registerImage
-          ? await options.registerImage(imgBytes, mime)
-          : createHash('sha256').update(imgBytes).digest('hex')
+        let assetId = registeredByTarget.get(rel!.target)
+        if (!assetId) {
+          assetId = options.registerImage
+            ? await options.registerImage(imgBytes, mime)
+            : createHash('sha256').update(imgBytes).digest('hex')
+          registeredByTarget.set(rel!.target, assetId)
+        }
         rawBlocks.push({
           id: paraId,
           body: { kind: 'image', assetId, alt, caption: { id: `${paraId}-cap`, runs: [] } },

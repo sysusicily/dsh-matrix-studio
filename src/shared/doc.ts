@@ -152,8 +152,10 @@ export type DocEdit = {
   changes: Array<{ blockId: string; baseRevision: number; body: Body }>
 }
 export type CommitResult =
-  | { status: 'accepted' | 'unchanged'; revision: number; blocks: DocBlock[]; document: DocDocument }
+  | { status: 'accepted' | 'unchanged'; revision: number; document: DocDocument; blocks?: DocBlock[] }
   | { status: 'stale' | 'missing' | 'invalid' | 'too-large' | 'io-error'; ids: string[] }
+
+export type ConditionalDocResult = DocDocument | { unchanged: true; revision: number }
 
 /** The one tool name the model calls to write into an HTML document (ASCII identifier for LLM API). */
 export const DOC_TOOL_NAME = 'matrix_studio_edit_doc'
@@ -686,7 +688,9 @@ function targetKindLabel(item: FrozenTarget, block: DocBlock | undefined): strin
   if (a.table) return `table-${a.table.scope}`
   if (a.domPath) return 'element'
   if (block?.kind === 'table' && a.leafId === block.id) return 'table'
-  if (block?.kind === 'html' && (a.html !== undefined || a.leafId === block.id)) return 'element'
+  // HTML text selections also stamp leafId === blockId. Only a picked element
+  // carries the original fragment in `html`.
+  if (block?.kind === 'html' && a.html !== undefined) return 'element'
   return 'text'
 }
 
@@ -779,15 +783,21 @@ export function docContextText(
             return { target: item.target, text: '<替换后的纯文本（保留原 Run 样式）>' }
           }),
         })
-        const isStyleIntent = typeof userPrompt === 'string' && /(?:标黄|标红|标绿|标蓝|高亮|底纹|背景|着色|加粗|斜体|下划线|颜色|对齐|居中|字号|highlight|background|yellow|color|bold)/i.test(userPrompt)
-        const styleExample = JSON.stringify({ mode: 'style', target: 1, background: 'yellow' })
+        const isStyleIntent = typeof userPrompt === 'string' && /(?:标黄|标红|标绿|标蓝|标黑|标白|高亮|底纹|背景|着色|加粗|斜体|下划线|颜色|字体|对齐|居中|字号|highlight|background|yellow|color|bold)/i.test(userPrompt)
+        const styleExample = JSON.stringify(
+          typeof userPrompt === 'string' && /标黑|黑色/.test(userPrompt)
+            ? { mode: 'style', target: 1, color: '黑色' }
+            : typeof userPrompt === 'string' && /标蓝|蓝色|字体/.test(userPrompt)
+              ? { mode: 'style', target: 1, color: '蓝色' }
+              : { mode: 'style', target: 1, background: 'yellow' },
+        )
         lines.push(
           isStyleIntent
-            ? `【要求】右侧画布显示的是矩阵工坊内部管理的原生 PPT (.pptx) 演示文稿（并非工作区 artifacts/ 下的文件）。用户要求调整选中目标的样式/底纹，请**直接调用「${pptxTool}」**：${styleExample}（支持 background/highlight/color/bold/italic/underline/align/fontSize，无需重写文字）。`
+            ? `【要求】右侧画布显示的是矩阵工坊内部管理的原生 PPT (.pptx) 演示文稿（并非工作区 artifacts/ 下的文件）。用户要求调整选中目标的样式/底纹，请**直接调用「${pptxTool}」**：${styleExample}（支持 background/highlight/color/bold/italic/underline/align/fontSize，无需重写文字）。mode="style" 只作用于该 target 引用的文字，不要改同一段里未引用的句子。`
             : `【要求】右侧画布显示的是矩阵工坊内部管理的原生 PPT (.pptx) 演示文稿（并非工作区 artifacts/ 下的文件）。请直接调用「${pptxTool}」按 target 序号精准局部修改：${repShape}。`,
           isStyleIntent
             ? `【局部文字修改】若同时需要改写选中文字或单元格内容，使用 mode="replace"：${repShape}。`
-            : `【样式与表格高亮】修改文本或表格整行/整列/单元格背景底纹（如标黄）、对齐、加粗、文字颜色、字号等，直接调用 mode="style"（例如 ${styleExample}）。`,
+            : `【样式与表格高亮】修改文本或表格整行/整列/单元格背景底纹（如标黄）、对齐、加粗、文字颜色、字号等，直接调用 mode="style"（例如 ${styleExample}）。只改引用范围内的文字。`,
           '【更多模式】也支持 add_slide / duplicate_slide / delete_slide / reorder_slides / update_slide（背景与备注）。',
           '【严禁绕过工具】禁止使用 bash、python-pptx、Node 脚本修改磁盘文件，禁止在工作区另存新的 .pptx 文件或调用 present 发送文件卡片！所有修改必须且只能通过「' + pptxTool + '」完成；调用成功后右侧工作台会自动刷新，最后只需用一两句话总结修改之处即可。',
         )
@@ -876,15 +886,21 @@ export function docContextText(
             return { target: item.target, text: '<替换后的纯文本（保留原 Run 样式）>' }
           }),
         })
-        const isStyleIntent = typeof userPrompt === 'string' && /(?:标黄|标红|标绿|标蓝|高亮|底纹|背景|着色|加粗|斜体|下划线|颜色|对齐|居中|字号|highlight|background|yellow|color|bold)/i.test(userPrompt)
-        const styleExample = JSON.stringify({ mode: 'style', target: 1, background: 'yellow' })
+        const isStyleIntent = typeof userPrompt === 'string' && /(?:标黄|标红|标绿|标蓝|标黑|标白|高亮|底纹|背景|着色|加粗|斜体|下划线|颜色|字体|对齐|居中|字号|highlight|background|yellow|color|bold)/i.test(userPrompt)
+        const styleExample = JSON.stringify(
+          typeof userPrompt === 'string' && /标黑|黑色/.test(userPrompt)
+            ? { mode: 'style', target: 1, color: '黑色' }
+            : typeof userPrompt === 'string' && /标蓝|蓝色|字体/.test(userPrompt)
+              ? { mode: 'style', target: 1, color: '蓝色' }
+              : { mode: 'style', target: 1, background: 'yellow' },
+        )
         lines.push(
           isStyleIntent
-            ? `【要求】右侧画布显示的是矩阵工坊内部管理的原生 Word (.docx) 文档（并非工作区 artifacts/ 下的文件）。用户要求调整选中目标的样式/底纹，请**直接调用「${docxTool}」**：${styleExample}（支持 background/highlight/color/bold/italic/underline/align/fontSize，无需重写文字）。`
+            ? `【要求】右侧画布显示的是矩阵工坊内部管理的原生 Word (.docx) 文档（并非工作区 artifacts/ 下的文件）。用户要求调整选中目标的样式/底纹，请**直接调用「${docxTool}」**：${styleExample}（支持 background/highlight/color/bold/italic/underline/align/fontSize，无需重写文字）。mode="style" 只作用于该 target 引用的文字，不要改同一段里未引用的句子。`
             : `【要求】右侧画布显示的是矩阵工坊内部管理的原生 Word (.docx) 文档（并非工作区 artifacts/ 下的文件）。请直接调用「${docxTool}」按 target 序号精准局部修改：${repShape}。`,
           isStyleIntent
             ? `【局部文字修改】若同时需要改写选中文字或单元格内容，使用 mode="replace"：${repShape}。`
-            : `【样式与表格高亮】修改段落或表格整行/整列/单元格背景底纹（如标黄）、对齐、加粗、文字颜色等，直接调用 mode="style"（例如 ${styleExample}），无需重写文字。`,
+            : `【样式与表格高亮】修改段落或表格整行/整列/单元格背景底纹（如标黄）、对齐、加粗、文字颜色等，直接调用 mode="style"（例如 ${styleExample}），无需重写文字。只改引用范围内的文字。`,
           '【更多模式】也支持 mode="insert"（在 target 前/后插入 blocks）、mode="delete"（删除 targets）。',
           '【严禁绕过工具】禁止使用 bash、Python、Node 脚本修改磁盘文件，禁止在工作区另存新的 .docx 文件或调用 present 发送文件卡片！修改磁盘文件不会同步到右侧画布；所有修改必须且只能通过「' + docxTool + '」完成，调用成功后右侧工作台会自动刷新，最后只需用一两句话总结修改之处即可。',
         )
@@ -1017,9 +1033,11 @@ export function docContextText(
         const block = doc.blocks.find(b => b.id === a.blockId)
         const type = targetKindLabel(item, block)
         const parentShell = a.domPath ? parentShellSummary(block) : undefined
-        const sourceHtml = (a.domPath !== undefined || a.table !== undefined) && a.html !== undefined
-          ? a.html.slice(0, 16000)
-          : (block ? blockSourceHtml(block).slice(0, 16000) : '')
+        const sourceHtml = type === 'text'
+          ? undefined
+          : (a.domPath !== undefined || a.table !== undefined) && a.html !== undefined
+            ? a.html.slice(0, 16000)
+            : (block ? blockSourceHtml(block).slice(0, 16000) : '')
         return JSON.stringify({
           target: item.target,
           type,
@@ -1027,7 +1045,7 @@ export function docContextText(
           ...(parentShell ? { parent: parentShell } : {}),
           ...(a.table ? { table: a.table } : {}),
           quote: a.quote.slice(0, 400),
-          html: sourceHtml,
+          ...(sourceHtml !== undefined ? { html: sourceHtml } : {}),
         })
       })
       lines.push('【被引用目标明细 · 仅修改下列 target，非调整区严禁改动】', targetDetails.join('\n'))
@@ -1050,6 +1068,7 @@ export function docContextText(
       lines.push('【格式】不要在回复里粘贴 HTML 全文，用一两句话说明改了什么即可。')
     } else {
       lines.push('【精准局部改写】默认使用 mode="replace" 按 target 序号精准替换目标区域，无需抄写 blockId/requestId/版本号；非调整区由系统物理锁定，绝不会被误改或丢失。')
+      lines.push('【文字选区】type="text" 时只改 quote 对应的那一句/那一段文字。改颜色、高亮、加粗时，html 只提交该选区的行内片段（如 <span style="color:#000">原句</span>），不要重写整段或整块。')
       if (hasTableCol) {
         lines.push('【表格列改写】表格整列目标请传 cells 数组（与该列原有单元格数量严格一致），逐行替换该列单元格内容。')
       }

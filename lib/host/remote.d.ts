@@ -82,7 +82,10 @@ export declare class StudioRemote extends TypertRemoteService {
         pdfBase64?: string;
         missingFonts?: string[];
     }>;
-    readDoc(workId: string): Promise<DocDocument>;
+    readDoc(workId: string, knownRevision: number): Promise<DocDocument | {
+        unchanged: true;
+        revision: number;
+    }>;
     saveDocBlocks(workId: string, edit: DocEdit): Promise<CommitResult>;
     saveDocStructure(workId: string, opId: string, epoch: number, baseDocRevision: number, blocks: DocBlock[]): Promise<CommitResult>;
     prepareDocTurn(turn: TurnContext): Promise<{

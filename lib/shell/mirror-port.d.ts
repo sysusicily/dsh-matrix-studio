@@ -42,6 +42,9 @@ export interface SessionBindingLike {
 /** The slice of `ctx.sessions` the mirror uses. */
 export interface SessionsLike {
     binding?(sessionId: string): SessionBindingLike | undefined;
+    retainInfo?(sessionId: string): {
+        subscribe(listener: () => void): () => void;
+    } | undefined;
     using?<T>(target: string, options: {
         source: string;
     }, operation: (reference: {

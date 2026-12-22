@@ -66,7 +66,10 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
             pdfBase64?: string;
             missingFonts?: string[];
         }>>;
-        'studio/readDoc'(workId: string, signal?: AbortSignal): Promise<RemoteResult<DocDocument>>;
+        'studio/readDoc'(workId: string, knownRevision: number, signal?: AbortSignal): Promise<RemoteResult<DocDocument | {
+            unchanged: true;
+            revision: number;
+        }>>;
         'studio/saveDocBlocks'(workId: string, edit: DocEdit, signal?: AbortSignal): Promise<RemoteResult<CommitResult>>;
         'studio/saveDocStructure'(workId: string, opId: string, epoch: number, baseDocRevision: number, blocks: DocBlock[], signal?: AbortSignal): Promise<RemoteResult<CommitResult>>;
         'studio/prepareDocTurn'(turn: TurnContext, signal?: AbortSignal): Promise<RemoteResult<{
