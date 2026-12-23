@@ -87,29 +87,31 @@
 #### 方式 A：通过图形界面安装（推荐）
 
 1. 在 DeepSeek Harness 左侧栏点击 **插件** → 右上角 **添加插件**。
-2. 输入本仓库地址：
+2. 输入最新 Release 打包产物的 `.tgz` 直链（**无需本机安装 Git**，Windows / macOS 通用）：
    ```text
-   https://github.com/sysusicily/dsh-matrix-studio
+   https://github.com/sysusicily/dsh-matrix-studio/releases/latest/download/dsh-matrix-studio.tgz
    ```
 3. 点击 **安装**，等待下载与装载完成。
 4. 安装成功后，左侧栏会出现 **矩阵工坊** 入口，点击即可打开中栏工作台。
 
-> 安装源保持默认的 **npm 官方源** 即可。GitHub 地址与 `.tgz` 直链由本机直接访问 GitHub；如遇 GitHub 网络不通，可直接输入包名 `dsh-matrix-studio`。
+> - 安装源保持默认的 **npm 官方源** 即可，`.tgz` 直链由本机直接访问 GitHub 下载。
+> - 如需离线安装或直链下载较慢，也可前往 [GitHub Releases](https://github.com/sysusicily/dsh-matrix-studio/releases/latest) 下载 `.tgz` 安装包到本地，在 **添加插件** 中填写本地文件路径安装。
+> - 如果本机已安装 Git（且在系统 `PATH` 中），也可以直接输入仓库地址 `https://github.com/sysusicily/dsh-matrix-studio` 安装；未装 Git 的 Windows 机器使用仓库地址会触发 `ERR_PNPM_GIT_RESOLVE_FAILED`，请改用上面的 `.tgz` 直链或本地 `.tgz` 文件。
 
 #### 方式 B：通过命令行安装
 
 已安装全局 `dsh` 时（Web 默认 profile 为 `web`，Desktop 固定为 `desktop`；安装 Desktop 插件前请先完全退出桌面端）：
 
 ```bash
-# 从 npm 安装
-dsh plugin --profile <profile> add dsh-matrix-studio
+# 从最新 GitHub Release 直链安装（推荐，无需本机安装 Git）
+dsh plugin --profile <profile> add https://github.com/sysusicily/dsh-matrix-studio/releases/latest/download/dsh-matrix-studio.tgz
 
-# 从 GitHub 仓库安装
-dsh plugin --profile <profile> add github:sysusicily/dsh-matrix-studio
-
-# 从本地源码目录或打包产物安装
+# 从本地打包产物或源码目录安装
+dsh plugin --profile <profile> add ./dsh-matrix-studio.tgz
 dsh plugin --profile <profile> add /path/to/dsh-matrix-studio
-dsh plugin --profile <profile> add ./dsh-matrix-studio-<version>.tgz
+
+# 从 GitHub 仓库安装（需本机已安装 Git）
+dsh plugin --profile <profile> add github:sysusicily/dsh-matrix-studio
 ```
 
 如在宿主源码仓库内运行（无全局 `dsh`）：
@@ -137,32 +139,6 @@ $DSH_HOME/profiles/<profile>/dsh-matrix-studio/
 如需彻底清除所有作品与配置，请手动删除该目录。
 
 > **安全提示**：DeepSeek Harness 插件在本地以当前用户权限运行，安装任何第三方插件前请确认代码来源可信。
-
-## 项目架构
-
-```text
-dsh-matrix-studio/
-├── modules.config.ts           # 一级目录入口开关（与 src/shell/modules.config.ts 保持同步）
-├── src/
-│   ├── shared/                 # 跨端共享的数据模型与纯函数
-│   ├── modules/                # 领域登记与渠道适配
-│   │   ├── office/             # 工作台：HTML / Word / PPT
-│   │   ├── media/              # 自媒体：公众号、小红书
-│   │   ├── stock/              # 股票
-│   │   ├── commerce/           # 电商
-│   │   └── index.ts
-│   ├── host/                   # 宿主：存储、工具、版本、素材
-│   │   ├── docx/               # Word 读写
-│   │   └── pptx/               # PPT 读写
-│   └── shell/                  # 前端界面
-├── locale/                     # 文案
-├── tests/                      # 测试
-├── lib/                        # 编译产物
-├── scripts/                    # 构建核对与投稿脚本
-└── docs/                       # 本地设计文档（不随仓库提交）
-```
-
-模块扩展规范见 [AGENT.md](AGENT.md)。
 
 ## 本地开发与构建
 

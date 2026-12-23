@@ -87,29 +87,31 @@ On first launch, follow the guide to set a DeepSeek API key (you can also fill i
 #### Option A: Install from the UI (recommended)
 
 1. In the DeepSeek Harness left sidebar, open **Plugins**, then **Add plugin** at the top right.
-2. Enter this repository:
+2. Enter the direct `.tgz` link to the latest GitHub Release (**no local Git required**, works out of the box on Windows and macOS):
    ```text
-   https://github.com/sysusicily/dsh-matrix-studio
+   https://github.com/sysusicily/dsh-matrix-studio/releases/latest/download/dsh-matrix-studio.tgz
    ```
 3. Click **Install** and wait for the download and load to finish.
 4. After it succeeds, **Matrix Studio** appears in the left sidebar. Open it to use the center-column workbench.
 
-> Leave the install source on the default **official npm registry**. GitHub URLs and direct `.tgz` links are fetched from this machine. If GitHub is unreachable, enter the package name `dsh-matrix-studio` instead.
+> - Leave the install source on the default **official npm registry**; the direct `.tgz` link is fetched from GitHub by this machine.
+> - For offline installation or slow GitHub downloads, download the `.tgz` package from [GitHub Releases](https://github.com/sysusicily/dsh-matrix-studio/releases/latest) and enter the local file path in **Add plugin**.
+> - If Git is installed and on your system `PATH`, you can also install from the repository URL `https://github.com/sysusicily/dsh-matrix-studio`. On Windows machines without Git, repository URLs fail with `ERR_PNPM_GIT_RESOLVE_FAILED` — use the `.tgz` link or local `.tgz` file above instead.
 
 #### Option B: Install from the command line
 
 With a global `dsh` installed (the Web profile defaults to `web`; Desktop is fixed as `desktop`. Quit the desktop app completely before installing a Desktop plugin):
 
 ```bash
-# From npm
-dsh plugin --profile <profile> add dsh-matrix-studio
+# From the latest GitHub Release direct link (recommended, no Git required)
+dsh plugin --profile <profile> add https://github.com/sysusicily/dsh-matrix-studio/releases/latest/download/dsh-matrix-studio.tgz
 
-# From the GitHub repository
-dsh plugin --profile <profile> add github:sysusicily/dsh-matrix-studio
-
-# From a local source tree or a packed tarball
+# From a local tarball or source tree
+dsh plugin --profile <profile> add ./dsh-matrix-studio.tgz
 dsh plugin --profile <profile> add /path/to/dsh-matrix-studio
-dsh plugin --profile <profile> add ./dsh-matrix-studio-<version>.tgz
+
+# From the GitHub repository (requires local Git)
+dsh plugin --profile <profile> add github:sysusicily/dsh-matrix-studio
 ```
 
 From inside the host source tree (no global `dsh`):
@@ -137,32 +139,6 @@ $DSH_HOME/profiles/<profile>/dsh-matrix-studio/
 To remove every work and setting, delete that directory yourself.
 
 > **Security.** DeepSeek Harness plugins run locally with the current user's permissions. Confirm you trust the source before installing any third-party plugin.
-
-## Architecture
-
-```text
-dsh-matrix-studio/
-├── modules.config.ts           # Level-1 catalog switches (keep in sync with src/shell/modules.config.ts)
-├── src/
-│   ├── shared/                 # Shared models and pure functions
-│   ├── modules/                # Domain registration and channel adapters
-│   │   ├── office/             # Workbench: HTML / Word / PPT
-│   │   ├── media/              # Self-media: WeChat, Xiaohongshu
-│   │   ├── stock/              # Stocks
-│   │   ├── commerce/           # Commerce
-│   │   └── index.ts
-│   ├── host/                   # Host: storage, tools, versions, materials
-│   │   ├── docx/               # Word read/write
-│   │   └── pptx/               # PPT read/write
-│   └── shell/                  # UI
-├── locale/                     # Copy
-├── tests/                      # Tests
-├── lib/                        # Build output
-├── scripts/                    # Build checks and market submission
-└── docs/                       # Local design notes (not committed)
-```
-
-See [AGENT.md](AGENT.md) for how to add a module. That document is in Chinese.
 
 ## Local development
 
