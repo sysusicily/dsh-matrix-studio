@@ -30,9 +30,9 @@
   ],
   "packageManager": "pnpm@11.28.5",
   "engines": {
-    "node": "^24.22.3 || >=26.13.1",
+    "node": ">=24.22.3",
     "pnpm": ">=11",
-    "dsh": ">=0.2.2-rc.5 <0.3.0"
+    "dsh": ">=0.2.2-rc.5"
   },
   "dsh": {
     "bundle": {
@@ -58,13 +58,13 @@
     "e2e:office": "playwright test --config playwright.config.ts"
   },
   "peerDependencies": {
-    "@deepseek-ai/cordis": ">=4.1.0 <4.2.0 || >=4.2.0-alpha.1 <4.3.0",
-    "@deepseek-ai/dsh-api-gateway": ">=0.2.2-rc.5 <0.2.3 || >=0.2.3-alpha.0 <0.3.0",
-    "@deepseek-ai/dsh-client-locale": ">=0.2.2-rc.5 <0.2.3 || >=0.2.3-alpha.0 <0.3.0",
-    "@deepseek-ai/dsh-client-ui-renderer": ">=0.2.2-rc.5 <0.2.3 || >=0.2.3-alpha.0 <0.3.0",
-    "@deepseek-ai/dsh-client-ui-slots": ">=0.2.2-rc.5 <0.2.3 || >=0.2.3-alpha.0 <0.3.0",
-    "@deepseek-ai/dsh-typert-protocol": ">=0.2.2-rc.5 <0.2.3 || >=0.2.3-alpha.0 <0.3.0",
-    "react": "^18.2.0"
+    "@deepseek-ai/cordis": "*",
+    "@deepseek-ai/dsh-api-gateway": "*",
+    "@deepseek-ai/dsh-client-locale": "*",
+    "@deepseek-ai/dsh-client-ui-renderer": "*",
+    "@deepseek-ai/dsh-client-ui-slots": "*",
+    "@deepseek-ai/dsh-typert-protocol": "*",
+    "react": "*"
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "4.2.0-alpha.1",

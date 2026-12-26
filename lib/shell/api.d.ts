@@ -31,6 +31,11 @@ export interface StudioApi {
         work: Work;
         document: DocDocument;
     }>;
+    /** Save a local Markdown file (`.md` / `.markdown`) as a new Markdown document bound to a new conversation. */
+    importMarkdownWork?(opId: string, title: string, markdown: string, sessionId?: string): Promise<{
+        work: Work;
+        document: DocDocument;
+    }>;
     /** Import a local `.docx` (or `.doc` upgraded via host `officeKit`) as a new Word document work. */
     importDocxWork?(opId: string, title: string, base64: string, ext: string, sessionId?: string): Promise<{
         work: Work;

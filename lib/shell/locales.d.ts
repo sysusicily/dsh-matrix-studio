@@ -154,6 +154,8 @@ export declare const zh: {
     readonly docFormat: '文档格式';
     readonly docHtml: 'HTML';
     readonly docHtmlHint: '可直接编辑、导出';
+    readonly docMarkdown: 'Markdown（.md）';
+    readonly docMarkdownHint: '轻量写作、所见即所得、导出 .md';
     readonly docWord: 'Word（.docx）';
     readonly docWordHint: '原生 Word 读写、无损导出';
     readonly docPpt: 'PPT（.pptx）';
@@ -162,6 +164,7 @@ export declare const zh: {
     readonly pptFormatSoon: '后续开放 · 演示文稿';
     readonly docFormatFailed: '无法获取可用的文档格式。';
     readonly docCreate: '创建 HTML';
+    readonly docCreateMarkdown: '创建 Markdown';
     readonly docCreateWord: '创建 Word';
     readonly docCreatePpt: '创建 PPT';
     readonly docCreating: '正在创建…';
@@ -170,11 +173,14 @@ export declare const zh: {
     readonly docOpenSource: '文档来源';
     readonly docOpenFile: '本地 HTML';
     readonly docOpenFileHint: '本机上的 .html / .htm';
+    readonly docOpenMarkdown: '本地 Markdown';
+    readonly docOpenMarkdownHint: '本机上的 .md / .markdown';
     readonly docOpenWord: '本地 Word';
     readonly docOpenWordHint: '本机上的 .docx（支持 .doc 升格）';
     readonly docOpenPpt: '本地 PPT';
     readonly docOpenPptHint: '本机上的 .pptx（支持 .ppt 升格）';
     readonly docOpenChoose: '选择 HTML 文件';
+    readonly docOpenMarkdownChoose: '选择 Markdown 文件（.md / .markdown）';
     readonly docOpenWordChoose: '选择 Word 文件（.docx / .doc）';
     readonly docOpenPptChoose: '选择 PPT 文件（.pptx / .ppt）';
     readonly docOpenDrop: '点击，或把文件拖到这里';
@@ -189,8 +195,10 @@ export declare const zh: {
     readonly docOpenWordTooLarge: '这份 Word 文档超过 20MB，没有打开。';
     readonly docOpenPptTooLarge: '这份 PPT 演示文稿超过 20MB，没有打开。';
     readonly docOpenEmpty: '这份 HTML 没有可写入的正文。';
+    readonly docOpenMarkdownEmpty: '这份 Markdown 没有可写入的正文。';
     readonly docOpenNetwork: '链接没有打开，请稍后重试。';
     readonly docOpenNotHtml: '这个地址不是一份 HTML 页面。';
+    readonly docOpenNotMarkdown: '这不是一份有效的 Markdown（.md）文件。';
     readonly docOpenNotDocx: '这不是一份有效的 Word（.docx）文件。';
     readonly docOpenNotPptx: '这不是一份有效的 PPT（.pptx）演示文稿。';
     readonly docOpenDocRequiresKit: '当前环境未启用旧版 .doc 转换引擎，请先另存为 .docx 后再打开。';

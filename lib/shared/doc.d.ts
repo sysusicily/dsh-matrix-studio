@@ -1,4 +1,4 @@
-export type DocFormat = 'html' | 'docx' | 'pptx';
+export type DocFormat = 'html' | 'markdown' | 'docx' | 'pptx';
 export type DocAuthor = 'human' | 'agent' | 'import';
 export type OoxmlOpaqueKind = 'chart' | 'math' | 'smartart' | 'drawing' | 'sdt' | 'other';
 export type Mark = {

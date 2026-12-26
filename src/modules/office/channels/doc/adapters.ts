@@ -16,10 +16,11 @@ export interface DocFormatAdapter extends FormatInfo {
 }
 
 const html = { id: 'html', available: true, disabledReasonKey: '' } as const
+const markdown = { id: 'markdown', available: true, disabledReasonKey: '' } as const
 const docx = { id: 'docx', available: true, disabledReasonKey: '' } as const
 const pptx = { id: 'pptx', available: true, disabledReasonKey: '' } as const
 
-export const docFormats: FormatInfo[] = [html, docx, pptx]
+export const docFormats: FormatInfo[] = [html, markdown, docx, pptx]
   .map(({ id, available, disabledReasonKey }) => ({ id, available, disabledReasonKey }))
 
 export function docAdapters(store: Omit<DocFormatAdapter, keyof FormatInfo>): Record<DocFormat, DocFormatAdapter> {
@@ -32,6 +33,7 @@ export function docAdapters(store: Omit<DocFormatAdapter, keyof FormatInfo>): Re
   })
   return {
     html: bind(html),
+    markdown: bind(markdown),
     docx: bind(docx),
     pptx: bind(pptx),
   }

@@ -1,6 +1,7 @@
 import { type Body, type CommitResult, type DocAsset, type DocBlock, type DocDocument, type DocEdit, type DocFormat, type DocVersion, type Proposal, type TurnContext } from '../shared/doc.js';
 import { type DocxProposal } from '../shared/docx-proposal.js';
 import { type PptxProposal } from '../shared/pptx-proposal.js';
+import { type MarkdownProposal } from '../shared/markdown-proposal.js';
 import { type Work, type WorkFileError } from '../shared/work.js';
 export declare class DocStore {
     private readonly worksDir;
@@ -45,6 +46,7 @@ export declare class DocStore {
     private publish;
     private snapshot;
     private project;
+    private projectMarkdown;
     private append;
     listDocFormats(): Promise<{
         id: DocFormat;
@@ -68,6 +70,14 @@ export declare class DocStore {
      * canonical `.docx` bytes alongside its projected block index.
      */
     importDocxWork(opId: string, title: string, rawBytes: Uint8Array, sessionId?: string): Promise<{
+        work: Work;
+        document: DocDocument;
+    }>;
+    /**
+     * Save an imported Markdown file as a new Markdown document.
+     * The same `opId` retries the same work.
+     */
+    importMarkdownWork(opId: string, title: string, markdown: string, sessionId?: string): Promise<{
         work: Work;
         document: DocDocument;
     }>;
@@ -190,6 +200,18 @@ export declare class DocStore {
      * non-adjusted region view preservation in one transaction (`author: 'agent'`).
      */
     applyToolEdit(input: Proposal, sessionId?: string): Promise<{
+        ok: true;
+        workId: string;
+        revision: number;
+    } | {
+        ok: false;
+        reason: string;
+        code: string;
+    }>;
+    /**
+     * Execute a `matrix_studio_edit_markdown` tool call directly inside `DocStore`.
+     */
+    applyMarkdownToolEdit(input: MarkdownProposal, sessionId?: string): Promise<{
         ok: true;
         workId: string;
         revision: number;

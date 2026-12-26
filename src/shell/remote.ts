@@ -38,6 +38,7 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
     'studio/createDocWork'(opId: string, format: DocFormat, title: string, sessionId: string, signal?: AbortSignal): Promise<RemoteResult<{ work: Work; document: DocDocument }>>
     'studio/fetchDocHtml'(url: string, signal?: AbortSignal): Promise<RemoteResult<{ html: string; title: string }>>
     'studio/importDocWork'(opId: string, title: string, html: string, sessionId: string, signal?: AbortSignal): Promise<RemoteResult<{ work: Work; document: DocDocument }>>
+    'studio/importMarkdownWork'(opId: string, title: string, markdown: string, sessionId: string, signal?: AbortSignal): Promise<RemoteResult<{ work: Work; document: DocDocument }>>
     'studio/uploadDocFileChunk'(handle: string, chunk: string, signal?: AbortSignal): Promise<RemoteResult<string>>
     'studio/importDocxWork'(opId: string, title: string, uploadHandle: string, ext: string, sessionId: string, signal?: AbortSignal): Promise<RemoteResult<{ work: Work; document: DocDocument }>>
     'studio/renderDocxPdf'(workId: string, revision: number, signal?: AbortSignal): Promise<RemoteResult<{ available: boolean; pdfBase64?: string; missingFonts?: string[] }>>
@@ -313,6 +314,20 @@ export const studioRemote: TypertRemoteContribution = {
       { name: 'opId', wire: 'opId', source: 'json', codec: stringCodec },
       { name: 'title', wire: 'title', source: 'json', codec: stringCodec },
       { name: 'html', wire: 'html', source: 'json', codec: stringCodec },
+      { name: 'sessionId', wire: 'sessionId', source: 'json', codec: stringCodec },
+    ],
+    cancellation: { parameter: 'signal' },
+    result: identity('dsh-matrix-studio#createDocWorkResult'),
+  }, {
+    id: 'dsh-matrix-studio#studio/importMarkdownWork',
+    service: 'studio',
+    namespace: 'studio',
+    method: 'importMarkdownWork',
+    invocation: { kind: 'direct' },
+    parameters: [
+      { name: 'opId', wire: 'opId', source: 'json', codec: stringCodec },
+      { name: 'title', wire: 'title', source: 'json', codec: stringCodec },
+      { name: 'markdown', wire: 'markdown', source: 'json', codec: stringCodec },
       { name: 'sessionId', wire: 'sessionId', source: 'json', codec: stringCodec },
     ],
     cancellation: { parameter: 'signal' },

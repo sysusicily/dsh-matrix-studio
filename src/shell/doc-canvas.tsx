@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type CSSProperties, type MutableRefObject, type ReactNode } from 'react'
 import { docId, leaves, leafText, type Anchor, type Body, type DocBlock, type DocDocument, type DocPatch, type DocVersion, type ImageRef, type Proposal, type TurnContext } from '../shared/doc.js'
-import { markdownToBodies } from '../shared/doc-markdown.js'
+import { bodiesToMarkdown, markdownToBodies } from '../shared/doc-markdown.js'
 import { manualTextChange, parseHtml, renderBody, renderDocument, sanitizeFragment, validateBody, validateDocHtml, validateSelection } from '../shared/doc-sanitize.js'
 import type { Work } from '../shared/work.js'
 import type { StudioApi } from './api.js'
@@ -243,7 +243,7 @@ function Workspace({ api, work, onBack, onWork, zh, beforeLeave, renderChat }: P
   const history = useRef<HTMLDialogElement>(null)
   const lock = useRef(false)
   /** The live draft, so a subscription callback never reads a stale render. */
-  const live = useRef<DocDraft>()
+  const live = useRef<DocDraft | undefined>(undefined)
   const proposed = useMemo(() => {
     if (!patch) return
     if ('kind' in patch.proposal && patch.proposal.kind === 'document') {
@@ -1325,7 +1325,7 @@ function Workspace({ api, work, onBack, onWork, zh, beforeLeave, renderChat }: P
               if (title.trim() && title.trim() !== work.title) void api.renameWork(id, title.trim()).then(onWork, fail)
               setTitle(undefined)
             }} />}
-        <span className="ms-doc-format" data-format={doc.format}>{doc.format === 'docx' ? 'DOCX' : doc.format === 'pptx' ? 'PPTX' : 'HTML'}</span>
+        <span className="ms-doc-format" data-format={doc.format}>{doc.format === 'markdown' ? 'MD' : doc.format === 'docx' ? 'DOCX' : doc.format === 'pptx' ? 'PPTX' : 'HTML'}</span>
         <span className="ms-doc-status" role="status" data-dirty={draft.dirty ? 'true' : 'false'}>{draft.error ? t('未保存', 'Unsaved') : draft.dirty
           ? t('正在保存…', 'Saving…') : t('已保存', 'Saved')}</span>
       </div>
@@ -1793,6 +1793,9 @@ function Workspace({ api, work, onBack, onWork, zh, beforeLeave, renderChat }: P
 }
 
 function Source({ doc, title, zh }: { doc: DocDocument; title: string; zh: boolean }) {
+  if (doc.format === 'markdown') {
+    return <pre className="ms-doc-source">{bodiesToMarkdown(doc.blocks, key => `../assets/${key}.webp`)}</pre>
+  }
   if (doc.rawHtml !== undefined) {
     return <pre className="ms-doc-source">{doc.rawHtml}</pre>
   }

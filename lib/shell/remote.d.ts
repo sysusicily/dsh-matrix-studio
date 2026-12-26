@@ -39,6 +39,10 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
             work: Work;
             document: DocDocument;
         }>>;
+        'studio/importMarkdownWork'(opId: string, title: string, markdown: string, sessionId: string, signal?: AbortSignal): Promise<RemoteResult<{
+            work: Work;
+            document: DocDocument;
+        }>>;
         'studio/uploadDocFileChunk'(handle: string, chunk: string, signal?: AbortSignal): Promise<RemoteResult<string>>;
         'studio/importDocxWork'(opId: string, title: string, uploadHandle: string, ext: string, sessionId: string, signal?: AbortSignal): Promise<RemoteResult<{
             work: Work;

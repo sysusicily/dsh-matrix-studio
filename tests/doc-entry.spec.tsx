@@ -80,8 +80,8 @@ describe('office document entry', () => {
 
   it('projects all three format descriptors with html, docx, and pptx enabled', async () => {
     const registry = docAdapters({ create: vi.fn(), load: vi.fn(), save: vi.fn() })
-    expect(docFormats.map(f => f.id)).toEqual(['html', 'docx', 'pptx'])
-    expect(docFormats.filter(f => f.available).map(f => f.id)).toEqual(['html', 'docx', 'pptx'])
+    expect(docFormats.map(f => f.id)).toEqual(['html', 'markdown', 'docx', 'pptx'])
+    expect(docFormats.filter(f => f.available).map(f => f.id)).toEqual(['html', 'markdown', 'docx', 'pptx'])
     expect(JSON.parse(JSON.stringify(docFormats))).toEqual(docFormats)
     expect(registry.pptx.available).toBe(true)
   })

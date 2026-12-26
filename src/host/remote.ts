@@ -255,6 +255,12 @@ export class StudioRemote extends TypertRemoteService {
     return this.store.docs.importDocWork(opId, title, html, usableSessionId(sessionId))
   }
 
+  /** Save Markdown text the shell already holds — a local `.md` file — as a new Markdown document. */
+  @Remote
+  async importMarkdownWork(opId: string, title: string, markdown: string, sessionId: string): Promise<{ work: Work; document: DocDocument }> {
+    return this.store.docs.importMarkdownWork(opId, title, markdown, usableSessionId(sessionId))
+  }
+
   /** Upload a base64 chunk of a local `.docx`/`.doc` file before calling `importDocxWork`. */
   @Remote
   async uploadDocFileChunk(handle: string, chunk: string): Promise<string> {

@@ -523,6 +523,8 @@ body{
 .doc-opaque{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:14px 0;padding:12px 14px;border:1px dashed #9cb7d4;border-radius:10px;background:#f5f8fb;color:#3a526b;font-size:13px;user-select:none}
 .doc-opaque-tag{display:inline-flex;align-items:center;padding:2px 8px;border-radius:999px;background:#e8f1fb;color:#185abd;font-size:11.5px;font-weight:650}
 .doc-opaque-summary{flex:1;min-width:140px}
+:root[data-doc-format="markdown"] .doc-badge{background:#ecfdf5;color:#047857}
+:root[data-doc-format="markdown"] .doc-badge::before{background:#047857}
 :root[data-doc-format="docx"] .doc-sheet{max-width:794px;border-radius:6px;background:linear-gradient(90deg,#185abd,#2b7cd3) top/100% 4px no-repeat,var(--doc-paper)}
 :root[data-doc-format="docx"] .doc-badge{background:#e8f1fb;color:#185abd}
 :root[data-doc-format="docx"] .doc-badge::before{background:#185abd}
@@ -960,7 +962,7 @@ export function renderDocument(
   const inlineToc = hasToc
     ? `<details class="doc-toc-inline"><summary>${tocSummary}</summary><div class="doc-toc-links">${tocLinks}</div></details>`
     : ''
-  const badgeLabel = doc.format === 'docx' ? 'DOCX' : doc.format === 'pptx' ? 'PPTX' : 'HTML'
+  const badgeLabel = doc.format === 'docx' ? 'DOCX' : doc.format === 'pptx' ? 'PPTX' : doc.format === 'markdown' ? 'MD' : 'HTML'
   const meta = `<header class="doc-meta"><span class="doc-badge">${badgeLabel}</span><span>${
     doc.format === 'pptx'
       ? (zhDoc ? `共 ${slideCount} 页 · ${words} 字` : `${slideCount} slides · ${words} chars`)
@@ -970,7 +972,13 @@ export function renderDocument(
     ? `<h1 class="doc-doc-title">${escape(title)}</h1>`
     : ''
   const shell = `<div class="doc-shell" data-toc="${hasToc ? 'true' : 'false'}">${sidebarToc}<article class="doc-sheet">${meta}${leadTitle}${inlineToc}<div class="doc-content">${html}</div></article></div>`
-  const formatAttr = doc.format === 'docx' ? ' data-doc-format="docx"' : doc.format === 'pptx' ? ' data-doc-format="pptx"' : ''
+  const formatAttr = doc.format === 'docx'
+    ? ' data-doc-format="docx"'
+    : doc.format === 'pptx'
+      ? ' data-doc-format="pptx"'
+      : doc.format === 'markdown'
+        ? ' data-doc-format="markdown"'
+        : ''
   const styleSheet = (doc.format === 'pptx' || doc.format === 'docx') ? officeCss : fullCss
   const result = `<!doctype html><html lang="${escape(doc.lang)}"${theme ? ` data-doc-style="${theme}"` : ''}${formatAttr}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escape(title)}</title><style>${styleSheet}</style>${extraStyles.join('')}</head><body>${shell}</body></html>`
   if (!trusted) check(fits(result, 48 * 1024 * 1024), 'too-large')

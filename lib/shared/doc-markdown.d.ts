@@ -29,4 +29,8 @@ export declare function inlineRuns(source: string): Run[];
  * @returns bodies in reading order; empty when the answer had no words.
  */
 export declare function markdownToBodies(markdown: string): Body[];
+/** Serialize inline runs back to clean Markdown syntax. */
+export declare function runsToMarkdown(runs: readonly Run[]): string;
+/** Serialize document bodies/blocks into standard Markdown text. */
+export declare function bodiesToMarkdown(blocks: readonly Body[], resolveImage?: (assetId: string) => string): string;
 //# sourceMappingURL=doc-markdown.d.ts.map

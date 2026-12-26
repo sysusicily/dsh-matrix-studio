@@ -36,7 +36,7 @@ function textOf(content: unknown): string {
 }
 
 function isDocToolName(name: unknown): boolean {
-  return name === DOC_TOOL_NAME || name === docToolName('docx') || name === docToolName('pptx') || name === '提出文档编辑'
+  return name === DOC_TOOL_NAME || name === docToolName('markdown') || name === docToolName('docx') || name === docToolName('pptx') || name === '提出文档编辑'
 }
 
 function callIdOf(data: Record<string, unknown>, message?: Record<string, unknown>): string | undefined {

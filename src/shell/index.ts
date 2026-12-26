@@ -117,7 +117,12 @@ export async function apply(ctx: Context): Promise<void> {
   ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'dsh-matrix-studio: dictionaries')
   installSidebarFileFallback(ctx, PANEL_ID)
   const t = ctx.locale.bind(NS)
-  ctx.inject(['remote.studio'], (studioCtx) => {
+  // DSH 0.4+ uses `:` for Cordis associated service keys (`remote:studio`,
+  // `uiSession:sessionStatus`); older 0.2/0.3 hosts register them with `.`.
+  const usesColonKeys = ctx.get('remote:studio', false) !== undefined
+  const remoteKey = usesColonKeys ? 'remote:studio' : 'remote.studio'
+  const sessionStatusKey = usesColonKeys ? 'uiSession:sessionStatus' : 'uiSession.sessionStatus'
+  ctx.inject([remoteKey] as ['remote.studio'], (studioCtx) => {
     /**
      * Filled in by a later child context when the host has a Session service.
      * A getter keeps `api` reading the current value, because the optional
@@ -134,7 +139,7 @@ export async function apply(ctx: Context): Promise<void> {
     // Optional: the host's per-Session status table (ui-session-status). Reading
     // `uiSession.sessionStatus` requires injecting it, so a host without the
     // package simply never runs this scope.
-    studioCtx.inject(['uiSession', 'uiSession.sessionStatus'], (statusCtx) => {
+    studioCtx.inject(['uiSession', sessionStatusKey], (statusCtx) => {
       let table: SessionStatusSource | undefined
       try {
         table = (statusCtx as unknown as { uiSession?: { sessionStatus?: SessionStatusSource } }).uiSession?.sessionStatus
@@ -162,6 +167,7 @@ export async function apply(ctx: Context): Promise<void> {
       createDocWork: (opId, format, title, sessionId) => unwrap(studioCtx.remote.studio.createDocWork(opId, format, title, sessionId ?? '')),
       fetchDocHtml: url => unwrap(studioCtx.remote.studio.fetchDocHtml(url)),
       importDocWork: (opId, title, html, sessionId) => unwrap(studioCtx.remote.studio.importDocWork(opId, title, html, sessionId ?? '')),
+      importMarkdownWork: (opId, title, markdown, sessionId) => unwrap(studioCtx.remote.studio.importMarkdownWork(opId, title, markdown, sessionId ?? '')),
       importDocxWork: async (opId, title, base64, ext, sessionId) => {
         const size = 256 * 1024
         let handle = ''

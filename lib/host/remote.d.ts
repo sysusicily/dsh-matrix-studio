@@ -52,6 +52,11 @@ export declare class StudioRemote extends TypertRemoteService {
         work: Work;
         document: DocDocument;
     }>;
+    /** Save Markdown text the shell already holds — a local `.md` file — as a new Markdown document. */
+    importMarkdownWork(opId: string, title: string, markdown: string, sessionId: string): Promise<{
+        work: Work;
+        document: DocDocument;
+    }>;
     /** Upload a base64 chunk of a local `.docx`/`.doc` file before calling `importDocxWork`. */
     uploadDocFileChunk(handle: string, chunk: string): Promise<string>;
     /** Import an uploaded `.docx` (or `.doc` upgraded via `ctx.officeKit`) as a new Word document work. */

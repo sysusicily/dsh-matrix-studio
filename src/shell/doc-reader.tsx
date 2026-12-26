@@ -903,7 +903,8 @@ function syncElementSlot(
     return
   }
   if (!cur && next) {
-    parent.insertBefore(idoc.importNode(next, true), before)
+    const safeBefore = before && before.parentNode === parent ? before : null
+    parent.insertBefore(idoc.importNode(next, true), safeBefore)
     return
   }
   if (cur && next && cur.outerHTML !== next.outerHTML) {
@@ -1170,9 +1171,9 @@ export function patchIframeDocument(
 
   syncElementSlot(curShell, ':scope > .doc-toc', nextShell, curSheet, idoc)
   syncElementSlot(curSheet, ':scope > .doc-meta', nextSheet, curSheet.firstChild, idoc)
-  const afterMeta = curSheet.querySelector(':scope > .doc-meta')?.nextSibling ?? curSheet.firstChild
-  syncElementSlot(curSheet, ':scope > .doc-doc-title', nextSheet, afterMeta, idoc)
-  const afterTitle = curSheet.querySelector(':scope > .doc-doc-title')?.nextSibling ?? afterMeta
+  const afterMeta = () => curSheet.querySelector(':scope > .doc-meta')?.nextSibling ?? curSheet.firstChild
+  syncElementSlot(curSheet, ':scope > .doc-doc-title', nextSheet, afterMeta(), idoc)
+  const afterTitle = curSheet.querySelector(':scope > .doc-doc-title')?.nextSibling ?? afterMeta()
   syncElementSlot(curSheet, ':scope > .doc-toc-inline', nextSheet, afterTitle, idoc)
   diffContentChildren(curContent, nextContent, idoc, prevBlockRevs, nextBlockRevs)
 
@@ -1295,7 +1296,7 @@ export const DocReader = React.memo(React.forwardRef<DocReaderHandle, Props>(fun
   const [savingEdit, setSavingEdit] = useState(false)
   const containerRef = useRef<HTMLDivElement>(null)
   const frameRef = useRef<HTMLIFrameElement>(null)
-  const bookmarkRef = useRef<Range>()
+  const bookmarkRef = useRef<Range | undefined>(undefined)
   const docRef = useRef(doc)
   const rangesRef = useRef(ranges)
   const imagesRef = useRef(images)
@@ -1303,12 +1304,12 @@ export const DocReader = React.memo(React.forwardRef<DocReaderHandle, Props>(fun
   const onLayoutIssueRef = useRef(onLayoutIssue)
   const onPickModeChangeRef = useRef(onPickModeChange)
   const pickModeRef = useRef(pickMode)
-  const pickedImageRef = useRef<PickedImage>()
-  const pickedBlockRef = useRef<PickedBlock>()
-  const pickedTableRef = useRef<PickedTable>()
+  const pickedImageRef = useRef<PickedImage | undefined>(undefined)
+  const pickedBlockRef = useRef<PickedBlock | undefined>(undefined)
+  const pickedTableRef = useRef<PickedTable | undefined>(undefined)
   const quotingRef = useRef(false)
   const editingRef = useRef(false)
-  const barPos = useRef<{ top: number; left: number }>()
+  const barPos = useRef<{ top: number; left: number } | undefined>(undefined)
   const loadedWorkIdRef = useRef<string | undefined>(undefined)
   const stateRef = useRef(state)
   const bindFrameRef = useRef<() => void>(() => {})

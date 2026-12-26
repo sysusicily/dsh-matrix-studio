@@ -15,7 +15,7 @@ const ACTIVITY_LABEL: Record<'running' | 'waiting', StudioKey> = {
 
 type Translate = (key: StudioKey) => string
 const formatLabels: Record<DocFormat, StudioKey> = {
-  html: 'docHtml', docx: 'docWord', pptx: 'docPpt',
+  html: 'docHtml', markdown: 'docMarkdown', docx: 'docWord', pptx: 'docPpt',
 }
 type Formats = Awaited<ReturnType<StudioApi['listDocFormats']>>
 
@@ -108,7 +108,7 @@ export function NewDocDialog({ t, api, works, onCancel, onCreated }: {
             {formats?.map(item => {
               const active = item.id === selectedFormat && item.available
               const hintKey: StudioKey = item.available
-                ? (item.id === 'docx' ? 'docWordHint' : item.id === 'pptx' ? 'docPptHint' : 'docHtmlHint')
+                ? (item.id === 'markdown' ? 'docMarkdownHint' : item.id === 'docx' ? 'docWordHint' : item.id === 'pptx' ? 'docPptHint' : 'docHtmlHint')
                 : (item.disabledReasonKey || 'docFormatFailed') as StudioKey
               return (
                 <label key={item.id} data-format={item.id} data-active={active}>
@@ -131,7 +131,7 @@ export function NewDocDialog({ t, api, works, onCancel, onCreated }: {
         <footer>
           <button type="button" onClick={onCancel} disabled={busy}>{t('cancelEdit')}</button>
           <button type="submit" className="dsh-matrix-studio-primary" disabled={busy || !valid || !enabled}>
-            {t(busy ? 'docCreating' : (selectedFormat === 'docx' ? 'docCreateWord' : selectedFormat === 'pptx' ? 'docCreatePpt' : 'docCreate'))}
+            {t(busy ? 'docCreating' : (selectedFormat === 'markdown' ? 'docCreateMarkdown' : selectedFormat === 'docx' ? 'docCreateWord' : selectedFormat === 'pptx' ? 'docCreatePpt' : 'docCreate'))}
           </button>
         </footer>
       </form>
@@ -161,7 +161,7 @@ function httpUrl(value: string): string | undefined {
 
 const DOCX_MAX_BYTES = 20 * 1024 * 1024
 
-function openFailure(error: unknown, kind: 'html' | 'docx' | 'pptx' = 'html'): StudioKey {
+function openFailure(error: unknown, kind: 'html' | 'markdown' | 'docx' | 'pptx' = 'html'): StudioKey {
   const message = error instanceof Error ? error.message : ''
   if (message.includes('doc-requires-officekit')) return 'docOpenDocRequiresKit'
   if (message.includes('ppt-requires-officekit')) return 'docOpenPptRequiresKit'
@@ -169,9 +169,9 @@ function openFailure(error: unknown, kind: 'html' | 'docx' | 'pptx' = 'html'): S
     return kind === 'docx' ? 'docOpenWordTooLarge' : kind === 'pptx' ? 'docOpenPptTooLarge' : 'docOpenTooLarge'
   }
   if (message.includes('network')) return 'docOpenNetwork'
-  if (message.includes('empty')) return 'docOpenEmpty'
+  if (message.includes('empty')) return kind === 'markdown' ? 'docOpenMarkdownEmpty' : 'docOpenEmpty'
   if (message.includes('invalid')) {
-    return kind === 'docx' ? 'docOpenNotDocx' : kind === 'pptx' ? 'docOpenNotPptx' : 'docOpenNotHtml'
+    return kind === 'markdown' ? 'docOpenNotMarkdown' : kind === 'docx' ? 'docOpenNotDocx' : kind === 'pptx' ? 'docOpenNotPptx' : 'docOpenNotHtml'
   }
   return 'docOpenFailed'
 }
@@ -191,7 +191,7 @@ export function OpenDocDialog({ t, api, works, onCancel, onOpened }: {
 }): ReactNode {
   const dialog = useRef<HTMLDialogElement>(null)
   const picker = useRef<HTMLInputElement>(null)
-  const [mode, setMode] = useState<'file' | 'link' | 'docx' | 'pptx'>('file')
+  const [mode, setMode] = useState<'file' | 'link' | 'markdown' | 'docx' | 'pptx'>('file')
   const [file, setFile] = useState<File>()
   const [over, setOver] = useState(false)
   const [link, setLink] = useState('')
@@ -243,6 +243,21 @@ export function OpenDocDialog({ t, api, works, onCancel, onOpened }: {
         return
       }
       if (mode !== 'docx') setMode('docx')
+      setFile(next)
+      return
+    }
+    if (mode === 'markdown' || lower.endsWith('.md') || lower.endsWith('.markdown')) {
+      if (!lower.endsWith('.md') && !lower.endsWith('.markdown')) {
+        setFile(undefined)
+        setFailed('docOpenNotMarkdown')
+        return
+      }
+      if (next.size > DOC_BYTES) {
+        setFile(undefined)
+        setFailed('docOpenTooLarge')
+        return
+      }
+      if (mode !== 'markdown') setMode('markdown')
       setFile(next)
       return
     }
@@ -308,6 +323,27 @@ export function OpenDocDialog({ t, api, works, onCancel, onOpened }: {
         onOpened({ ...work, updatedAt: document.updatedAt })
         return
       }
+      if (mode === 'markdown') {
+        const chosen = file
+        if (chosen === undefined || !api.importMarkdownWork) {
+          sending.current = false
+          setBusy(false)
+          return
+        }
+        const markdown = await chosen.text()
+        if (!fits(markdown, DOC_BYTES)) throw Error('too-large')
+        const baseTitle = fileTitle(chosen.name)
+        const sourceKey = `md:${chosen.name}:${chosen.size}:${chosen.lastModified}`
+        const name = uniqueTitle(clipTitle(baseTitle) || t('docUntitled'), works)
+        if (attempt.current?.key !== sourceKey || attempt.current.title !== name) {
+          const sessionId = await api.createSession?.().catch(() => undefined)
+          attempt.current = { key: sourceKey, title: name, opId: docId(), sessionId }
+        }
+        const { opId, sessionId } = attempt.current
+        const { work, document } = await api.importMarkdownWork(opId, name, markdown, sessionId)
+        onOpened({ ...work, updatedAt: document.updatedAt })
+        return
+      }
       let html: string
       let baseTitle: string
       let sourceKey: string
@@ -343,7 +379,7 @@ export function OpenDocDialog({ t, api, works, onCancel, onOpened }: {
       onOpened({ ...work, updatedAt: document.updatedAt })
     } catch (error) {
       sending.current = false
-      setFailed(openFailure(error, mode === 'docx' ? 'docx' : mode === 'pptx' ? 'pptx' : 'html'))
+      setFailed(openFailure(error, mode === 'markdown' ? 'markdown' : mode === 'docx' ? 'docx' : mode === 'pptx' ? 'pptx' : 'html'))
       setBusy(false)
     }
   }
@@ -367,6 +403,13 @@ export function OpenDocDialog({ t, api, works, onCancel, onOpened }: {
               <input type="radio" name="open-source" checked={mode === 'file'} disabled={busy} onChange={() => setMode('file')} />
               <span>{t('docOpenFile')}{mode === 'file' && ' ✓'}
                 <small>{t('docOpenFileHint')}</small>
+              </span>
+            </label>
+            <label data-format="markdown" data-active={mode === 'markdown'}>
+              <input type="radio" name="open-source" checked={mode === 'markdown'} disabled={busy}
+                onChange={() => { setMode('markdown'); setFile(undefined); setFailed(undefined) }} />
+              <span>{t('docOpenMarkdown')}{mode === 'markdown' && ' ✓'}
+                <small>{t('docOpenMarkdownHint')}</small>
               </span>
             </label>
             <label data-format="html-link" data-active={mode === 'link'}>
@@ -402,19 +445,21 @@ export function OpenDocDialog({ t, api, works, onCancel, onOpened }: {
               if (!busy) chooseFile(event.dataTransfer.files[0])
             }}>
             <input hidden type="file"
-              accept={mode === 'docx'
-                ? '.docx,.doc,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/msword'
-                : mode === 'pptx'
-                  ? '.pptx,.ppt,application/vnd.openxmlformats-officedocument.presentationml.presentation,application/vnd.ms-powerpoint'
-                  : '.html,.htm,text/html'}
-              ref={picker} aria-label={t(mode === 'docx' ? 'docOpenWordChoose' : mode === 'pptx' ? 'docOpenPptChoose' : 'docOpenChoose')}
+              accept={mode === 'markdown'
+                ? '.md,.markdown,text/markdown,text/plain'
+                : mode === 'docx'
+                  ? '.docx,.doc,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/msword'
+                  : mode === 'pptx'
+                    ? '.pptx,.ppt,application/vnd.openxmlformats-officedocument.presentationml.presentation,application/vnd.ms-powerpoint'
+                    : '.html,.htm,text/html'}
+              ref={picker} aria-label={t(mode === 'markdown' ? 'docOpenMarkdownChoose' : mode === 'docx' ? 'docOpenWordChoose' : mode === 'pptx' ? 'docOpenPptChoose' : 'docOpenChoose')}
               onChange={event => { chooseFile(event.target.files?.[0]); event.target.value = '' }} />
             <button type="button" className="ms-open-file" data-chosen={file ? 'true' : 'false'} data-over={over ? 'true' : 'false'}
               disabled={busy} onClick={() => picker.current?.click()}>
               <span className="ms-open-file-mark" aria-hidden="true"><Glyph name="file" size={18} /></span>
               <span className="ms-open-file-copy">
-                <strong title={file?.name}>{file?.name ?? t(mode === 'docx' ? 'docOpenWordChoose' : mode === 'pptx' ? 'docOpenPptChoose' : 'docOpenChoose')}</strong>
-                <small>{file ? t(mode === 'docx' ? 'docWord' : mode === 'pptx' ? 'docPpt' : 'docHtml') : t('docOpenDrop')}</small>
+                <strong title={file?.name}>{file?.name ?? t(mode === 'markdown' ? 'docOpenMarkdownChoose' : mode === 'docx' ? 'docOpenWordChoose' : mode === 'pptx' ? 'docOpenPptChoose' : 'docOpenChoose')}</strong>
+                <small>{file ? t(mode === 'markdown' ? 'docMarkdown' : mode === 'docx' ? 'docWord' : mode === 'pptx' ? 'docPpt' : 'docHtml') : t('docOpenDrop')}</small>
               </span>
               {file ? <span className="ms-open-file-action">{t('docOpenReplace')}</span> : null}
             </button>
@@ -522,7 +567,7 @@ export function DocList({ t, works, controls, canvas, loading, failed, notice, s
                   <button className="ms-doc-open" ref={selectedId === work.id ? selected : undefined}
                     onClick={() => { setMenu(undefined); onOpen(work.id) }}>
                     <strong>{work.title || t('docUntitled')}</strong>
-                    <span data-format={work.docFormat ?? 'html'}>{work.docFormat === 'docx' ? 'DOCX' : work.docFormat === 'pptx' ? 'PPTX' : 'HTML'}</span>
+                    <span data-format={work.docFormat ?? 'html'}>{work.docFormat === 'markdown' ? 'MD' : work.docFormat === 'docx' ? 'DOCX' : work.docFormat === 'pptx' ? 'PPTX' : 'HTML'}</span>
                     {activity === 'running' || activity === 'waiting' ? (
                       <span className="ms-doc-status" data-activity={activity} role="status" aria-live="polite">
                         <i aria-hidden="true" />

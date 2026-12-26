@@ -20,6 +20,8 @@ export interface StudioApi {
   fetchDocHtml(url: string): Promise<{ html: string; title: string }>
   /** Save a local HTML file, or a page just fetched, as a new document bound to a new conversation. */
   importDocWork(opId: string, title: string, html: string, sessionId?: string): Promise<{ work: Work; document: DocDocument }>
+  /** Save a local Markdown file (`.md` / `.markdown`) as a new Markdown document bound to a new conversation. */
+  importMarkdownWork?(opId: string, title: string, markdown: string, sessionId?: string): Promise<{ work: Work; document: DocDocument }>
   /** Import a local `.docx` (or `.doc` upgraded via host `officeKit`) as a new Word document work. */
   importDocxWork?(opId: string, title: string, base64: string, ext: string, sessionId?: string): Promise<{ work: Work; document: DocDocument }>
   /** Optional paginated PDF preview for a Word document via host `officeKit`. */

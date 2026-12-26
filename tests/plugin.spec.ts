@@ -30,23 +30,24 @@ function splitParameters(body: string): string[] {
 }
 
 describe('plugin package', () => {
-  it('pins the 0.2 host and registers the centre panel without a session', () => {
+  it('declares relaxed dsh host compatibility and registers the centre panel without a session', () => {
     const pkg = JSON.parse(readFileSync(join(process.cwd(), 'package.json'), 'utf8')) as {
       engines: { dsh: string }
       dsh: { client: { platform: string } }
       peerDependencies: Record<string, string>
     }
-    expect(pkg.engines.dsh).toBe('>=0.2.2-rc.5 <0.3.0')
+    expect(pkg.engines.dsh).toBe('>=0.2.2-rc.5')
     for (const name of [
+      '@deepseek-ai/cordis',
       '@deepseek-ai/dsh-api-gateway',
       '@deepseek-ai/dsh-client-locale',
       '@deepseek-ai/dsh-client-ui-renderer',
       '@deepseek-ai/dsh-client-ui-slots',
       '@deepseek-ai/dsh-typert-protocol',
+      'react',
     ]) {
-      expect(pkg.peerDependencies[name]).toContain('>=0.2.2-rc.5')
+      expect(pkg.peerDependencies[name]).toBe('*')
     }
-    expect(pkg.peerDependencies['@deepseek-ai/cordis']).toContain('>=4.1.0 <4.2.0')
     expect(pkg.dsh.client.platform).toBe('web')
     const patch = readFileSync(join(process.cwd(), 'cordis.patch.yml'), 'utf8')
     expect(patch).toContain('id: dsh-matrix-studio')

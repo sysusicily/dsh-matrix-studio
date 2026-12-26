@@ -3,7 +3,7 @@ import React, { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { describe, expect, it, vi } from 'vitest'
 import { DocReader, patchIframeDocument } from '../src/shell/doc-reader.tsx'
-import { parseHtml } from '../src/shared/doc-sanitize.ts'
+import { parseHtml, renderDocument } from '../src/shared/doc-sanitize.ts'
 import type { StudioApi } from '../src/shell/api.ts'
 import type { DocDocument } from '../src/shared/doc.ts'
 
@@ -226,5 +226,46 @@ describe('DocReader flicker-free in-place updates', () => {
       act(() => root.unmount())
       host.remove()
     }
+  })
+
+  it('replaces blank placeholder when a Markdown doc gains a leading H1 and inline TOC in place', () => {
+    const blankDoc: DocDocument = {
+      schemaVersion: 1,
+      workId: 'w-md-blank',
+      format: 'markdown',
+      lang: 'zh-CN',
+      epoch: 1,
+      revision: 1,
+      updatedAt: '2026-12-26T00:00:00.000Z',
+      blocks: [
+        { id: 'b0', revision: 1, kind: 'paragraph', leaf: { id: 'l0', runs: [{ text: '', marks: [] }] } },
+      ],
+    }
+    const filledDoc: DocDocument = {
+      ...blankDoc,
+      revision: 2,
+      blocks: [
+        { id: 'b1', revision: 2, kind: 'heading', level: 1, leaf: { id: 'l1', runs: [{ text: 'DeepSeek Harness 介绍', marks: [] }] } },
+        { id: 'b2', revision: 2, kind: 'heading', level: 2, leaf: { id: 'l2', runs: [{ text: '核心架构', marks: [] }] } },
+        { id: 'b3', revision: 2, kind: 'paragraph', leaf: { id: 'l3', runs: [{ text: '一切皆插件的架构设计。', marks: [] }] } },
+      ],
+    }
+    const initialHtml = renderDocument(blankDoc, '测试文档', undefined, { annotate: true, trusted: true })
+      .replace('<div class="doc-content">', '<div class="doc-content"><div class="doc-empty-hint"><strong>准备开始创作</strong></div>')
+    const nextHtml = renderDocument(filledDoc, '测试文档', undefined, { annotate: true, trusted: true })
+    const idoc = new DOMParser().parseFromString(initialHtml, 'text/html')
+
+    expect(idoc.querySelector('.doc-doc-title')).not.toBeNull()
+    expect(idoc.querySelector('.doc-empty-hint')).not.toBeNull()
+
+    expect(patchIframeDocument(idoc, nextHtml)).toBe(true)
+    expect(idoc.querySelector('.doc-doc-title')).toBeNull()
+    expect(idoc.querySelector('.doc-empty-hint')).toBeNull()
+    expect(idoc.querySelector('.doc-toc-inline')).not.toBeNull()
+    expect(idoc.querySelector('.doc-content')?.textContent).toContain('DeepSeek Harness 介绍')
+    expect(idoc.querySelector('.doc-content')?.textContent).toContain('一切皆插件的架构设计。')
+    // Inline TOC must be placed before .doc-content, not appended after it.
+    const sheetChildren = Array.from(idoc.querySelector('.doc-sheet')!.children).map(el => el.className)
+    expect(sheetChildren.indexOf('doc-toc-inline')).toBeLessThan(sheetChildren.indexOf('doc-content'))
   })
 })
