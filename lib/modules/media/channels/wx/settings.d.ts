@@ -7,6 +7,10 @@ export interface WxDraftSettings {
     contentSourceUrl: string;
     openComment: boolean;
     fansOnlyComment: boolean;
+    defaultArticleTheme?: string;
+    defaultTietuSkin?: string;
+    customForbiddenWords?: string[];
+    strictCompliance?: boolean;
 }
 export declare const EMPTY_DRAFT_SETTINGS: WxDraftSettings;
 /** Keep an http(s) URL. Anything else becomes empty so the draft field is omitted. */

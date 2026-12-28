@@ -132,6 +132,14 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
         'studio/completeTurn'(workId: string, text: string, selection: Selection | null, signal?: AbortSignal): Promise<RemoteResult<TurnResult>>;
         'studio/interpretTurn'(payload: string, signal?: AbortSignal): Promise<RemoteResult<TurnResult>>;
         'studio/callAdapter'(channel: string, method: string, input: string, signal?: AbortSignal): Promise<RemoteResult<AdapterOutcome>>;
+        'studio/createWxWork'(wxType: string, title: string, accountId: string, sessionId: string, optionsJson: string, signal?: AbortSignal): Promise<RemoteResult<Work>>;
+        'studio/saveWxArticle'(workId: string, patchJson: string, signal?: AbortSignal): Promise<RemoteResult<Work>>;
+        'studio/saveWxCover'(workId: string, filename: string, mime: string, base64: string, signal?: AbortSignal): Promise<RemoteResult<Work>>;
+        'studio/saveWxTietu'(workId: string, tietuJson: string, signal?: AbortSignal): Promise<RemoteResult<Work>>;
+        'studio/renderTietuCards'(workId: string, cardIdsJson: string, signal?: AbortSignal): Promise<RemoteResult<Work>>;
+        'studio/importTietuImage'(workId: string, filename: string, mime: string, base64: string, signal?: AbortSignal): Promise<RemoteResult<Work>>;
+        'studio/readWxAsset'(workId: string, assetPath: string, signal?: AbortSignal): Promise<RemoteResult<string>>;
+        'studio/convertWxWork'(workId: string, targetType: string, sessionId: string, signal?: AbortSignal): Promise<RemoteResult<Work>>;
     }
     interface TypertRemoteNamespaceMap {
         studio: TypertRemoteNamespace<'studio'>;

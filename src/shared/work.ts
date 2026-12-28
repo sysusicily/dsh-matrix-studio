@@ -71,6 +71,67 @@ export type { InlineRun }
 /** How a draft read-back compared with the HTML we sent. Absent on older receipts. */
 export type Fidelity = 'match' | 'mismatch' | 'unread'
 
+export type WxContentType = 'article' | 'tietu'
+export type TietuCardSource = 'template' | 'upload' | 'ai-image'
+export type TietuTemplateKind = 'cover' | 'compare' | 'grid' | 'showcase' | 'steps' | 'cta'
+export type TietuSkinId = 'sage' | 'dark' | 'warm'
+export type TietuAspectRatio = '3:4' | '1:1' | '4:3'
+
+export interface TietuCardPayload {
+  badge?: string
+  heading: string
+  subheading?: string
+  bullets?: string[]
+  highlight?: string
+}
+
+export interface TietuCard {
+  id: string
+  order: number
+  source: TietuCardSource
+  templateKind?: TietuTemplateKind
+  skinId?: TietuSkinId
+  aspectRatio: TietuAspectRatio
+  payload?: TietuCardPayload
+  /** Local asset filename relative to work assets dir or absolute path. */
+  assetPath?: string
+  /** Cached WeChat permanent material media_id for unchanged uploads. */
+  wxMediaId?: string
+  wxMediaHash?: string
+}
+
+export interface TietuBottomSettings {
+  locationNote?: string
+  rewardNote?: string
+  openComment?: boolean
+  fansOnlyComment?: boolean
+  linkNote?: string
+}
+
+export interface TietuSpec {
+  shortTitle: string
+  description: string
+  tags: string[]
+  skinId: TietuSkinId
+  aspectRatio: TietuAspectRatio
+  cards: TietuCard[]
+  settings?: TietuBottomSettings
+}
+
+export interface WxCoverCrop {
+  ratio235?: string
+  ratio11?: string
+  filename?: string
+  mime?: string
+  dataUrl?: string
+  assetPath?: string
+}
+
+export interface WxMediaCacheEntry {
+  mediaId: string
+  url?: string
+}
+
 export interface Evidence {
   id: string
   source: string
@@ -124,6 +185,24 @@ export interface Work {
   brief?: Brief
   /** Materials this work draws on. Bodies live in snapshots, not here. */
   sources?: SourceRef[]
+  /** WeChat creation mode (`'article'` when omitted on legacy `wx` works). */
+  wxType?: WxContentType
+  /** Selected mobile typography template id for WeChat articles. */
+  articleThemeId?: string
+  /** Canonical WeChat Draft Box-compatible inline-style HTML for `wxType === 'article'`. */
+  articleHtml?: string
+  /** Explicit digest text for WeChat articles. */
+  articleDigest?: string
+  /** Dual-ratio cover metadata for WeChat articles. */
+  coverCrop?: WxCoverCrop
+  /** Structured state for `wxType === 'tietu'` image-posts. */
+  tietu?: TietuSpec
+  /** Source work id when created via Article <-> Tietu cross-format conversion. */
+  derivedFromWorkId?: string
+  /** Per-account sha256 -> WeChat media_id cache for incremental `draft/update`. */
+  mediaCache?: Record<string, Record<string, WxMediaCacheEntry>>
+  /** True when local edits occurred after the last successful draft push/update. */
+  dirtySinceSync?: boolean
 }
 
 /**
@@ -231,6 +310,7 @@ export function withStatus(work: Work, status: WorkStatus): Work {
 export function withDelivery(work: Work, draftId: string, version?: number): Work {
   return {
     ...withStatus(work, '已交付'),
+    dirtySinceSync: false,
     receipt: {
       draftId: readDraftId(draftId),
       ...(version !== undefined && Number.isInteger(version) && version >= 1 ? { version } : {}),
@@ -252,12 +332,99 @@ export function withFidelity(
   const differences = fidelity === 'mismatch' ? [...(options.differences ?? [])] : []
   return {
     ...withStatus(work, fidelity === 'unread' ? '待复核' : '已交付'),
+    dirtySinceSync: false,
     receipt: {
       draftId: readDraftId(draftId),
       ...(version !== undefined && Number.isInteger(version) && version >= 1 ? { version } : {}),
       fidelity,
       ...(differences.length > 0 ? { differences } : {}),
     },
+  }
+}
+
+/** Resolve a WeChat work's creation type; legacy `wx` works without `wxType` default to `'article'`. */
+export function wxTypeOf(work: Work): WxContentType {
+  return work.wxType === 'tietu' ? 'tietu' : 'article'
+}
+
+export function withWxType(work: Work, wxType: WxContentType): Work {
+  return {
+    ...work,
+    wxType,
+    blocks: work.blocks.map(copyBlock),
+    evidence: work.evidence.map(item => ({ ...item })),
+  }
+}
+
+export function withArticleContent(
+  work: Work,
+  patch: { title?: string; articleHtml?: string; articleThemeId?: string; articleDigest?: string; coverCrop?: WxCoverCrop },
+  now = new Date().toISOString(),
+): Work {
+  const nextTitle = patch.title !== undefined ? patch.title.trim() : work.title
+  if (nextTitle.length > WORK_TITLE_MAX) throw new WorkStoreError('invalid title')
+  return {
+    ...work,
+    wxType: 'article',
+    title: nextTitle,
+    updatedAt: now,
+    ...(patch.articleHtml !== undefined ? { articleHtml: patch.articleHtml } : {}),
+    ...(patch.articleThemeId !== undefined ? { articleThemeId: patch.articleThemeId } : {}),
+    ...(patch.articleDigest !== undefined ? { articleDigest: patch.articleDigest } : {}),
+    ...(patch.coverCrop !== undefined ? { coverCrop: { ...patch.coverCrop } } : {}),
+    ...(work.receipt !== undefined ? { dirtySinceSync: true } : {}),
+    blocks: work.blocks.map(copyBlock),
+    evidence: work.evidence.map(item => ({ ...item })),
+  }
+}
+
+export function withTietu(work: Work, tietu: TietuSpec, now = new Date().toISOString()): Work {
+  const nextTitle = tietu.shortTitle.trim().length > 0 ? tietu.shortTitle.trim().slice(0, WORK_TITLE_MAX) : work.title
+  return {
+    ...work,
+    wxType: 'tietu',
+    title: nextTitle,
+    updatedAt: now,
+    tietu: {
+      ...tietu,
+      tags: [...tietu.tags],
+      cards: tietu.cards.map((c, idx) => ({
+        ...c,
+        order: idx,
+        ...(c.payload ? { payload: { ...c.payload, ...(c.payload.bullets ? { bullets: [...c.payload.bullets] } : {}) } } : {}),
+      })),
+      ...(tietu.settings ? { settings: { ...tietu.settings } } : {}),
+    },
+    ...(work.receipt !== undefined ? { dirtySinceSync: true } : {}),
+    blocks: work.blocks.map(copyBlock),
+    evidence: work.evidence.map(item => ({ ...item })),
+  }
+}
+
+export function withMediaCache(
+  work: Work,
+  accountId: string,
+  entries: Readonly<Record<string, WxMediaCacheEntry>>,
+): Work {
+  const prev = work.mediaCache ?? {}
+  const prevAcct = prev[accountId] ?? {}
+  return {
+    ...work,
+    mediaCache: {
+      ...prev,
+      [accountId]: { ...prevAcct, ...entries },
+    },
+    blocks: work.blocks.map(copyBlock),
+    evidence: work.evidence.map(item => ({ ...item })),
+  }
+}
+
+export function withDerivedFrom(work: Work, sourceWorkId: string): Work {
+  return {
+    ...work,
+    derivedFromWorkId: readId(sourceWorkId, 'derived work id'),
+    blocks: work.blocks.map(copyBlock),
+    evidence: work.evidence.map(item => ({ ...item })),
   }
 }
 
@@ -445,7 +612,7 @@ export function parseWork(input: unknown): Work {
     channel,
     status,
     title: raw.title,
-    ...(channel === 'doc' && typeof raw.updatedAt === 'string' && Number.isFinite(Date.parse(raw.updatedAt))
+    ...(typeof raw.updatedAt === 'string' && Number.isFinite(Date.parse(raw.updatedAt))
       ? { updatedAt: raw.updatedAt } : {}),
     ...(raw.docFormat !== undefined ? { docFormat: raw.docFormat as 'html' | 'markdown' | 'docx' | 'pptx' } : {}),
     blocks: parseBlocks(raw.blocks, channel),
@@ -455,7 +622,115 @@ export function parseWork(input: unknown): Work {
     ...(accountId !== undefined ? { accountId } : {}),
     ...(raw.brief === undefined ? {} : { brief: parseBrief(raw.brief) }),
     ...(raw.sources === undefined ? {} : { sources: parseSources(raw.sources) }),
+    ...(channel === 'wx' && (raw.wxType === 'article' || raw.wxType === 'tietu') ? { wxType: raw.wxType } : {}),
+    ...(channel === 'wx' && typeof raw.articleThemeId === 'string' && raw.articleThemeId.length > 0 ? { articleThemeId: raw.articleThemeId } : {}),
+    ...(channel === 'wx' && typeof raw.articleHtml === 'string' ? { articleHtml: raw.articleHtml } : {}),
+    ...(channel === 'wx' && typeof raw.articleDigest === 'string' ? { articleDigest: raw.articleDigest } : {}),
+    ...(channel === 'wx' && raw.coverCrop !== undefined && raw.coverCrop !== null && typeof raw.coverCrop === 'object' && !Array.isArray(raw.coverCrop)
+      ? { coverCrop: parseCoverCrop(raw.coverCrop as Record<string, unknown>) } : {}),
+    ...(channel === 'wx' && raw.tietu !== undefined && raw.tietu !== null && typeof raw.tietu === 'object' && !Array.isArray(raw.tietu)
+      ? { tietu: parseTietuSpec(raw.tietu as Record<string, unknown>) } : {}),
+    ...(channel === 'wx' && typeof raw.derivedFromWorkId === 'string' && ID_PATTERN.test(raw.derivedFromWorkId)
+      ? { derivedFromWorkId: raw.derivedFromWorkId } : {}),
+    ...(channel === 'wx' && raw.mediaCache !== undefined && raw.mediaCache !== null && typeof raw.mediaCache === 'object' && !Array.isArray(raw.mediaCache)
+      ? { mediaCache: parseMediaCache(raw.mediaCache as Record<string, unknown>) } : {}),
+    ...(channel === 'wx' && typeof raw.dirtySinceSync === 'boolean' ? { dirtySinceSync: raw.dirtySinceSync } : {}),
   }
+}
+
+function parseCoverCrop(raw: Record<string, unknown>): WxCoverCrop {
+  return {
+    ...(typeof raw.ratio235 === 'string' ? { ratio235: raw.ratio235 } : {}),
+    ...(typeof raw.ratio11 === 'string' ? { ratio11: raw.ratio11 } : {}),
+    ...(typeof raw.filename === 'string' ? { filename: raw.filename } : {}),
+    ...(typeof raw.mime === 'string' ? { mime: raw.mime } : {}),
+    ...(typeof raw.dataUrl === 'string' ? { dataUrl: raw.dataUrl } : {}),
+    ...(typeof raw.assetPath === 'string' ? { assetPath: raw.assetPath } : {}),
+  }
+}
+
+function parseTietuSpec(raw: Record<string, unknown>): TietuSpec {
+  const skinId: TietuSkinId = raw.skinId === 'dark' || raw.skinId === 'warm' ? raw.skinId : 'sage'
+  const aspectRatio: TietuAspectRatio = raw.aspectRatio === '1:1' || raw.aspectRatio === '4:3' ? raw.aspectRatio : '3:4'
+  const tags = Array.isArray(raw.tags) ? raw.tags.filter((t): t is string => typeof t === 'string') : []
+  const rawCards = Array.isArray(raw.cards) ? raw.cards : []
+  const cards: TietuCard[] = []
+  rawCards.forEach((item, idx) => {
+    if (item === null || typeof item !== 'object' || Array.isArray(item)) return
+    const c = item as Record<string, unknown>
+    const id = typeof c.id === 'string' && c.id.length > 0 ? c.id : `card-${idx + 1}`
+    const source: TietuCardSource = c.source === 'upload' || c.source === 'ai-image' ? c.source : 'template'
+    const cRatio: TietuAspectRatio = c.aspectRatio === '1:1' || c.aspectRatio === '4:3' ? c.aspectRatio : aspectRatio
+    const cSkin: TietuSkinId | undefined = c.skinId === 'sage' || c.skinId === 'dark' || c.skinId === 'warm' ? c.skinId : undefined
+    const kind = c.templateKind
+    const templateKind: TietuTemplateKind | undefined =
+      kind === 'cover' || kind === 'compare' || kind === 'grid' || kind === 'showcase' || kind === 'steps' || kind === 'cta'
+        ? kind
+        : undefined
+    let payload: TietuCardPayload | undefined
+    if (c.payload !== null && typeof c.payload === 'object' && !Array.isArray(c.payload)) {
+      const p = c.payload as Record<string, unknown>
+      payload = {
+        heading: typeof p.heading === 'string' ? p.heading : '',
+        ...(typeof p.badge === 'string' ? { badge: p.badge } : {}),
+        ...(typeof p.subheading === 'string' ? { subheading: p.subheading } : {}),
+        ...(Array.isArray(p.bullets) ? { bullets: p.bullets.filter((b): b is string => typeof b === 'string') } : {}),
+        ...(typeof p.highlight === 'string' ? { highlight: p.highlight } : {}),
+      }
+    }
+    cards.push({
+      id,
+      order: typeof c.order === 'number' && Number.isFinite(c.order) ? c.order : idx,
+      source,
+      aspectRatio: cRatio,
+      ...(templateKind ? { templateKind } : {}),
+      ...(cSkin ? { skinId: cSkin } : {}),
+      ...(payload ? { payload } : {}),
+      ...(typeof c.assetPath === 'string' ? { assetPath: c.assetPath } : {}),
+      ...(typeof c.wxMediaId === 'string' ? { wxMediaId: c.wxMediaId } : {}),
+      ...(typeof c.wxMediaHash === 'string' ? { wxMediaHash: c.wxMediaHash } : {}),
+    })
+  })
+  let settings: TietuBottomSettings | undefined
+  if (raw.settings !== null && typeof raw.settings === 'object' && !Array.isArray(raw.settings)) {
+    const s = raw.settings as Record<string, unknown>
+    settings = {
+      ...(typeof s.locationNote === 'string' ? { locationNote: s.locationNote } : {}),
+      ...(typeof s.rewardNote === 'string' ? { rewardNote: s.rewardNote } : {}),
+      ...(typeof s.openComment === 'boolean' ? { openComment: s.openComment } : {}),
+      ...(typeof s.fansOnlyComment === 'boolean' ? { fansOnlyComment: s.fansOnlyComment } : {}),
+      ...(typeof s.linkNote === 'string' ? { linkNote: s.linkNote } : {}),
+    }
+  }
+  return {
+    shortTitle: typeof raw.shortTitle === 'string' ? raw.shortTitle : '',
+    description: typeof raw.description === 'string' ? raw.description : '',
+    tags,
+    skinId,
+    aspectRatio,
+    cards,
+    ...(settings ? { settings } : {}),
+  }
+}
+
+function parseMediaCache(raw: Record<string, unknown>): Record<string, Record<string, WxMediaCacheEntry>> {
+  const out: Record<string, Record<string, WxMediaCacheEntry>> = {}
+  for (const [acct, bucket] of Object.entries(raw)) {
+    if (bucket === null || typeof bucket !== 'object' || Array.isArray(bucket)) continue
+    const entries: Record<string, WxMediaCacheEntry> = {}
+    for (const [hash, entry] of Object.entries(bucket as Record<string, unknown>)) {
+      if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) continue
+      const rec = entry as Record<string, unknown>
+      if (typeof rec.mediaId === 'string' && rec.mediaId.length > 0) {
+        entries[hash] = {
+          mediaId: rec.mediaId,
+          ...(typeof rec.url === 'string' && rec.url.length > 0 ? { url: rec.url } : {}),
+        }
+      }
+    }
+    if (Object.keys(entries).length > 0) out[acct] = entries
+  }
+  return out
 }
 
 function parseSources(value: unknown): SourceRef[] {

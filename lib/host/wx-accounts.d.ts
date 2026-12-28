@@ -8,6 +8,10 @@ export interface WxAccount {
     contentSourceUrl: string;
     openComment: boolean;
     fansOnlyComment: boolean;
+    defaultArticleTheme?: string;
+    defaultTietuSkin?: string;
+    customForbiddenWords?: string[];
+    strictCompliance?: boolean;
 }
 export interface WxRoster {
     version: 1;

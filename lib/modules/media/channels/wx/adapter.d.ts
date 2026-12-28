@@ -79,6 +79,27 @@ export interface WxDeps {
     currentVersion?: (work: Work) => Promise<number>;
     /** Bytes of the inline images the body references. */
     inlineImages?: (work: Work) => Promise<InlineImage[]>;
+    /** Bytes of every image in a Tietu (`newspic`) work, ordered by card order. */
+    tietuImages?: (work: Work) => Promise<Array<{
+        cardId: string;
+        filename: string;
+        mime: 'image/png' | 'image/jpeg';
+        bytes: Uint8Array;
+        sha256: string;
+    }>>;
+    /** Stored cover bytes on disk (when the user previously saved a cover asset on the work). */
+    savedCover?: (work: Work) => Promise<{
+        filename: string;
+        mime: 'image/png' | 'image/jpeg';
+        bytes: Uint8Array;
+        sha256: string;
+    } | undefined>;
+    /** Resolve a non-WeChat local `<img src>` inside `work.articleHtml` into uploadable bytes. */
+    resolveHtmlImage?: (work: Work, src: string) => Promise<{
+        filename: string;
+        mime: 'image/png' | 'image/jpeg';
+        bytes: Uint8Array;
+    } | undefined>;
     /**
      * Theme this account's last probe still allows. Absent means the full theme
      * and links are sent, and the read-back still checks the result.

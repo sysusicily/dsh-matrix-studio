@@ -127,6 +127,14 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
       input: string,
       signal?: AbortSignal,
     ): Promise<RemoteResult<AdapterOutcome>>
+    'studio/createWxWork'(wxType: string, title: string, accountId: string, sessionId: string, optionsJson: string, signal?: AbortSignal): Promise<RemoteResult<Work>>
+    'studio/saveWxArticle'(workId: string, patchJson: string, signal?: AbortSignal): Promise<RemoteResult<Work>>
+    'studio/saveWxCover'(workId: string, filename: string, mime: string, base64: string, signal?: AbortSignal): Promise<RemoteResult<Work>>
+    'studio/saveWxTietu'(workId: string, tietuJson: string, signal?: AbortSignal): Promise<RemoteResult<Work>>
+    'studio/renderTietuCards'(workId: string, cardIdsJson: string, signal?: AbortSignal): Promise<RemoteResult<Work>>
+    'studio/importTietuImage'(workId: string, filename: string, mime: string, base64: string, signal?: AbortSignal): Promise<RemoteResult<Work>>
+    'studio/readWxAsset'(workId: string, assetPath: string, signal?: AbortSignal): Promise<RemoteResult<string>>
+    'studio/convertWxWork'(workId: string, targetType: string, sessionId: string, signal?: AbortSignal): Promise<RemoteResult<Work>>
   }
 
   interface TypertRemoteNamespaceMap {
@@ -963,5 +971,109 @@ export const studioRemote: TypertRemoteContribution = {
     ],
     cancellation: { parameter: 'signal' },
     result: identity('dsh-matrix-studio#AdapterOutcome'),
+  }, {
+    id: 'dsh-matrix-studio#studio/createWxWork',
+    service: 'studio',
+    namespace: 'studio',
+    method: 'createWxWork',
+    invocation: { kind: 'direct' },
+    parameters: [
+      { name: 'wxType', wire: 'wxType', source: 'json', codec: stringCodec },
+      { name: 'title', wire: 'title', source: 'json', codec: stringCodec },
+      { name: 'accountId', wire: 'accountId', source: 'json', codec: stringCodec },
+      { name: 'sessionId', wire: 'sessionId', source: 'json', codec: stringCodec },
+      { name: 'optionsJson', wire: 'optionsJson', source: 'json', codec: stringCodec },
+    ],
+    cancellation: { parameter: 'signal' },
+    result: identity('dsh-matrix-studio#Work'),
+  }, {
+    id: 'dsh-matrix-studio#studio/saveWxArticle',
+    service: 'studio',
+    namespace: 'studio',
+    method: 'saveWxArticle',
+    invocation: { kind: 'direct' },
+    parameters: [
+      { name: 'workId', wire: 'workId', source: 'json', codec: stringCodec },
+      { name: 'patchJson', wire: 'patchJson', source: 'json', codec: stringCodec },
+    ],
+    cancellation: { parameter: 'signal' },
+    result: identity('dsh-matrix-studio#Work'),
+  }, {
+    id: 'dsh-matrix-studio#studio/saveWxCover',
+    service: 'studio',
+    namespace: 'studio',
+    method: 'saveWxCover',
+    invocation: { kind: 'direct' },
+    parameters: [
+      { name: 'workId', wire: 'workId', source: 'json', codec: stringCodec },
+      { name: 'filename', wire: 'filename', source: 'json', codec: stringCodec },
+      { name: 'mime', wire: 'mime', source: 'json', codec: stringCodec },
+      { name: 'base64', wire: 'base64', source: 'json', codec: stringCodec },
+    ],
+    cancellation: { parameter: 'signal' },
+    result: identity('dsh-matrix-studio#Work'),
+  }, {
+    id: 'dsh-matrix-studio#studio/saveWxTietu',
+    service: 'studio',
+    namespace: 'studio',
+    method: 'saveWxTietu',
+    invocation: { kind: 'direct' },
+    parameters: [
+      { name: 'workId', wire: 'workId', source: 'json', codec: stringCodec },
+      { name: 'tietuJson', wire: 'tietuJson', source: 'json', codec: stringCodec },
+    ],
+    cancellation: { parameter: 'signal' },
+    result: identity('dsh-matrix-studio#Work'),
+  }, {
+    id: 'dsh-matrix-studio#studio/renderTietuCards',
+    service: 'studio',
+    namespace: 'studio',
+    method: 'renderTietuCards',
+    invocation: { kind: 'direct' },
+    parameters: [
+      { name: 'workId', wire: 'workId', source: 'json', codec: stringCodec },
+      { name: 'cardIdsJson', wire: 'cardIdsJson', source: 'json', codec: stringCodec },
+    ],
+    cancellation: { parameter: 'signal' },
+    result: identity('dsh-matrix-studio#Work'),
+  }, {
+    id: 'dsh-matrix-studio#studio/importTietuImage',
+    service: 'studio',
+    namespace: 'studio',
+    method: 'importTietuImage',
+    invocation: { kind: 'direct' },
+    parameters: [
+      { name: 'workId', wire: 'workId', source: 'json', codec: stringCodec },
+      { name: 'filename', wire: 'filename', source: 'json', codec: stringCodec },
+      { name: 'mime', wire: 'mime', source: 'json', codec: stringCodec },
+      { name: 'base64', wire: 'base64', source: 'json', codec: stringCodec },
+    ],
+    cancellation: { parameter: 'signal' },
+    result: identity('dsh-matrix-studio#Work'),
+  }, {
+    id: 'dsh-matrix-studio#studio/readWxAsset',
+    service: 'studio',
+    namespace: 'studio',
+    method: 'readWxAsset',
+    invocation: { kind: 'direct' },
+    parameters: [
+      { name: 'workId', wire: 'workId', source: 'json', codec: stringCodec },
+      { name: 'assetPath', wire: 'assetPath', source: 'json', codec: stringCodec },
+    ],
+    cancellation: { parameter: 'signal' },
+    result: stringCodec,
+  }, {
+    id: 'dsh-matrix-studio#studio/convertWxWork',
+    service: 'studio',
+    namespace: 'studio',
+    method: 'convertWxWork',
+    invocation: { kind: 'direct' },
+    parameters: [
+      { name: 'workId', wire: 'workId', source: 'json', codec: stringCodec },
+      { name: 'targetType', wire: 'targetType', source: 'json', codec: stringCodec },
+      { name: 'sessionId', wire: 'sessionId', source: 'json', codec: stringCodec },
+    ],
+    cancellation: { parameter: 'signal' },
+    result: identity('dsh-matrix-studio#Work'),
   }],
 }

@@ -54,6 +54,60 @@ export interface Block {
 export type { InlineRun };
 /** How a draft read-back compared with the HTML we sent. Absent on older receipts. */
 export type Fidelity = 'match' | 'mismatch' | 'unread';
+export type WxContentType = 'article' | 'tietu';
+export type TietuCardSource = 'template' | 'upload' | 'ai-image';
+export type TietuTemplateKind = 'cover' | 'compare' | 'grid' | 'showcase' | 'steps' | 'cta';
+export type TietuSkinId = 'sage' | 'dark' | 'warm';
+export type TietuAspectRatio = '3:4' | '1:1' | '4:3';
+export interface TietuCardPayload {
+    badge?: string;
+    heading: string;
+    subheading?: string;
+    bullets?: string[];
+    highlight?: string;
+}
+export interface TietuCard {
+    id: string;
+    order: number;
+    source: TietuCardSource;
+    templateKind?: TietuTemplateKind;
+    skinId?: TietuSkinId;
+    aspectRatio: TietuAspectRatio;
+    payload?: TietuCardPayload;
+    /** Local asset filename relative to work assets dir or absolute path. */
+    assetPath?: string;
+    /** Cached WeChat permanent material media_id for unchanged uploads. */
+    wxMediaId?: string;
+    wxMediaHash?: string;
+}
+export interface TietuBottomSettings {
+    locationNote?: string;
+    rewardNote?: string;
+    openComment?: boolean;
+    fansOnlyComment?: boolean;
+    linkNote?: string;
+}
+export interface TietuSpec {
+    shortTitle: string;
+    description: string;
+    tags: string[];
+    skinId: TietuSkinId;
+    aspectRatio: TietuAspectRatio;
+    cards: TietuCard[];
+    settings?: TietuBottomSettings;
+}
+export interface WxCoverCrop {
+    ratio235?: string;
+    ratio11?: string;
+    filename?: string;
+    mime?: string;
+    dataUrl?: string;
+    assetPath?: string;
+}
+export interface WxMediaCacheEntry {
+    mediaId: string;
+    url?: string;
+}
 export interface Evidence {
     id: string;
     source: string;
@@ -104,6 +158,24 @@ export interface Work {
     brief?: Brief;
     /** Materials this work draws on. Bodies live in snapshots, not here. */
     sources?: SourceRef[];
+    /** WeChat creation mode (`'article'` when omitted on legacy `wx` works). */
+    wxType?: WxContentType;
+    /** Selected mobile typography template id for WeChat articles. */
+    articleThemeId?: string;
+    /** Canonical WeChat Draft Box-compatible inline-style HTML for `wxType === 'article'`. */
+    articleHtml?: string;
+    /** Explicit digest text for WeChat articles. */
+    articleDigest?: string;
+    /** Dual-ratio cover metadata for WeChat articles. */
+    coverCrop?: WxCoverCrop;
+    /** Structured state for `wxType === 'tietu'` image-posts. */
+    tietu?: TietuSpec;
+    /** Source work id when created via Article <-> Tietu cross-format conversion. */
+    derivedFromWorkId?: string;
+    /** Per-account sha256 -> WeChat media_id cache for incremental `draft/update`. */
+    mediaCache?: Record<string, Record<string, WxMediaCacheEntry>>;
+    /** True when local edits occurred after the last successful draft push/update. */
+    dirtySinceSync?: boolean;
 }
 /**
  * One material a work draws on. The body is a separate snapshot file keyed by
@@ -163,6 +235,19 @@ export declare function withFidelity(work: Work, draftId: string, fidelity: Fide
     version?: number;
     differences?: readonly string[];
 }): Work;
+/** Resolve a WeChat work's creation type; legacy `wx` works without `wxType` default to `'article'`. */
+export declare function wxTypeOf(work: Work): WxContentType;
+export declare function withWxType(work: Work, wxType: WxContentType): Work;
+export declare function withArticleContent(work: Work, patch: {
+    title?: string;
+    articleHtml?: string;
+    articleThemeId?: string;
+    articleDigest?: string;
+    coverCrop?: WxCoverCrop;
+}, now?: string): Work;
+export declare function withTietu(work: Work, tietu: TietuSpec, now?: string): Work;
+export declare function withMediaCache(work: Work, accountId: string, entries: Readonly<Record<string, WxMediaCacheEntry>>): Work;
+export declare function withDerivedFrom(work: Work, sourceWorkId: string): Work;
 export declare function validDocTitle(title: string): boolean;
 /** Replace the title. Block text, revision, status, and evidence stay as they were. */
 export declare function withTitle(work: Work, title: string): Work;

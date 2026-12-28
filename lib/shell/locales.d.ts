@@ -207,6 +207,12 @@ export declare const zh: {
     readonly pageConfig: '配置';
     readonly pageCreate: '创作';
     readonly pageSources: '来源';
+    readonly pageWxArticle: '文章创作';
+    readonly pageWxTietu: '贴图创作';
+    readonly wxSettings: '公众号设置';
+    readonly xhsPlaceholderTitle: '小红书创作工作台 · 即将上线';
+    readonly xhsPlaceholderDesc: '当前优先打磨公众号文章与贴图自动化创作流水线。小红书保留一级占位入口，后续将复用同一套 3:4 卡片模板引擎上线。';
+    readonly xhsBackToWx: '进入公众号文章创作';
     readonly sourcesLead: '这里的工具决定素材能从哪来。缺一个也照样能写：本地文件和粘贴的正文一直可用。';
     readonly sourcesHint: '安装与授权在宿主的插件页完成，这里只显示状态。';
     readonly toolsCloudGroup: '云文档';

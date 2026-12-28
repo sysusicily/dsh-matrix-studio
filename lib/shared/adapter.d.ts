@@ -50,6 +50,10 @@ export interface AdapterOutcome {
     draftSourceUrl?: string;
     openComment?: boolean;
     fansOnlyComment?: boolean;
+    defaultArticleTheme?: string;
+    defaultTietuSkin?: string;
+    customForbiddenWords?: string[];
+    strictCompliance?: boolean;
     /** Masked mini-program AppID. The raw id is not returned. */
     mpAppIdMask?: string;
     /** Masked mini-program AppSecret. Only the last four characters are visible. */

@@ -67,10 +67,10 @@ export function defaultStudioView(entries: ModuleEntries = moduleEntries): Studi
 
 function mediaLanding(): StudioView {
   return {
-    space: { domain: 'media', channel: 'wx', page: 'create' },
+    space: { domain: 'media', channel: 'wx', page: 'wx-article' },
     openDomains: ['media'],
     openChannels: ['wx'],
-    lastPage: {},
+    lastPage: { wx: 'wx-article' },
     canvasOpen: false,
   }
 }
@@ -221,8 +221,19 @@ function parseSpace(value: unknown): StudioSpace | undefined {
   if (channel !== undefined && stage !== undefined) return undefined
   if (isChannelId(channel)) {
     if (!domain.channels.includes(channel)) return undefined
-    if (!isPageId(page) || !pagesFor(channel).includes(page)) return undefined
-    return { domain: domain.id, channel, page }
+    const allowed = pagesFor(channel)
+    if (allowed.length === 0) {
+      // Placeholder channel (e.g. xhs): migrate any legacy sub-page to the channel root.
+      return { domain: domain.id, channel }
+    }
+    if (isPageId(page) && allowed.includes(page)) {
+      return { domain: domain.id, channel, page }
+    }
+    // Migrate legacy persisted `wx` pages (config/create/sources/board) to `wx-article`.
+    if (channel === 'wx' && isPageId(page)) {
+      return { domain: domain.id, channel: 'wx', page: 'wx-article' }
+    }
+    return undefined
   }
   if (channel !== undefined) return undefined
   if (typeof stage === 'string') {
@@ -239,8 +250,13 @@ function parseLastPage(value: unknown): Partial<Record<ChannelId, PageId>> {
   const pages: Partial<Record<ChannelId, PageId>> = {}
   for (const channel of ['wx', 'xhs', 'doc'] as const) {
     const page = value[channel]
-    if (!isPageId(page) || !pagesFor(channel).includes(page)) continue
-    pages[channel] = page
+    const allowed = pagesFor(channel)
+    if (allowed.length === 0 || !isPageId(page)) continue
+    if (allowed.includes(page)) {
+      pages[channel] = page
+    } else if (channel === 'wx') {
+      pages.wx = 'wx-article'
+    }
   }
   return pages
 }
@@ -277,7 +293,12 @@ function isChannelId(value: unknown): value is ChannelId {
  * this only rejects values that name no page at all.
  */
 function isPageId(value: unknown): value is PageId {
-  return value === 'config' || value === 'create' || value === 'sources' || value === 'board'
+  return value === 'config'
+    || value === 'create'
+    || value === 'sources'
+    || value === 'board'
+    || value === 'wx-article'
+    || value === 'wx-tietu'
 }
 
 function isWorkStatus(value: unknown): value is WorkStatus {

@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  <strong>A local document workbench for <a href="https://www.deepseek.com/download/">DeepSeek Harness</a></strong>
+  <strong>A local document &amp; self-media creation workbench for <a href="https://www.deepseek.com/download/">DeepSeek Harness</a></strong>
 </p>
 
 <p align="center">
@@ -19,43 +19,43 @@
 
 ---
 
-**Matrix Studio (`dsh-matrix-studio`)** is a center-column plugin for [DeepSeek Harness](https://www.deepseek.com/download/). Chat on the left, edit the document on the right. Documents stay on this computer, so you can keep going in a new session.
+**Matrix Studio (`dsh-matrix-studio`)** is a center-column plugin for [DeepSeek Harness](https://www.deepseek.com/download/). Chat on the left, edit your work on the right. Every work lives locally on this computer, so you can pick up right where you left off in any session.
 
-You can write **HTML, Word (`.docx`), and PowerPoint (`.pptx`)**.
+Available today: **Workbench (HTML, Word `.docx`, PowerPoint `.pptx`)** and **Self-media / WeChat Official Account (Articles &amp; Image-Posts, syncing directly to the WeChat Draft Box)**.
 
 ## Features
 
-### HTML
+### Workbench · HTML / Word / PowerPoint
 
-- Generate a laid-out page in chat, or open a local HTML file or a web URL.
-- Select a sentence, image, table, or card, and ask the model to change only that part.
-- Edit text, replace images, view source, and export a single HTML file. Pages with scripts can be previewed and picked interactively.
+- **HTML**: Generate a laid-out page in chat or open a local HTML file / web URL. Select a sentence, image, table, or card to revise only that part. Supports direct editing, source view, interactive preview, and single-file export.
+- **Word (`.docx`)**: Start from a Chinese template or import an existing `.docx`. Revise locally while preserving charts, equations, and complex objects, then export a `.docx` that opens cleanly in Word or WPS.
+- **PowerPoint (`.pptx`)**: Start from a 16:9 template or import an existing `.pptx`. Edit titles, bullets, tables, and images slide by slide, reorder slides, and export `.pptx`.
+- **Shared**: Document list tracks generating, pending, and unread states, with undo, redo, and one-click version restore.
 
-### Word
+> Paginated preview, slide preview, and opening legacy `.doc` / `.ppt` files require the host Office engine. Editing and export still work without it.
 
-- Start from a Chinese template, or import an existing `.docx`.
-- Select content in the reader and revise it locally. Charts, equations, and similar objects stay as they are.
-- Export a `.docx` that still opens in Word or WPS.
+### Self-media · WeChat Official Account (Articles &amp; Image-Posts)
 
-### PowerPoint
-
-- Start from a 16:9 Chinese template, or import an existing `.pptx`.
-- Revise titles, bullets, tables, and images slide by slide. Add, remove, or reorder slides.
-- Export a `.pptx` that still opens in PowerPoint or WPS.
-
-### Shared
-
-- The document list shows which pieces are generating, waiting for confirmation, or ready to review.
-- Undo, redo, and restore earlier versions.
-
-Paginated preview, slide preview, and opening legacy `.doc` / `.ppt` files need the host Office engine. Editing and export still work without it.
+- **WeChat Articles (`news`)**:
+  - Reuses Workbench's host native conversation slot, surgical quote-to-chat editing, inline editing, and version rollback.
+  - **Strict WeChat-compatible HTML**: Generated, edited, previewed, and pushed as inline-style whitelisted HTML (no `<style>`, `class`, or CSS variables left behind) for 1:1 draft fidelity.
+  - **4 mobile reading typography templates**: Editorial Sage (default), Warm Paper, Minimalist Ink, and Tech Slate, with dual-ratio cover (`2.35:1` / `1:1`) support and automatic inline image upload.
+  - **Built-in editorial &amp; compliance checks**: 80–150 char opening lead check, mobile paragraph guidance, and real-time Advertising Law extreme-word detection with one-click objective replacement.
+- **WeChat Image-Posts / Tietu (`newspic`)**:
+  - **1:1 official WeChat image-post editor layout**: horizontal 3:4 drag-sortable image strip + dashed upload dropzone, borderless title with live `x/20` counter (32-char hard guard), plain-text description with `#topic` chips, bottom 4-row native settings card (location / reward / comments / links), and live phone swipe preview.
+  - **HTML/CSS card template engine + local image mixing**: 6 card archetypes × 3 visual skins rendered locally into crisp `1080×1440` PNGs via `sharp`, freely mixable with local JPG/PNG images (1–20 total).
+  - **Strict plain-text description**: Automatically strips HTML and Markdown syntax, preserving plain text, newlines, Emoji, and `#hashtags` (≤1000 chars).
+- **Multi-account &amp; in-place draft sync**:
+  - Top-bar **Account Switcher Pill** and **`WeChat Settings`** 4-tab slide-over drawer (Accounts &amp; Credentials, Draft &amp; Typography Defaults, Editorial &amp; Compliance Rules, Material Sources). Works can be created offline before binding credentials.
+  - Account-scoped Works Library with 4-state sync filtering (All / Drafting / Synced / Pending Update), search, and **one-click Article ↔ Image-Post conversion**.
+  - Unified Preflight Push Gate: first push calls `draft/add`, subsequent updates call `draft/update` in place (with per-account `sha256` image caching and one-click recovery if the remote draft was deleted).
 
 ## Module status
 
 | Domain | Status | Notes |
 | --- | --- | --- |
-| **Workbench** | Available | HTML / Word / PPT documents |
-| **Self-media** | Planned | WeChat Official Account, Xiaohongshu |
+| **Workbench** | Available | HTML / Word / PPT document creation |
+| **Self-media** | Available | WeChat Official Account (Articles &amp; Image-Posts, Draft Box sync); Xiaohongshu placeholder coming soon |
 | **Stocks** | Planned | Catalog entry is registered |
 | **Commerce** | Planned | Catalog entry is registered |
 
@@ -156,7 +156,7 @@ Run these from the repository root:
 
 ```bash
 pnpm run accept     # Build, check lib/, then run the workbench document suite
-pnpm test           # Full Vitest: workbench plus implemented media that is hidden by default
+pnpm test           # Full Vitest: workbench plus Self-media (WeChat Articles & Image-Posts)
 pnpm run e2e:office # Default workbench click-through on an isolated host: HTML / Word / PPT
 ```
 

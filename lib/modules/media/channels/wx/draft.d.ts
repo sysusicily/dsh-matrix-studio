@@ -7,7 +7,7 @@
  * missing image is never sent.
  */
 import { type ArticleTheme, type ArticleWarning } from '../../../../shared/article.js';
-import { type Block, type Work } from '../../../../shared/work.js';
+import { type Block, type TietuSpec, type Work } from '../../../../shared/work.js';
 import { type WxHttp } from './http.js';
 import { type ProbeCode } from './probe.js';
 import { type WxDraftSettings } from './settings.js';
@@ -39,12 +39,12 @@ export interface InlineImage {
 }
 export type DraftFailure = {
     ok: false;
-    code: ProbeCode | 'cover' | 'empty' | 'image' | 'title-long' | 'digest-long' | 'author-long';
+    code: ProbeCode | 'cover' | 'empty' | 'image' | 'title-long' | 'digest-long' | 'author-long' | 'draft-missing' | 'tietu-invalid';
     detail?: string;
 };
 /**
  * The body a draft write would send, with no image URLs resolved.
- * `serializeArticle` decides title, digest, and which blocks reach the body.
+ * Supports both canonical `work.articleHtml` (V2) and legacy `work.blocks`.
  */
 export declare function articleFields(work: Work, digestOverride?: string, presentation?: {
     theme?: ArticleTheme;
@@ -71,8 +71,30 @@ export declare function coverFromPayload(value: unknown): CoverBytes | undefined
 export declare function uploadCover(http: WxHttp, accessToken: string, cover: CoverBytes): Promise<{
     ok: true;
     mediaId: string;
+    url?: string;
 } | DraftFailure>;
 export declare function addDraft(http: WxHttp, accessToken: string, fields: DraftFields, thumbMediaId: string, options: DraftOptions): Promise<{
+    ok: true;
+    draftId: string;
+} | DraftFailure>;
+/** Update an existing WeChat article draft (`index: 0`) in place via `draft/update`. */
+export declare function updateDraft(http: WxHttp, accessToken: string, draftId: string, fields: DraftFields, thumbMediaId: string, options: DraftOptions): Promise<{
+    ok: true;
+    draftId: string;
+} | DraftFailure>;
+/** Create a new WeChat image-post (`article_type: "newspic"`) draft. */
+export declare function addNewspicDraft(http: WxHttp, accessToken: string, spec: TietuSpec, imageMediaIds: readonly string[], options: {
+    openComment: boolean;
+    fansOnlyComment: boolean;
+}): Promise<{
+    ok: true;
+    draftId: string;
+} | DraftFailure>;
+/** Update an existing WeChat image-post (`article_type: "newspic"`) draft in place via `draft/update`. */
+export declare function updateNewspicDraft(http: WxHttp, accessToken: string, draftId: string, spec: TietuSpec, imageMediaIds: readonly string[], options: {
+    openComment: boolean;
+    fansOnlyComment: boolean;
+}): Promise<{
     ok: true;
     draftId: string;
 } | DraftFailure>;

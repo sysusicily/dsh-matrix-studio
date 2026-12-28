@@ -1,6 +1,7 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
 import sharp from 'sharp'
 import { DocAssets, readWebpDimensions, resolveHostSharpBase } from '../src/host/doc-assets.js'
@@ -54,5 +55,27 @@ describe('DocAssets sharp deduplication and WebP header parsing', () => {
     expect(fullUrl).toMatch(/^data:image\/webp;base64,/)
     // Small WebP (<= 2048x2048) returns verbatim without native sharp re-encode
     expect(thumbUrl).toBe(fullUrl)
+  })
+
+  it('never statically imports sharp in host/src modules (prevents macOS duplicate libvips-cpp dylib)', async () => {
+    const srcRoot = fileURLToPath(new URL('../src', import.meta.url))
+    const offenders: string[] = []
+    async function scan(dir: string): Promise<void> {
+      for (const entry of await readdir(dir, { withFileTypes: true })) {
+        const full = join(dir, entry.name)
+        if (entry.isDirectory()) {
+          await scan(full)
+          continue
+        }
+        if (!/\.(?:ts|tsx|mts|cts|js|mjs|cjs)$/.test(entry.name)) continue
+        const text = await readFile(full, 'utf8')
+        // Match static runtime imports of 'sharp' (excluding `import type`).
+        if (/^\s*import\s+(?!type\b)[^;\n]*['"]sharp['"]/m.test(text)) {
+          offenders.push(full)
+        }
+      }
+    }
+    await scan(srcRoot)
+    expect(offenders).toEqual([])
   })
 })

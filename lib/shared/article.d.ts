@@ -6,7 +6,7 @@
  *
  * Pure: no filesystem, no network, no clock.
  */
-import type { Block } from './work.js';
+import type { Block, Work } from './work.js';
 /** Field limits the official draft box enforces. */
 export declare const ARTICLE_LIMITS: {
     readonly title: 64;
@@ -19,7 +19,29 @@ export declare const ARTICLE_LIMITS: {
  * A tag the serializer may emit. Anything else is escaped to text, so a
  * document that arrives with scripts cannot inject markup into a preview.
  */
-export declare const ARTICLE_TAGS: readonly ['section', 'p', 'h2', 'h3', 'blockquote', 'ul', 'ol', 'li', 'strong', 'em', 'a', 'img', 'figure', 'figcaption', 'br'];
+export declare const ARTICLE_TAGS: readonly ['section', 'p', 'h2', 'h3', 'blockquote', 'ul', 'ol', 'li', 'strong', 'em', 'span', 'a', 'img', 'figure', 'figcaption', 'table', 'thead', 'tbody', 'tr', 'th', 'td', 'pre', 'code', 'br', 'hr'];
+export declare const ARTICLE_TEMPLATE_IDS: readonly ['editorial-sage', 'warm-paper', 'minimalist-ink', 'tech-slate'];
+export type ArticleTemplateId = typeof ARTICLE_TEMPLATE_IDS[number];
+export interface ArticleTemplateSpec {
+    id: ArticleTemplateId;
+    name: string;
+    tagline: string;
+    accentColor: string;
+    canvasBg: string;
+    theme: ArticleTheme;
+    h3: string;
+    strong: string;
+    code: string;
+    pre: string;
+    hr: string;
+    table: string;
+    th: string;
+    td: string;
+    wrapper: string;
+}
+/** Four mobile-optimized WeChat reading templates with inline CSS and absolute hex colors. */
+export declare const ARTICLE_TEMPLATES: Record<ArticleTemplateId, ArticleTemplateSpec>;
+export declare function articleTemplateFor(id: string | undefined): ArticleTemplateSpec;
 export interface ArticleTheme {
     body: string;
     heading: string;
@@ -80,4 +102,27 @@ export declare function serializeList(text: string, theme: ArticleTheme): string
  * Cover, source, and digest are fields on the draft request, not body content.
  */
 export declare function serializeArticle(input: ArticleInput): Article;
+export interface SanitizeWechatHtmlOptions {
+    linksKept?: boolean;
+    /** Replace image `src` attributes (e.g. local asset path -> WeChat mmbiz URL). */
+    resolveImgSrc?: (src: string) => string | undefined;
+    /** Wrap output in a root `<section>` carrying template font & base ink color. */
+    wrapRoot?: boolean;
+}
+/**
+ * Normalize arbitrary HTML into 100% WeChat Draft Box-compatible inline-style HTML.
+ * - Drops `<style>`, `<script>`, `<iframe>`, `class`, `id`, `on*`, `var(--*)`, `position:fixed`.
+ * - Maps h1 -> h2 and h4..h6 -> h3 so hierarchy stays clean on mobile.
+ * - Applies the chosen mobile reading template's inline CSS with absolute hex colors.
+ */
+export declare function sanitizeWechatHtml(rawHtml: string, templateId?: string, options?: SanitizeWechatHtmlOptions): string;
+/** Extract clean plain text from WeChat HTML for word counting and digest generation. */
+export declare function extractPlainTextFromHtml(html: string): string;
+/** Generate a compliant <=120 char digest from explicit digest or opening paragraph of HTML. */
+export declare function extractDigestFromHtml(html: string, explicit?: string): string;
+/**
+ * Produce canonical WeChat-compatible inline HTML for any `wx` article work:
+ * prefers `work.articleHtml` when present, and falls back smoothly to serializing legacy `work.blocks`.
+ */
+export declare function workToWechatHtml(work: Work, templateId?: string, options?: SanitizeWechatHtmlOptions): string;
 //# sourceMappingURL=article.d.ts.map

@@ -3,10 +3,13 @@
  * Secrets are read from a vault. Search uses public web results and keeps only articles that open.
  */
 
+import { createHash } from 'node:crypto'
 import type { AdapterNote, AdapterOutcome, ChannelAdapter, WxAccountSummary } from '../../../../shared/adapter.js'
 import { compareHtml } from '../../../../shared/style-fingerprint.js'
-import { DEFAULT_ARTICLE_THEME, type ArticleTheme } from '../../../../shared/article.js'
-import { withFidelity, type Work } from '../../../../shared/work.js'
+import { DEFAULT_ARTICLE_THEME, sanitizeWechatHtml, type ArticleTheme } from '../../../../shared/article.js'
+import { isWechatImage } from '../../../../shared/style-fingerprint.js'
+import { validateTietu } from '../../../../shared/tietu.js'
+import { withFidelity, withMediaCache, wxTypeOf, type Work, type WxMediaCacheEntry } from '../../../../shared/work.js'
 import { cacheFrom, collectBoard } from './board.js'
 import {
   articleFromHtml,
@@ -18,11 +21,14 @@ import {
 import { credentialsFromInput, maskTail, type WxCredentials } from './credentials.js'
 import {
   addDraft,
+  addNewspicDraft,
   articleFields,
   coverFromPayload,
   readDraft,
   resolveSourceUrl,
   unresolvedImages,
+  updateDraft,
+  updateNewspicDraft,
   uploadCover,
   withHostedImageRefs,
   withSourceUrl,
@@ -96,6 +102,12 @@ export interface WxDeps {
   currentVersion?: (work: Work) => Promise<number>
   /** Bytes of the inline images the body references. */
   inlineImages?: (work: Work) => Promise<InlineImage[]>
+  /** Bytes of every image in a Tietu (`newspic`) work, ordered by card order. */
+  tietuImages?: (work: Work) => Promise<Array<{ cardId: string; filename: string; mime: 'image/png' | 'image/jpeg'; bytes: Uint8Array; sha256: string }>>
+  /** Stored cover bytes on disk (when the user previously saved a cover asset on the work). */
+  savedCover?: (work: Work) => Promise<{ filename: string; mime: 'image/png' | 'image/jpeg'; bytes: Uint8Array; sha256: string } | undefined>
+  /** Resolve a non-WeChat local `<img src>` inside `work.articleHtml` into uploadable bytes. */
+  resolveHtmlImage?: (work: Work, src: string) => Promise<{ filename: string; mime: 'image/png' | 'image/jpeg'; bytes: Uint8Array } | undefined>
   /**
    * Theme this account's last probe still allows. Absent means the full theme
    * and links are sent, and the read-back still checks the result.
@@ -111,7 +123,7 @@ const PROBE_LIMIT_MS = 8_000
 
 function denied(
   code: ProbeCode | 'unconfigured' | 'cover' | 'pending' | 'empty' | 'source-url' | 'duplicate' | 'has-works'
-    | 'image' | 'title-long' | 'digest-long' | 'author-long',
+    | 'image' | 'title-long' | 'digest-long' | 'author-long' | 'draft-missing' | 'tietu-invalid',
   credentials?: WxCredentials,
   detail?: string,
 ): AdapterOutcome {
@@ -352,6 +364,12 @@ async function deliverDraft(deps: WxDeps, http: WxHttp, payload: string): Promis
     openComment?: unknown
     fansOnlyComment?: unknown
     recheck?: unknown
+    /** Explicitly request in-place update (`draft/update`) when a draftId exists. */
+    updateExisting?: unknown
+    /** Force creating a brand-new draft via `draft/add` (e.g. after remote draft deletion). */
+    forceNew?: unknown
+    /** Override accountId when pushing a work created offline without an accountId yet. */
+    accountId?: unknown
   }
   try {
     request = JSON.parse(payload) as typeof request
@@ -367,17 +385,42 @@ async function deliverDraft(deps: WxDeps, http: WxHttp, payload: string): Promis
     return { status: 'failed', failure: 'failed' }
   }
   if (work.channel !== 'wx') return { status: 'unavailable', reason: 'adapter-unavailable' }
-  // 已交付 has its draft already; 待复核 means a previous write is unconfirmed.
-  // Both 创作中 (a work with a body but no adoption) and 待确认 are writable, so
-  // a work created before the pipeline still delivers exactly as it did before.
-  if (work.status === '已交付') return { status: 'stopped', failure: 'failed', work }
+  if (
+    (work.articleHtml !== undefined || work.tietu !== undefined)
+    && typeof request.accountId === 'string'
+    && request.accountId.trim().length > 0
+    && work.accountId === undefined
+  ) {
+    work = { ...work, accountId: request.accountId.trim() }
+  }
+
+  // Dispatch Tietu (`newspic`) works through the dedicated newspic pipeline.
+  if (wxTypeOf(work) === 'tietu') {
+    return deliverTietuDraft(deps, http, work, request)
+  }
+
+  const wantsUpdate = work.receipt?.draftId !== undefined
+    && request.forceNew !== true
+    && (request.updateExisting === true || work.dirtySinceSync === true)
+
+  // Legacy 已交付 without an explicit update or dirty state stays stopped (preserves existing spec).
+  if (work.status === '已交付' && !wantsUpdate && request.forceNew !== true) {
+    return { status: 'stopped', failure: 'failed', work }
+  }
   if (work.status === '待复核') {
     if (request.recheck === true && work.receipt?.fidelity === 'unread' && work.receipt.draftId.length > 0) {
       return recheckDraft(deps, http, work)
     }
-    return denied('pending', undefined, work.status)
+    if (!wantsUpdate && request.forceNew !== true) return denied('pending', undefined, work.status)
   }
-  const cover = coverFromPayload(request.cover)
+
+  let cover = coverFromPayload(request.cover)
+  if (cover === undefined && deps.savedCover !== undefined) {
+    const storedCover = await deps.savedCover(work).catch(() => undefined)
+    if (storedCover !== undefined) {
+      cover = { filename: storedCover.filename, mime: storedCover.mime, bytes: storedCover.bytes }
+    }
+  }
   if (cover === undefined) return denied('cover')
 
   // The version the user confirmed must still be the body on disk. This is the
@@ -395,7 +438,9 @@ async function deliverDraft(deps: WxDeps, http: WxHttp, payload: string): Promis
   if (fields.warnings.includes('digest-truncated')) return denied('digest-long')
 
   const resolved = await credentialsForDelivery(deps, work)
-  if (resolved.missingAccount) return { status: 'failed', failure: 'failed', work }
+  if (resolved.missingAccount) {
+    return work.articleHtml !== undefined ? denied('unconfigured') : { status: 'failed', failure: 'failed', work }
+  }
   const settings = resolved.settings
   // The gate may override the account's draft defaults for this one write.
   const author = textOr(request.author, settings.author)
@@ -412,15 +457,29 @@ async function deliverDraft(deps: WxDeps, http: WxHttp, payload: string): Promis
   if (charCountOf(author) > AUTHOR_MAX) return denied('author-long')
   const token = await fetchToken(http, credentials)
   if (!token.ok) return { ...denied(token.code, credentials, token.detail), work }
-  const uploaded = await uploadCover(http, token.accessToken, cover)
-  if (!uploaded.ok) return { ...denied(uploaded.code, credentials, uploaded.detail), work }
+
+  // Per-account sha256 -> media_id cache avoids re-uploading unchanged covers on draft/update.
+  const acctKey = work.accountId ?? 'default'
+  const existingCache = work.mediaCache?.[acctKey] ?? {}
+  const newCacheEntries: Record<string, WxMediaCacheEntry> = {}
+  const coverHash = createHash('sha256').update(cover.bytes).digest('hex')
+  let thumbMediaId = existingCache[coverHash]?.mediaId
+  if (thumbMediaId === undefined) {
+    const uploaded = await uploadCover(http, token.accessToken, cover)
+    if (!uploaded.ok) return { ...denied(uploaded.code, credentials, uploaded.detail), work }
+    thumbMediaId = uploaded.mediaId
+    newCacheEntries[coverHash] = {
+      mediaId: uploaded.mediaId,
+      ...(uploaded.url !== undefined ? { url: uploaded.url } : {}),
+    }
+  }
 
   // Inline images first: a draft with a missing image must never be sent.
   const inline = await uploadInlineImages(http, token.accessToken, work, deps.inlineImages)
   if (!inline.ok) {
     return { ...denied('image', credentials, inline.detail), work }
   }
-  const withImages = inline.urls.size === 0
+  let withImages = inline.urls.size === 0
     ? fields
     : (() => {
       const article = serializeArticle({
@@ -437,21 +496,52 @@ async function deliverDraft(deps: WxDeps, http: WxHttp, payload: string): Promis
         warnings: [...article.warnings],
       }
     })()
+
+  // V2 HTML articles may embed `data:image/...` or local asset `<img>` tags directly in `articleHtml`.
+  if (typeof work.articleHtml === 'string' && /<img\b/i.test(withImages.content)) {
+    const htmlImgResult = await uploadHtmlInlineImages(
+      http,
+      token.accessToken,
+      work,
+      withImages.content,
+      existingCache,
+      newCacheEntries,
+      deps.resolveHtmlImage,
+    )
+    if (!htmlImgResult.ok) {
+      return { ...denied('image', credentials, htmlImgResult.detail), work }
+    }
+    if (htmlImgResult.replaced.size > 0) {
+      withImages = {
+        ...withImages,
+        content: sanitizeWechatHtml(withImages.content, work.articleThemeId, {
+          linksKept: presentation.linksKept,
+          resolveImgSrc: src => htmlImgResult.replaced.get(src) ?? src,
+        }),
+      }
+    }
+  }
   // A block whose image could not be resolved arrives here as a caption only.
   // Refuse rather than publish a draft with a hole in it, naming the block.
-  const drafting = withHostedImageRefs(sourced, inline.urls)
+  let drafting = withHostedImageRefs(sourced, inline.urls)
+  if (Object.keys(newCacheEntries).length > 0) {
+    drafting = withMediaCache(drafting, acctKey, newCacheEntries)
+  }
   if (withImages.warnings.includes('image-missing-url')) {
     const missing = unresolvedImages(work.blocks, inline.urls).map(block => block.id).join(', ')
     return { ...denied('image', credentials, missing.length > 0 ? `image has no uploaded url: ${missing}` : 'an image has no uploaded url'), work }
   }
 
-  const draft = await addDraft(http, token.accessToken, withImages, uploaded.mediaId, {
+  const draftOpts = {
     author,
     contentSourceUrl: sourceUrl,
     openComment,
     fansOnlyComment,
     ...(digestOverride(request.digest) === undefined ? {} : { digest: digestOverride(request.digest) }),
-  })
+  }
+  const draft = wantsUpdate && work.receipt?.draftId
+    ? await updateDraft(http, token.accessToken, work.receipt.draftId, withImages, thumbMediaId, draftOpts)
+    : await addDraft(http, token.accessToken, withImages, thumbMediaId, draftOpts)
   if (!draft.ok) return { ...denied(draft.code, credentials, draft.detail), work }
   // Pin the version the draft was written from: pruning must keep it.
   const written = version ?? current
@@ -465,6 +555,95 @@ async function deliverDraft(deps: WxDeps, http: WxHttp, payload: string): Promis
         ...(fidelity?.match === true ? {} : { differences: fidelity?.codes ?? [] }),
       })
       : withFidelity(drafting, draft.draftId, 'unread', written === undefined ? {} : { version: written }))
+  } catch {
+    return { status: 'failed', failure: 'failed', work }
+  }
+  return { status: 'ready', loggedIn: true, reason: 'ok', work: saved, ...masks(credentials) }
+}
+
+/** Deliver or update a WeChat image-post (`article_type: "newspic"`) draft. */
+async function deliverTietuDraft(
+  deps: WxDeps,
+  http: WxHttp,
+  work: Work,
+  request: {
+    openComment?: unknown
+    fansOnlyComment?: unknown
+    forceNew?: unknown
+  },
+): Promise<AdapterOutcome> {
+  if (deps.works === undefined) return { status: 'failed', failure: 'failed', work }
+  const spec = work.tietu
+  if (spec === undefined) return denied('empty')
+  const check = validateTietu(spec)
+  if (!check.ok) {
+    if (check.errors.includes('title-over-32')) return denied('title-long', undefined, 'title-over-32')
+    return denied('tietu-invalid', undefined, check.errors.join(','))
+  }
+
+  const resolved = await credentialsForDelivery(deps, work)
+  if (resolved.missingAccount || resolved.credentials === undefined) return denied('unconfigured')
+  const credentials = resolved.credentials
+  const settings = resolved.settings
+  const openComment = boolOr(request.openComment, spec.settings?.openComment ?? settings.openComment)
+  const fansOnlyComment = openComment && boolOr(request.fansOnlyComment, spec.settings?.fansOnlyComment ?? settings.fansOnlyComment)
+
+  const token = await fetchToken(http, credentials)
+  if (!token.ok) return { ...denied(token.code, credentials, token.detail), work }
+
+  const resolvedImgs = deps.tietuImages ? await deps.tietuImages(work).catch(() => []) : []
+  if (resolvedImgs.length === 0) return { ...denied('image', credentials, 'no tietu card images'), work }
+
+  const acctKey = work.accountId ?? 'default'
+  const existingCache = work.mediaCache?.[acctKey] ?? {}
+  const newCache: Record<string, WxMediaCacheEntry> = {}
+  const imageMediaIds: string[] = []
+  const updatedCardMeta = new Map<string, { mediaId: string; hash: string }>()
+
+  for (const item of resolvedImgs) {
+    const cached = existingCache[item.sha256]
+    if (cached !== undefined) {
+      imageMediaIds.push(cached.mediaId)
+      updatedCardMeta.set(item.cardId, { mediaId: cached.mediaId, hash: item.sha256 })
+      continue
+    }
+    const uploaded = await uploadCover(http, token.accessToken, {
+      filename: item.filename,
+      mime: item.mime,
+      bytes: item.bytes,
+    })
+    if (!uploaded.ok) return { ...denied(uploaded.code, credentials, uploaded.detail), work }
+    imageMediaIds.push(uploaded.mediaId)
+    newCache[item.sha256] = {
+      mediaId: uploaded.mediaId,
+      ...(uploaded.url !== undefined ? { url: uploaded.url } : {}),
+    }
+    updatedCardMeta.set(item.cardId, { mediaId: uploaded.mediaId, hash: item.sha256 })
+  }
+
+  const wantsUpdate = work.receipt?.draftId !== undefined && request.forceNew !== true
+  const draft = wantsUpdate && work.receipt?.draftId
+    ? await updateNewspicDraft(http, token.accessToken, work.receipt.draftId, spec, imageMediaIds, { openComment, fansOnlyComment })
+    : await addNewspicDraft(http, token.accessToken, spec, imageMediaIds, { openComment, fansOnlyComment })
+  if (!draft.ok) return { ...denied(draft.code, credentials, draft.detail), work }
+
+  let nextWork: Work = {
+    ...work,
+    tietu: {
+      ...spec,
+      cards: spec.cards.map(c => {
+        const meta = updatedCardMeta.get(c.id)
+        return meta ? { ...c, wxMediaId: meta.mediaId, wxMediaHash: meta.hash } : c
+      }),
+    },
+  }
+  if (Object.keys(newCache).length > 0) {
+    nextWork = withMediaCache(nextWork, acctKey, newCache)
+  }
+
+  let saved: Work
+  try {
+    saved = await deps.works.save(withFidelity(nextWork, draft.draftId, 'match'))
   } catch {
     return { status: 'failed', failure: 'failed', work }
   }
@@ -565,6 +744,58 @@ async function materialUrl(http: WxHttp, accessToken: string, mediaId: string): 
   return typeof url === 'string' && url.length > 0 ? url : undefined
 }
 
+/**
+ * Scan `<img src="...">` tags inside V2 `articleHtml`, upload any non-WeChat local
+ * or `data:image/...` images with per-account sha256 caching, and return the src -> mmbiz URL map.
+ */
+async function uploadHtmlInlineImages(
+  http: WxHttp,
+  accessToken: string,
+  work: Work,
+  html: string,
+  existingCache: Readonly<Record<string, WxMediaCacheEntry>>,
+  newCacheEntries: Record<string, WxMediaCacheEntry>,
+  resolveLocal: WxDeps['resolveHtmlImage'],
+): Promise<{ ok: true; replaced: Map<string, string> } | { ok: false; detail?: string }> {
+  const replaced = new Map<string, string>()
+  const srcs = new Set<string>()
+  const re = /<img\b[^>]*\bsrc=(?:"([^"]+)"|'([^']+)')/gi
+  let m: RegExpExecArray | null
+  while ((m = re.exec(html)) !== null) {
+    const src = (m[1] ?? m[2] ?? '').trim()
+    if (src.length > 0 && !isWechatImage(src)) srcs.add(src)
+  }
+  for (const src of srcs) {
+    let img: { filename: string; mime: 'image/png' | 'image/jpeg'; bytes: Uint8Array } | undefined
+    const dataMatch = /^data:(image\/(?:png|jpeg|jpg));base64,([A-Za-z0-9+/=\s]+)$/i.exec(src)
+    if (dataMatch) {
+      const mime = dataMatch[1]!.toLowerCase() === 'image/png' ? 'image/png' : 'image/jpeg'
+      const bytes = new Uint8Array(Buffer.from(dataMatch[2]!.replaceAll(/\s+/g, ''), 'base64'))
+      if (bytes.length > 0 && bytes.length <= 2_000_000) {
+        img = { filename: mime === 'image/png' ? 'inline.png' : 'inline.jpg', mime, bytes }
+      }
+    } else if (resolveLocal !== undefined) {
+      img = await resolveLocal(work, src).catch(() => undefined)
+    }
+    if (img === undefined) {
+      return { ok: false, detail: `inline html image could not be resolved: ${src.slice(0, 60)}` }
+    }
+    const hash = createHash('sha256').update(img.bytes).digest('hex')
+    const cached = existingCache[hash] ?? newCacheEntries[hash]
+    if (cached?.url) {
+      replaced.set(src, cached.url)
+      continue
+    }
+    const uploaded = await uploadCover(http, accessToken, img)
+    if (!uploaded.ok) return { ok: false, ...(uploaded.detail !== undefined ? { detail: uploaded.detail } : {}) }
+    const hostedUrl = uploaded.url ?? await materialUrl(http, accessToken, uploaded.mediaId)
+    if (!hostedUrl) return { ok: false, detail: 'inline html image url was not returned' }
+    newCacheEntries[hash] = { mediaId: uploaded.mediaId, url: hostedUrl }
+    replaced.set(src, hostedUrl)
+  }
+  return { ok: true, replaced }
+}
+
 async function credentialsForDelivery(
   deps: WxDeps,
   work: Work,
@@ -622,6 +853,10 @@ function withRoster(base: AdapterOutcome, accounts: readonly WxAccountView[], ac
     draftSourceUrl: settings.contentSourceUrl,
     openComment: settings.openComment,
     fansOnlyComment: settings.fansOnlyComment,
+    ...(settings.defaultArticleTheme !== undefined ? { defaultArticleTheme: settings.defaultArticleTheme } : {}),
+    ...(settings.defaultTietuSkin !== undefined ? { defaultTietuSkin: settings.defaultTietuSkin } : {}),
+    ...(settings.customForbiddenWords !== undefined ? { customForbiddenWords: settings.customForbiddenWords } : {}),
+    ...(settings.strictCompliance !== undefined ? { strictCompliance: settings.strictCompliance } : {}),
   }
 }
 

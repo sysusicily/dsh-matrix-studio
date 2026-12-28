@@ -1,30 +1,29 @@
 import { describe, expect, it } from 'vitest'
-import { pagesFor, PAGES, type PageId } from '../src/shared/domain.ts'
+import { isPlaceholderChannel, pagesFor, PAGES, type PageId } from '../src/shared/domain.ts'
 
-describe('channel pages after the pipeline change', () => {
-  it('gives the official account four pages in a fixed order', () => {
-    expect(pagesFor('wx')).toEqual<PageId[]>(['config', 'create', 'sources', 'board'])
+describe('channel pages after the WeChat creation redesign', () => {
+  it('gives the official account two creation entries (articles and tietu) with no outer config or board', () => {
+    expect(pagesFor('wx')).toEqual<PageId[]>(['wx-article', 'wx-tietu'])
+    expect(pagesFor('wx')).not.toContain('config')
+    expect(pagesFor('wx')).not.toContain('board')
+    expect(pagesFor('wx')).not.toContain('sources')
   })
 
-  it('leaves Xiaohongshu on its two pages', () => {
-    expect(pagesFor('xhs')).toEqual<PageId[]>(['config', 'create'])
-    expect(PAGES).toEqual<PageId[]>(['config', 'create'])
-  })
-
-  it('puts sources after create and before the board', () => {
-    const pages = pagesFor('wx')
-    expect(pages.indexOf('sources')).toBe(pages.indexOf('create') + 1)
-    expect(pages.indexOf('board')).toBe(pages.indexOf('sources') + 1)
+  it('keeps Xiaohongshu as a single-level placeholder with no child pages', () => {
+    expect(pagesFor('xhs')).toEqual<PageId[]>([])
+    expect(isPlaceholderChannel('xhs')).toBe(true)
+    expect(PAGES).toEqual<PageId[]>(['create'])
   })
 
   it('never gives a page twice', () => {
-    for (const channel of ['wx', 'xhs'] as const) {
+    for (const channel of ['wx', 'xhs', 'doc'] as const) {
       const pages = pagesFor(channel)
       expect(new Set(pages).size).toBe(pages.length)
     }
   })
 
-  it('keeps the sources page out of other channels', () => {
+  it('keeps the sources page out of all sidebar channels', () => {
+    expect(pagesFor('wx').includes('sources')).toBe(false)
     expect(pagesFor('xhs').includes('sources')).toBe(false)
   })
 })

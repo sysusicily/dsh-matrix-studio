@@ -4,6 +4,7 @@
  * workspace on the right; narrow panels turn the catalog into a strip above.
  */
 import { createWorkspaceCss } from './styles-create.js'
+import { wxStyles } from './styles-wx.js'
 
 const baseCss = `
 .dsh-matrix-studio {
@@ -3296,7 +3297,7 @@ const baseCss = `
 `
 
 /** The creation workspace restyle is appended last so it wins over the skeleton. */
-export const studioCss = `${baseCss}\n${createWorkspaceCss}`
+export const studioCss = `${baseCss}\n${createWorkspaceCss}\n${wxStyles}`
 
 let installed = false
 

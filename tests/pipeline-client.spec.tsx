@@ -12,8 +12,8 @@ import { mirrorFrom } from '../src/shell/session-mirror.ts'
 import { withSelection } from '../src/shell/live-talk.tsx'
 import { mediaEntries } from './capability-entries.ts'
 
-describe('view restore accepts the sources page', () => {
-  it('keeps a record whose page is 来源', () => {
+describe('view restore migrates legacy pages to wx-article', () => {
+  it('migrates a legacy record whose page is 来源 to wx-article', () => {
     studioStorage().clear()
     studioStorage().setItem(STUDIO_VIEW_KEY, JSON.stringify({
       version: 1,
@@ -24,20 +24,20 @@ describe('view restore accepts the sources page', () => {
       canvasOpen: false,
     }))
     const view = readStudioView(mediaEntries)
-    expect(view.space.page).toBe('sources')
-    expect(view.lastPage.wx).toBe('sources')
+    expect(view.space.page).toBe('wx-article')
+    expect(view.lastPage.wx).toBe('wx-article')
   })
 
-  it('round-trips the sources page through a write', () => {
+  it('round-trips wx-tietu through a write', () => {
     studioStorage().clear()
     writeStudioView({
-      space: { domain: 'media', channel: 'wx', page: 'sources' },
+      space: { domain: 'media', channel: 'wx', page: 'wx-tietu' },
       openDomains: ['media'],
       openChannels: ['wx'],
-      lastPage: { wx: 'sources' },
+      lastPage: { wx: 'wx-tietu' },
       canvasOpen: false,
     })
-    expect(readStudioView(mediaEntries).space.page).toBe('sources')
+    expect(readStudioView(mediaEntries).space.page).toBe('wx-tietu')
   })
 
   it('still falls back to the default page for a page that does not exist', () => {
@@ -51,7 +51,7 @@ describe('view restore accepts the sources page', () => {
       canvasOpen: false,
     }))
     const view = readStudioView(mediaEntries)
-    expect(view.space.page).toBe('create')
+    expect(view.space.page).toBe('wx-article')
   })
 })
 

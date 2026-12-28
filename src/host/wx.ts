@@ -14,6 +14,7 @@ import { DEFAULT_ARTICLE_THEME } from '../shared/article.js'
 import { themeForCertificate } from '../shared/style-certificate.js'
 import { listVersions } from './versions.js'
 import { accountDirectoryFor } from './wx-directory.js'
+import { readWxAssetBytes, resolveTietuUploadImages } from './tietu-render.js'
 import type { Block, Work } from '../shared/work.js'
 
 /** Bytes of one image the official draft box accepts. */
@@ -85,6 +86,28 @@ export function wxAdapterFor(profileDir: string | undefined, store: WorkStore): 
       },
       /** Image blocks point at a host file; the adapter uploads it before the draft call. */
       inlineImages: readInlineImages,
+      ...(store.worksDir === undefined ? {} : {
+        tietuImages: async (work: Work) => {
+          const items = await resolveTietuUploadImages(store.worksDir as string, work)
+          return items.map(item => ({
+            cardId: item.cardId,
+            filename: item.asset.filename,
+            mime: item.asset.mime,
+            bytes: item.asset.bytes,
+            sha256: item.asset.sha256,
+          }))
+        },
+        savedCover: async (work: Work) => {
+          const path = work.coverCrop?.assetPath
+          if (!path) return undefined
+          return readWxAssetBytes(store.worksDir as string, work.id, path)
+        },
+        resolveHtmlImage: async (work: Work, src: string) => {
+          const asset = await readWxAssetBytes(store.worksDir as string, work.id, src)
+          if (!asset || asset.bytes.length > INLINE_IMAGE_MAX_BYTES) return undefined
+          return { filename: asset.filename, mime: asset.mime, bytes: asset.bytes }
+        },
+      }),
       styleForAccount: async accountId => {
         if (profileDir === undefined || accountId === undefined) {
           return { theme: DEFAULT_ARTICLE_THEME, linksKept: true }

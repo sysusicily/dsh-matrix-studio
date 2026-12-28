@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { existsSync, readdirSync } from 'node:fs'
+import { existsSync, readdirSync, realpathSync } from 'node:fs'
 import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { dirname, extname, isAbsolute, join, resolve, sep } from 'node:path'
@@ -86,7 +86,14 @@ function asSharpFn(loaded: unknown): typeof Sharp | undefined {
 
 function collectHostRoots(cacheKeys: readonly string[], pluginRoot: string): string[] {
   const seeds: string[] = []
-  if (process.argv[1]) seeds.push(dirname(resolve(process.argv[1])))
+  if (process.argv[1]) {
+    const argvPath = resolve(process.argv[1])
+    seeds.push(dirname(argvPath))
+    try {
+      const realArgvPath = realpathSync(argvPath)
+      if (realArgvPath !== argvPath) seeds.push(dirname(realArgvPath))
+    } catch { /* Ignore unresolvable argv[1]. */ }
+  }
   seeds.push(resolve(process.cwd()))
   for (const key of cacheKeys) {
     if (key.includes('@deepseek-ai') && !isInsideDir(key, pluginRoot)) {
@@ -118,7 +125,7 @@ let cachedSharp: Promise<typeof Sharp> | undefined
  * or installed `sharp` so macOS never loads two conflicting `libvips-cpp` dylibs
  * (which causes `GNotificationCenterDelegate` duplication and hangs).
  */
-async function loadSharp(): Promise<typeof Sharp> {
+export async function loadSharp(): Promise<typeof Sharp> {
   if (cachedSharp) return cachedSharp
   cachedSharp = (async () => {
     const req = createRequire(import.meta.url)

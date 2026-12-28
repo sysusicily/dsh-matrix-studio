@@ -8,7 +8,11 @@ import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import type { ChannelId } from '../shared/domain.js'
 import type { AdapterOutcome } from '../shared/adapter.js'
 import type { AcceptOutcome, Selection, TurnResult } from '../shared/patch.js'
-import { WorkStoreError, assertSessionId, createWorkId, newWork, withAccount, withBlocks, withBrief, withSession, withSources, withStatus, type BriefInput, type Evidence, type Patch, type Work, type WorkList } from '../shared/work.js'
+import { WorkStoreError, assertSessionId, createWorkId, newWork, withAccount, withArticleContent, withBlocks, withBrief, withDerivedFrom, withSession, withSources, withStatus, withTietu, withWxType, type BriefInput, type Evidence, type Patch, type TietuCard, type TietuSkinId, type TietuSpec, type Work, type WorkList, type WxContentType, type WxCoverCrop } from '../shared/work.js'
+import { sanitizeWechatHtml } from '../shared/article.js'
+import { defaultTietuSpec, extractHashtags, sanitizeTietuPlainText } from '../shared/tietu.js'
+import { importTietuLocalImage, readWxAssetDataUrl, renderWorkTietuCards, saveWxCoverAsset } from './tietu-render.js'
+import { convertWxWorkOnDisk, registerWxTools } from './wx-tool.js'
 import { markdownToBlocks } from '../shared/markdown-blocks.js'
 import type { AdoptOutcome, VersionSummary, VersionView } from '../shared/version.js'
 import type { MaterialRequest } from '../shared/material.js'
@@ -204,9 +208,11 @@ export class StudioRemote extends TypertRemoteService {
     this.store = new WorkStore(this.profileDir === undefined ? undefined : worksDirectory(this.profileDir))
     this.versionsRoot = this.profileDir === undefined ? '' : versionsDirectory(this.profileDir)
     this.patchToolRegistered = registerPatchTool(ctx, this.store.docs)
+    registerWxTools(ctx, this.store)
     if (!this.patchToolRegistered) {
       ctx.inject(['tools'], (toolsCtx) => {
         if (!this.patchToolRegistered) this.patchToolRegistered = registerPatchTool(toolsCtx, this.store.docs)
+        registerWxTools(toolsCtx, this.store)
       })
     }
     // Every turn of a document's conversation carries that document, so the
@@ -946,6 +952,26 @@ export class StudioRemote extends TypertRemoteService {
     if (stored === undefined) throw new WorkStoreError('missing version')
     const current = await readWork(dir, workId)
     if (current.channel === 'doc') throw new WorkStoreError('invalid channel')
+    const htmlBlock = stored.blocks.find(b => b.id === 'wx-html-snapshot')
+    if (htmlBlock !== undefined && current.channel === 'wx') {
+      const next = withArticleContent(current, {
+        title: stored.title || current.title,
+        articleHtml: htmlBlock.text,
+      })
+      const saved = await saveWork(dir, next)
+      const receiptVersion = saved.receipt?.version
+      const version = await appendVersion(this.versionsRoot, {
+        workId: saved.id,
+        title: saved.title,
+        blocks: stored.blocks,
+        origin: 'restore',
+        ...(receiptVersion === undefined ? {} : { keep: receiptVersion }),
+      })
+      return {
+        work: saved,
+        version: { n: version.n, createdAt: version.createdAt, origin: version.origin, title: version.title, chars: [...htmlBlock.text].length },
+      }
+    }
     if (current.status === '已交付') throw new WorkStoreError('work already delivered')
     const saved = await saveWork(dir, withBlocks(current, stored.blocks))
     const receiptVersion = saved.receipt?.version
@@ -1085,5 +1111,179 @@ export class StudioRemote extends TypertRemoteService {
     if (channel === 'xhs' && method === 'deliver') return publishXhs(this.store, input)
     if (channel === 'wx') return invokeAdapter(wxAdapterFor(this.profileDir, this.store), method, input)
     return dispatchAdapter(channel, method, input)
+  }
+
+  /** Create a new WeChat Article or Tietu work (works even before AppID/AppSecret are configured). */
+  @Remote
+  async createWxWork(
+    wxType: string,
+    title: string,
+    accountId: string,
+    sessionId: string,
+    optionsJson: string,
+  ): Promise<Work> {
+    const dir = this.worksDir()
+    const kind: WxContentType = wxType === 'tietu' ? 'tietu' : 'article'
+    const opts = decodePayload(optionsJson)
+    const rec = opts !== null && typeof opts === 'object' && !Array.isArray(opts) ? opts as Record<string, unknown> : {}
+    const cleanTitle = title.trim().slice(0, 80)
+    let work = withWxType(newWork('wx', createWorkId(), cleanTitle), kind)
+    if (accountId.trim().length > 0) work = withAccount(work, accountId.trim())
+    const bound = usableSessionId(sessionId) ?? tryOpenSession(this.ctx)
+    if (bound !== undefined) work = withSession(work, bound)
+    if (rec.brief && typeof rec.brief === 'object' && !Array.isArray(rec.brief)) {
+      const b = rec.brief as Record<string, unknown>
+      if (typeof b.topic === 'string' && b.topic.trim().length > 0) {
+        work = withBrief(work, {
+          topic: b.topic.trim(),
+          ...(typeof b.requirements === 'string' ? { requirements: b.requirements } : {}),
+        })
+      }
+    }
+    if (typeof rec.derivedFromWorkId === 'string' && rec.derivedFromWorkId.trim().length > 0) {
+      work = withDerivedFrom(work, rec.derivedFromWorkId.trim())
+    }
+    if (kind === 'article') {
+      const themeId = typeof rec.themeId === 'string' && rec.themeId.trim().length > 0 ? rec.themeId.trim() : 'editorial-sage'
+      const topic = cleanTitle || '未命名文章'
+      const starterHtml = sanitizeWechatHtml(
+        `<p>这篇文章将围绕「${topic}」拆解核心痛点与实操方法，帮你在最短时间内理清思路、落地一套清晰高效的工作流程，避免反复返工与踩坑。</p><h2>01 · 核心痛点与背景</h2><p>在左侧对话中描述你的观点或拖入参考素材，AI 会自动按公众号手机阅读规范生成结构化初稿；你也可以直接双击文字局部修改。</p>`,
+        themeId,
+      )
+      work = withArticleContent(work, { title: cleanTitle, articleHtml: starterHtml, articleThemeId: themeId })
+      work = { ...work, dirtySinceSync: false }
+    } else {
+      const skinId: TietuSkinId = rec.skinId === 'dark' || rec.skinId === 'warm' ? rec.skinId : 'sage'
+      const spec = defaultTietuSpec(cleanTitle, skinId)
+      work = withTietu(work, spec)
+      const renderedCards = await renderWorkTietuCards(dir, work)
+      work = withTietu(work, { ...work.tietu!, cards: renderedCards })
+      work = { ...work, dirtySinceSync: false }
+    }
+    return saveWork(dir, work)
+  }
+
+  /** Save WeChat article title, canonical WeChat-compatible HTML, template id, digest, or cover. */
+  @Remote
+  async saveWxArticle(workId: string, patchJson: string): Promise<Work> {
+    const dir = this.worksDir()
+    const current = await readWork(dir, workId)
+    const raw = decodePayload(patchJson)
+    const rec = raw !== null && typeof raw === 'object' && !Array.isArray(raw) ? raw as Record<string, unknown> : {}
+    const themeId = typeof rec.articleThemeId === 'string' && rec.articleThemeId.length > 0
+      ? rec.articleThemeId
+      : (current.articleThemeId ?? 'editorial-sage')
+    const sanitizedHtml = typeof rec.articleHtml === 'string'
+      ? sanitizeWechatHtml(rec.articleHtml, themeId)
+      : undefined
+    const next = withArticleContent(current, {
+      ...(typeof rec.title === 'string' ? { title: rec.title } : {}),
+      ...(sanitizedHtml !== undefined ? { articleHtml: sanitizedHtml } : {}),
+      ...(typeof rec.articleThemeId === 'string' ? { articleThemeId: themeId } : {}),
+      ...(typeof rec.articleDigest === 'string' ? { articleDigest: rec.articleDigest } : {}),
+      ...(rec.coverCrop && typeof rec.coverCrop === 'object' && !Array.isArray(rec.coverCrop)
+        ? { coverCrop: rec.coverCrop as WxCoverCrop } : {}),
+    })
+    const saved = await saveWork(dir, next)
+    if (sanitizedHtml !== undefined && this.versionsRoot.length > 0) {
+      const receiptVersion = saved.receipt?.version
+      await appendVersion(this.versionsRoot, {
+        workId: saved.id,
+        title: saved.title,
+        blocks: [{ id: 'wx-html-snapshot', kind: 'paragraph', revision: 1, text: sanitizedHtml }],
+        origin: 'turn',
+        ...(receiptVersion === undefined ? {} : { keep: receiptVersion }),
+      }).catch(() => undefined)
+    }
+    return saved
+  }
+
+  /** Save WeChat cover image bytes into work assets and persist cover metadata on the work. */
+  @Remote
+  async saveWxCover(workId: string, filename: string, mime: string, base64: string): Promise<Work> {
+    const dir = this.worksDir()
+    const current = await readWork(dir, workId)
+    const validMime = mime === 'image/png' ? 'image/png' : 'image/jpeg'
+    const bytes = new Uint8Array(Buffer.from(base64, 'base64'))
+    const stored = await saveWxCoverAsset(dir, workId, filename, validMime, bytes)
+    const dataUrl = `data:${validMime};base64,${base64}`
+    const next = withArticleContent(current, {
+      coverCrop: {
+        ...(current.coverCrop ?? {}),
+        filename,
+        mime: validMime,
+        assetPath: stored.assetPath,
+        dataUrl,
+      },
+    })
+    return saveWork(dir, next)
+  }
+
+  /** Save WeChat Tietu spec with strict plain-text description sanitization. */
+  @Remote
+  async saveWxTietu(workId: string, tietuJson: string): Promise<Work> {
+    const dir = this.worksDir()
+    const current = await readWork(dir, workId)
+    const raw = decodePayload(tietuJson)
+    if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) throw new WorkStoreError('invalid tietu')
+    const spec = raw as TietuSpec
+    const cleanDesc = sanitizeTietuPlainText(spec.description ?? '')
+    const normalized: TietuSpec = {
+      ...spec,
+      description: cleanDesc,
+      tags: extractHashtags(cleanDesc),
+    }
+    const next = withTietu(current, normalized)
+    return saveWork(dir, next)
+  }
+
+  /** Render template cards of a Tietu work into 1080×1440 PNGs on disk. */
+  @Remote
+  async renderTietuCards(workId: string, cardIdsJson: string): Promise<Work> {
+    const dir = this.worksDir()
+    const current = await readWork(dir, workId)
+    const parsed = decodePayload(cardIdsJson)
+    const ids = Array.isArray(parsed) ? parsed.filter((v): v is string => typeof v === 'string') : undefined
+    const rendered = await renderWorkTietuCards(dir, current, ids)
+    const next = withTietu(current, { ...(current.tietu ?? defaultTietuSpec(current.title)), cards: rendered })
+    return saveWork(dir, next)
+  }
+
+  /** Import a local JPG/PNG image (≤10MB) into a Tietu work's card sequence. */
+  @Remote
+  async importTietuImage(workId: string, filename: string, mime: string, base64: string): Promise<Work> {
+    const dir = this.worksDir()
+    const current = await readWork(dir, workId)
+    const bytes = new Uint8Array(Buffer.from(base64, 'base64'))
+    const imported = await importTietuLocalImage(dir, workId, filename, mime, bytes)
+    const spec = current.tietu ?? defaultTietuSpec(current.title)
+    if (spec.cards.length >= 20) throw new WorkStoreError('tietu-cards-limit')
+    const card: TietuCard = {
+      id: `upload-${Date.now().toString(36)}`,
+      order: spec.cards.length,
+      source: 'upload',
+      aspectRatio: spec.aspectRatio,
+      assetPath: imported.assetPath,
+      wxMediaHash: imported.sha256,
+      payload: { heading: filename.replace(/\.[^.]+$/, '') },
+    }
+    const next = withTietu(current, { ...spec, cards: [...spec.cards, card] })
+    return saveWork(dir, next)
+  }
+
+  /** Read a saved work asset (e.g. rendered 1080×1440 card PNG or uploaded image) as a data URL. */
+  @Remote
+  async readWxAsset(workId: string, assetPath: string): Promise<string> {
+    const dir = this.worksDir()
+    return (await readWxAssetDataUrl(dir, workId, assetPath)) ?? ''
+  }
+
+  /** One-click Article <-> Tietu cross-format conversion, creating a new derived work. */
+  @Remote
+  async convertWxWork(workId: string, targetType: string, sessionId: string): Promise<Work> {
+    const dir = this.worksDir()
+    const target = targetType === 'tietu' ? 'tietu' : 'article'
+    const bound = usableSessionId(sessionId) ?? tryOpenSession(this.ctx)
+    return convertWxWorkOnDisk(dir, workId, target, bound)
   }
 }

@@ -6,7 +6,7 @@
  */
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import type { AdapterFailure, AdapterOutcome, WxAccountSummary } from '../shared/adapter.js'
-import { pagesFor, type ChannelId, type MediaChannelId, type Domain, type DomainId, type PageId } from '../shared/domain.js'
+import { isPlaceholderChannel, pagesFor, type ChannelId, type MediaChannelId, type Domain, type DomainId, type PageId } from '../shared/domain.js'
 import { domains } from '../modules/index.js'
 import type { AcceptOutcome } from '../shared/patch.js'
 import { WORK_TITLE_MAX, type BriefInput, type Patch, type Work, type WorkStatus } from '../shared/work.js'
@@ -31,6 +31,15 @@ import { ensureStyles } from './styles.js'
 import { DOMAIN_ORDER, moduleEntries, visibleDomainIds, type ModuleEntries } from './entries.js'
 import { readStudioView, writeStudioView, type StudioSpace as Space, type StudioView } from './view-state.js'
 import { readWxConfigView, writeWxConfigView } from './wx-config-state.js'
+import { WxSettingsDrawer, type WxSettingsTab } from './wx-settings-drawer.js'
+import { WxWorkList } from './wx-work-list.js'
+import { WxArticleStudio } from './wx-article-studio.js'
+import { WxTietuStudio } from './wx-tietu-studio.js'
+import { WxPushModal } from './wx-push-modal.js'
+import { applyObjectiveReplacements, scanWxCompliance } from '../shared/wx-compliance.js'
+import { sanitizeWechatHtml, workToWechatHtml } from '../shared/article.js'
+import { sanitizeTietuPlainText, extractHashtags } from '../shared/tietu.js'
+import { wxTypeOf, type TietuSkinId, type WxContentType } from '../shared/work.js'
 
 type Translate = (key: StudioKey, params?: Record<string, unknown>) => string
 
@@ -52,6 +61,8 @@ const PAGE_LABEL: Record<PageId, StudioKey> = {
   create: 'pageCreate',
   sources: 'pageSources',
   board: 'pageBoard',
+  'wx-article': 'pageWxArticle',
+  'wx-tietu': 'pageWxTietu',
 }
 
 const DOMAIN_GLYPH: Record<DomainId, GlyphName> = {
@@ -72,6 +83,8 @@ const PAGE_GLYPH: Record<PageId, GlyphName> = {
   create: 'create',
   sources: 'plug',
   board: 'board',
+  'wx-article': 'create',
+  'wx-tietu': 'image',
 }
 
 const STATUS_LABEL: Record<WorkStatus, StudioKey> = {
@@ -156,6 +169,7 @@ export function StudioMain(injected: StudioInjected): ReactNode {
       injected.rebindDocSession, injected.listDocFormats, injected.createDocWork, injected.fetchDocHtml, injected.importDocWork, injected.importMarkdownWork, injected.readDoc, injected.saveDocBlocks, injected.saveDocStructure,
       injected.prepareDocTurn, injected.cancelDocTurn, injected.importDocImage, injected.getDocAsset, injected.getDocThumbnail, injected.prepareDocImages,
       injected.applyDocPatch, injected.adoptDoc, injected.listDocVersions, injected.getDocVersion, injected.restoreDocVersion, injected.exportDoc,
+      injected.createWxWork, injected.saveWxArticle, injected.saveWxCover, injected.saveWxTietu, injected.renderTietuCards, injected.importTietuImage, injected.readWxAsset, injected.convertWxWork,
       listWorks, createWork, createSession, ensureSession, addEvidence, saveBrief, adoptVersion, listVersions, getVersion, copyWork,
       cachedToolStatus, restoreVersion,
       addMaterial, removeMaterial, listMaterials, resolveLink, toolStatus, renameWork, deleteWork, acceptPatch, completeTurn, callAdapter,
@@ -206,6 +220,10 @@ export function Studio({ t, api, host, width, entries, renderChat }: StudioProps
   const [confirmId, setConfirmId] = useState<string | undefined>(undefined)
   const [wxAccountId, setWxAccountId] = useState<string | undefined>(restored.wxAccountId)
   const [wxAccounts, setWxAccounts] = useState<readonly WxAccountSummary[] | undefined>(undefined)
+  const [wxAccountOutcome, setWxAccountOutcome] = useState<AdapterOutcome | undefined>(undefined)
+  const [wxSettingsOpen, setWxSettingsOpen] = useState(false)
+  const [wxSettingsTab, setWxSettingsTab] = useState<WxSettingsTab>('accounts')
+  const [wxPushOpen, setWxPushOpen] = useState(false)
   const [accountMenu, setAccountMenu] = useState(false)
   const [addingAccount, setAddingAccount] = useState(false)
   /** Versions of the work currently open in the canvas. Keyed by work id in memory only. */
@@ -236,13 +254,16 @@ export function Studio({ t, api, host, width, entries, renderChat }: StudioProps
   const rosterReady = wxAccounts !== undefined
   const visible = channel === undefined ? [] : works.filter(work => {
     if (work.channel !== channel) return false
-    if (channel === 'wx' && rosterReady && wxAccountId !== undefined) return work.accountId === wxAccountId
+    if (channel === 'wx' && rosterReady && wxAccountId !== undefined) {
+      return work.accountId === wxAccountId || work.accountId === undefined
+    }
     return true
   })
   const selected = visible.find(work => work.id === selectedId)
   const listed = statusFilter === undefined ? visible : visible.filter(work => work.status === statusFilter)
-  const restoringCanvas = canvasOpen && page === 'create' && selected === undefined && selectedId !== undefined && loading
-  const canvas = canvasOpen && page === 'create' && selected !== undefined
+  const isCreationPage = page === 'create' || page === 'wx-article' || page === 'wx-tietu'
+  const restoringCanvas = canvasOpen && isCreationPage && selected === undefined && selectedId !== undefined && loading
+  const canvas = canvasOpen && isCreationPage && selected !== undefined
   // Document creation attempts binding once; DocTalk offers explicit binding or recovery afterwards.
   const unboundId = canvas && selected !== undefined && selected.channel !== 'doc' && selected.sessionId === undefined
     ? selected.id
@@ -323,7 +344,9 @@ export function Studio({ t, api, host, width, entries, renderChat }: StudioProps
     if (channel !== 'wx') return undefined
     let cancel = false
     void rosterFor(wxAccountId).then(result => {
-      if (cancel || result.accounts === undefined) return
+      if (cancel) return
+      setWxAccountOutcome(result)
+      if (result.accounts === undefined) return
       setWxAccounts(result.accounts)
       const known = result.accountId !== undefined && result.accounts.some(item => item.id === result.accountId)
         ? result.accountId
@@ -376,6 +399,7 @@ export function Studio({ t, api, host, width, entries, renderChat }: StudioProps
   const activeDomain = domain
 
   function applyRoster(result: AdapterOutcome): void {
+    setWxAccountOutcome(result)
     if (result.accounts === undefined) return
     const accounts = result.accounts
     setWxAccounts(accounts)
@@ -454,15 +478,29 @@ export function Studio({ t, api, host, width, entries, renderChat }: StudioProps
    * The channel already on screen collapses instead, and the workspace stays.
    */
   function openChannelOf(next: ChannelId): void {
+    if (isPlaceholderChannel(next)) {
+      const nextDomain = domainOfChannel(next)
+      setSpace(current => ({
+        domain: nextDomain ?? current.domain,
+        channel: next,
+      }))
+      setCanvasOpen(false)
+      setSelectedId(undefined)
+      setNotice(undefined)
+      return
+    }
     if (next === channel && openChannels.includes(next)) {
       setOpenChannels(current => toggled(current, next))
       return
     }
     const nextDomain = domainOfChannel(next)
+    const allowed = pagesFor(next)
+    const fallbackPage: PageId = allowed[0] ?? 'create'
+    const remembered = lastPage[next]
     setSpace(current => ({
       domain: nextDomain ?? current.domain,
       channel: next,
-      page: lastPage[next] ?? 'create',
+      page: remembered !== undefined && allowed.includes(remembered) ? remembered : fallbackPage,
     }))
     setOpenChannels(current => withItem(current, next))
     if (next !== channel) setNotice(undefined)
@@ -510,7 +548,7 @@ export function Studio({ t, api, host, width, entries, renderChat }: StudioProps
   }
 
   function openPage(nextChannel: ChannelId, next: PageId): void {
-    if (nextChannel !== channel) {
+    if (nextChannel !== channel || (nextChannel === 'wx' && next !== page)) {
       setStatusFilter(undefined)
       setSelectedId(undefined)
       setCanvasOpen(false)
@@ -525,6 +563,83 @@ export function Studio({ t, api, host, width, entries, renderChat }: StudioProps
     setLastPage(current => ({ ...current, [nextChannel]: next }))
     setEditingId(undefined)
     setConfirmId(undefined)
+  }
+
+  /** Create a WeChat Article or Tietu work (allowed offline even before binding AppID/AppSecret). */
+  async function createWxTypedWork(
+    mode: WxContentType,
+    input: { title: string; topic: string; themeId?: string; skinId?: TietuSkinId; confirmOutline: boolean },
+  ): Promise<void> {
+    setNotice(undefined)
+    const sessionId = api.createSession === undefined
+      ? undefined
+      : await api.createSession().catch(() => undefined)
+    let created: Work
+    if (api.createWxWork) {
+      created = await api.createWxWork(mode, input.title, wxAccountId, sessionId, {
+        ...(input.themeId ? { themeId: input.themeId } : {}),
+        ...(input.skinId ? { skinId: input.skinId } : {}),
+        brief: { topic: input.topic },
+      })
+    } else {
+      created = await api.createWork('wx', wxAccountId, sessionId)
+    }
+    setWorks(current => [created, ...current])
+    setSelectedId(created.id)
+    setCanvasOpen(true)
+  }
+
+  /** One-click Article <-> Tietu cross-format conversion, keeping original untouched. */
+  async function convertWxWork(workId: string, target: WxContentType): Promise<void> {
+    setNotice(undefined)
+    const sessionId = api.createSession === undefined
+      ? undefined
+      : await api.createSession().catch(() => undefined)
+    let converted: Work
+    if (api.convertWxWork) {
+      converted = await api.convertWxWork(workId, target, sessionId)
+    } else {
+      converted = await api.copyWork(workId, sessionId)
+    }
+    const targetPage: PageId = target === 'tietu' ? 'wx-tietu' : 'wx-article'
+    setWorks(current => [converted, ...current])
+    setSpace({ domain: 'media', channel: 'wx', page: targetPage })
+    setLastPage(current => ({ ...current, wx: targetPage }))
+    setSelectedId(converted.id)
+    setCanvasOpen(true)
+  }
+
+  async function quickFixSelectedCompliance(): Promise<void> {
+    if (!selected) return
+    if (wxTypeOf(selected) === 'tietu' && selected.tietu && api.saveWxTietu) {
+      const report = scanWxCompliance({
+        mode: 'tietu',
+        title: selected.tietu.shortTitle,
+        plainText: selected.tietu.description,
+        ...(wxAccountOutcome?.customForbiddenWords ? { customForbiddenWords: wxAccountOutcome.customForbiddenWords } : {}),
+      })
+      const fixedTitle = applyObjectiveReplacements(selected.tietu.shortTitle, report.issues)
+      const fixedDesc = sanitizeTietuPlainText(applyObjectiveReplacements(selected.tietu.description, report.issues))
+      const updated = await api.saveWxTietu(selected.id, {
+        ...selected.tietu,
+        shortTitle: fixedTitle,
+        description: fixedDesc,
+        tags: extractHashtags(fixedDesc),
+      })
+      replaceWork(updated)
+    } else if (api.saveWxArticle) {
+      const html = workToWechatHtml(selected, selected.articleThemeId)
+      const report = scanWxCompliance({
+        mode: 'article',
+        title: selected.title,
+        html,
+        ...(wxAccountOutcome?.customForbiddenWords ? { customForbiddenWords: wxAccountOutcome.customForbiddenWords } : {}),
+      })
+      const fixedTitle = applyObjectiveReplacements(selected.title, report.issues)
+      const fixedHtml = sanitizeWechatHtml(applyObjectiveReplacements(html, report.issues), selected.articleThemeId)
+      const updated = await api.saveWxArticle(selected.id, { title: fixedTitle, articleHtml: fixedHtml })
+      replaceWork(updated)
+    }
   }
 
   function selectWork(id: string): void {
@@ -824,7 +939,7 @@ export function Studio({ t, api, host, width, entries, renderChat }: StudioProps
           onPage={(next, page) => navigate(() => openPage(next, page))}
         />
         <div className="dsh-matrix-studio-desk">
-          {channel === 'doc' && canvas ? null : <WorkspaceHeader
+          {(channel === 'doc' && canvas) || channel === 'wx' || channel === 'xhs' ? null : <WorkspaceHeader
             t={t}
             path={path}
             page={page}
@@ -832,18 +947,99 @@ export function Studio({ t, api, host, width, entries, renderChat }: StudioProps
             enabled={activeDomain.enabled && channel !== undefined && !(channel === 'doc' && (loading || loadFailed))}
             onBack={closeCanvas}
             onCreate={() => { void create() }}
-            createLabel={channel === 'doc' ? t('docNew') : channel === 'wx' && rosterReady && wxAccounts.length === 0 ? t('addAccount') : undefined}
+            createLabel={channel === 'doc' ? t('docNew') : undefined}
             onOpen={channel === 'doc' ? () => { setNotice(undefined); setOpenDoc(true) } : undefined}
             openLabel={channel === 'doc' ? t('docOpen') : undefined}
             createBusy={creating}
-            accounts={channel === 'wx' ? wxAccounts : undefined}
-            accountId={wxAccountId}
+            accounts={undefined}
+            accountId={undefined}
             menuOpen={accountMenu}
             onToggleMenu={() => { setAccountMenu(open => !open) }}
             onAccount={chooseAccount}
             onAddAccount={() => { setAccountMenu(false); setAddingAccount(true) }}
-            offerAdd={channel === 'wx' && rosterReady && wxAccounts.length === 0 && (page !== 'create' || canvas || restoringCanvas)}
+            offerAdd={false}
           />}
+          {channel === 'wx' ? (
+            <header className="dsh-wx-header-bar" data-head="wx-workspace">
+              <div className="dsh-wx-header-left">
+                {canvas ? (
+                  <button type="button" className="dsh-wx-btn" data-action="back-to-works" onClick={closeCanvas}>
+                    ← 作品库
+                  </button>
+                ) : null}
+                <p className="dsh-wx-crumb" data-path={path.join(' / ')}>
+                  {path.slice(0, -1).join(' / ')} {path.length > 1 ? '/' : ''} <strong>{path[path.length - 1] ?? ''}</strong>
+                </p>
+
+                {/* In-workspace Account Switcher Pill */}
+                <div className="dsh-wx-acct-wrap" data-account-switch="">
+                  <button
+                    type="button"
+                    className="dsh-wx-acct-pill"
+                    aria-expanded={accountMenu}
+                    aria-haspopup="menu"
+                    data-action="account-menu"
+                    onClick={() => setAccountMenu(open => !open)}
+                  >
+                    <span className="dsh-wx-acct-avatar">
+                      {(wxAccounts?.find(a => a.id === wxAccountId)?.label ?? '未').slice(0, 1)}
+                    </span>
+                    <span>{wxAccounts?.find(a => a.id === wxAccountId)?.label ?? '未绑定公众号'}</span>
+                    <span className="dsh-wx-dot" data-state={wxAccountOutcome?.loggedIn ? 'ok' : 'warn'} />
+                    <span style={{ fontSize: 10, color: '#586d68' }}>▾</span>
+                  </button>
+                  {accountMenu ? (
+                    <div className="dsh-wx-acct-menu" role="menu">
+                      {(wxAccounts ?? []).map(item => (
+                        <button
+                          key={item.id}
+                          type="button"
+                          role="menuitem"
+                          className="dsh-wx-acct-item"
+                          data-account-id={item.id}
+                          aria-current={item.id === wxAccountId ? 'true' : undefined}
+                          onClick={() => chooseAccount(item.id)}
+                        >
+                          <div>
+                            <strong>{item.label}</strong>
+                            <small>{item.appIdMask} · {item.workCount} 篇作品</small>
+                          </div>
+                          <span className="dsh-wx-dot" data-state="ok" />
+                        </button>
+                      ))}
+                      {(wxAccounts?.length ?? 0) > 0 ? <div className="dsh-wx-acct-divider" /> : null}
+                      <button
+                        type="button"
+                        className="dsh-wx-acct-add"
+                        data-action="add-account"
+                        onClick={() => {
+                          setAccountMenu(false)
+                          setWxSettingsTab('accounts')
+                          setWxSettingsOpen(true)
+                        }}
+                      >
+                        ＋ 添加新公众号账号
+                      </button>
+                    </div>
+                  ) : null}
+                </div>
+              </div>
+
+              <div className="dsh-wx-header-right">
+                <button
+                  type="button"
+                  className="dsh-wx-btn"
+                  data-action="open-wx-settings"
+                  onClick={() => {
+                    setWxSettingsTab('accounts')
+                    setWxSettingsOpen(true)
+                  }}
+                >
+                  ⚙️ {t('wxSettings')}
+                </button>
+              </div>
+            </header>
+          ) : null}
           {channel === 'doc' && newDoc ? (
             <NewDocDialog t={t} api={api} works={visible} onCancel={() => setNewDoc(false)}
               onCreated={work => {
@@ -885,6 +1081,104 @@ export function Studio({ t, api, host, width, entries, renderChat }: StudioProps
                 <DocCanvas key={selected.id} api={api} work={selected} zh={t('channelDoc') === '写文档'}
                   {...(renderChat === undefined ? {} : { renderChat })}
                   onBack={closeCanvas} beforeLeave={beforeLeaveDoc} autoFocus={selected.id === freshDocId} onWork={replaceWork} />
+              ) : null}
+            </>
+          ) : channel === 'xhs' ? (
+            <section className="dsh-wx-xhs-placeholder" data-xhs-placeholder="true">
+              <div>
+                <div className="dsh-wx-xhs-badge">{t('channelXhs')}</div>
+                <h3 style={{ margin: '0 0 8px' }}>{t('xhsPlaceholderTitle')}</h3>
+                <p style={{ maxWidth: '44ch', margin: '0 auto 16px', fontSize: 13.5, color: '#586d68' }}>
+                  {t('xhsPlaceholderDesc')}
+                </p>
+                <button
+                  type="button"
+                  className="dsh-wx-btn primary"
+                  onClick={() => openPage('wx', 'wx-article')}
+                >
+                  {t('xhsBackToWx')}
+                </button>
+              </div>
+            </section>
+          ) : channel === 'wx' ? (
+            <>
+              {!canvas ? (
+                <WxWorkList
+                  mode={page === 'wx-tietu' ? 'tietu' : 'article'}
+                  works={visible}
+                  account={wxAccounts?.find(a => a.id === wxAccountId)}
+                  {...(wxAccountOutcome?.defaultArticleTheme ? { defaultArticleTheme: wxAccountOutcome.defaultArticleTheme } : {})}
+                  {...(wxAccountOutcome?.defaultTietuSkin ? { defaultTietuSkin: wxAccountOutcome.defaultTietuSkin } : {})}
+                  loading={loading}
+                  {...(notice !== undefined ? { notice } : {})}
+                  onOpen={openCanvas}
+                  onCreate={input => createWxTypedWork(page === 'wx-tietu' ? 'tietu' : 'article', input)}
+                  onConvert={(id, target) => convertWxWork(id, target)}
+                  onCopy={copyWork}
+                  onRename={async (id, title) => {
+                    const renamed = await api.renameWork(id, title)
+                    replaceWork(renamed)
+                  }}
+                  onDelete={confirmDelete}
+                />
+              ) : selected && (page === 'wx-tietu' || wxTypeOf(selected) === 'tietu') ? (
+                <WxTietuStudio
+                  api={api}
+                  work={selected}
+                  zh={t('channelDoc') === '写文档'}
+                  account={wxAccounts?.find(a => a.id === wxAccountId)}
+                  accountOutcome={wxAccountOutcome}
+                  beforeLeave={beforeLeaveDoc}
+                  {...(renderChat === undefined ? {} : { renderChat })}
+                  onWorkChange={replaceWork}
+                  onConvertToArticle={() => { void convertWxWork(selected.id, 'article') }}
+                  onOpenPush={() => setWxPushOpen(true)}
+                />
+              ) : selected ? (
+                <WxArticleStudio
+                  api={api}
+                  work={selected}
+                  zh={t('channelDoc') === '写文档'}
+                  account={wxAccounts?.find(a => a.id === wxAccountId)}
+                  accountOutcome={wxAccountOutcome}
+                  beforeLeave={beforeLeaveDoc}
+                  {...(renderChat === undefined ? {} : { renderChat })}
+                  onWorkChange={replaceWork}
+                  onConvertToTietu={() => { void convertWxWork(selected.id, 'tietu') }}
+                  onOpenPush={() => setWxPushOpen(true)}
+                />
+              ) : null}
+
+              <WxSettingsDrawer
+                t={t}
+                api={api}
+                open={wxSettingsOpen}
+                initialTab={wxSettingsTab}
+                account={wxAccounts?.find(a => a.id === wxAccountId)}
+                accounts={wxAccounts}
+                accountOutcome={wxAccountOutcome}
+                toolCache={toolCache}
+                onClose={() => setWxSettingsOpen(false)}
+                onRoster={applyRoster}
+                onSelectAccount={chooseAccount}
+              />
+
+              {selected ? (
+                <WxPushModal
+                  key={selected.id}
+                  api={api}
+                  work={selected}
+                  open={wxPushOpen}
+                  account={wxAccounts?.find(a => a.id === wxAccountId)}
+                  accountOutcome={wxAccountOutcome}
+                  onClose={() => setWxPushOpen(false)}
+                  onUpdatedWork={replaceWork}
+                  onOpenSettings={() => {
+                    setWxSettingsTab('accounts')
+                    setWxSettingsOpen(true)
+                  }}
+                  onQuickFixCompliance={() => { void quickFixSelectedCompliance() }}
+                />
               ) : null}
             </>
           ) : activeDomain.enabled ? (
@@ -1040,20 +1334,26 @@ function Catalog({
                         </li>
                       )))
                       : item.channels.map(id => {
-                      const channelOpen = openChannels.includes(id)
-                      const active = space.channel === id && space.page !== undefined
+                      const channelPages = pagesFor(id)
+                      const isPlaceholder = isPlaceholderChannel(id) || channelPages.length === 0
+                      const channelOpen = !isPlaceholder && openChannels.includes(id)
+                      const active = space.channel === id && (isPlaceholder || space.page !== undefined)
                       return (
-                        <li key={id} role="treeitem" aria-expanded={channelOpen} data-node={id}>
+                        <li key={id} role="treeitem" aria-expanded={isPlaceholder ? undefined : channelOpen} data-node={id} data-placeholder={isPlaceholder ? 'true' : undefined}>
                           <div className="dsh-matrix-studio-row" data-level="2">
-                            <Caret
-                              open={channelOpen}
-                              label={`${channelOpen ? t('collapse') : t('expand')}${t(CHANNEL_LABEL[id])}`}
-                              onToggle={() => { onToggleChannel(id) }}
-                              dataToggle={id}
-                            />
+                            {isPlaceholder ? (
+                              <span className="dsh-matrix-studio-caret-space" aria-hidden="true" />
+                            ) : (
+                              <Caret
+                                open={channelOpen}
+                                label={`${channelOpen ? t('collapse') : t('expand')}${t(CHANNEL_LABEL[id])}`}
+                                onToggle={() => { onToggleChannel(id) }}
+                                dataToggle={id}
+                              />
+                            )}
                             <button
                               type="button"
-                              className="dsh-matrix-studio-node"
+                              className={`dsh-matrix-studio-node${isPlaceholder ? ' dsh-matrix-studio-leaf' : ''}`}
                               data-level="2"
                               data-channel={id}
                               aria-current={active ? 'true' : undefined}
@@ -1065,7 +1365,7 @@ function Catalog({
                           </div>
                           {channelOpen ? (
                             <ul role="group">
-                              {pagesFor(id).map(next => (
+                              {channelPages.map(next => (
                                 <li key={next} role="treeitem" data-node={next}>
                                   <div className="dsh-matrix-studio-row" data-level="3">
                                     <span className="dsh-matrix-studio-caret-space" aria-hidden="true" />

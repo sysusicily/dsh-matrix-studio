@@ -239,5 +239,21 @@ export declare class StudioRemote extends TypertRemoteService {
      */
     interpretTurn(payload: string): Promise<TurnResult>;
     callAdapter(channel: string, method: string, input: string): Promise<AdapterOutcome>;
+    /** Create a new WeChat Article or Tietu work (works even before AppID/AppSecret are configured). */
+    createWxWork(wxType: string, title: string, accountId: string, sessionId: string, optionsJson: string): Promise<Work>;
+    /** Save WeChat article title, canonical WeChat-compatible HTML, template id, digest, or cover. */
+    saveWxArticle(workId: string, patchJson: string): Promise<Work>;
+    /** Save WeChat cover image bytes into work assets and persist cover metadata on the work. */
+    saveWxCover(workId: string, filename: string, mime: string, base64: string): Promise<Work>;
+    /** Save WeChat Tietu spec with strict plain-text description sanitization. */
+    saveWxTietu(workId: string, tietuJson: string): Promise<Work>;
+    /** Render template cards of a Tietu work into 1080×1440 PNGs on disk. */
+    renderTietuCards(workId: string, cardIdsJson: string): Promise<Work>;
+    /** Import a local JPG/PNG image (≤10MB) into a Tietu work's card sequence. */
+    importTietuImage(workId: string, filename: string, mime: string, base64: string): Promise<Work>;
+    /** Read a saved work asset (e.g. rendered 1080×1440 card PNG or uploaded image) as a data URL. */
+    readWxAsset(workId: string, assetPath: string): Promise<string>;
+    /** One-click Article <-> Tietu cross-format conversion, creating a new derived work. */
+    convertWxWork(workId: string, targetType: string, sessionId: string): Promise<Work>;
 }
 //# sourceMappingURL=remote.d.ts.map

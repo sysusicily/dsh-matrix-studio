@@ -13,14 +13,14 @@ describe('level-1 entry config', () => {
     expect(visibleDomainIds(DOMAIN_ORDER, moduleEntries)).toEqual(on)
   })
 
-  it('opens only the workbench in the product default build', () => {
+  it('opens the workbench and self-media in the product default build', () => {
     expect(moduleEntries).toEqual({
-      media: false,
+      media: true,
       stock: false,
       office: true,
       commerce: false,
     })
-    expect(visibleDomainIds(DOMAIN_ORDER, moduleEntries)).toEqual(['office'])
+    expect(visibleDomainIds(DOMAIN_ORDER, moduleEntries)).toEqual(['office', 'media'])
   })
 
   it('draws only the entries a table turns on, in catalog order', () => {

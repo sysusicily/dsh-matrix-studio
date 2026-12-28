@@ -288,6 +288,36 @@ export async function apply(ctx: Context): Promise<void> {
       callAdapter: (channel, method, input = '') => (
         unwrap<AdapterOutcome>(studioCtx.remote.studio.callAdapter(channel, method, input))
       ),
+      createWxWork: (wxType, title, accountId, sessionId, options) => (
+        unwrap<Work>(studioCtx.remote.studio.createWxWork(
+          wxType,
+          title,
+          accountId ?? '',
+          sessionId ?? '',
+          JSON.stringify(options ?? {}),
+        ))
+      ),
+      saveWxArticle: (workId, patch) => (
+        unwrap<Work>(studioCtx.remote.studio.saveWxArticle(workId, JSON.stringify(patch)))
+      ),
+      saveWxCover: (workId, filename, mime, base64) => (
+        unwrap<Work>(studioCtx.remote.studio.saveWxCover(workId, filename, mime, base64))
+      ),
+      saveWxTietu: (workId, tietu) => (
+        unwrap<Work>(studioCtx.remote.studio.saveWxTietu(workId, JSON.stringify(tietu)))
+      ),
+      renderTietuCards: (workId, cardIds) => (
+        unwrap<Work>(studioCtx.remote.studio.renderTietuCards(workId, JSON.stringify(cardIds ?? [])))
+      ),
+      importTietuImage: (workId, filename, mime, base64) => (
+        unwrap<Work>(studioCtx.remote.studio.importTietuImage(workId, filename, mime, base64))
+      ),
+      readWxAsset: (workId, assetPath) => (
+        unwrap<string>(studioCtx.remote.studio.readWxAsset(workId, assetPath))
+      ),
+      convertWxWork: (workId, targetType, sessionId) => (
+        unwrap<Work>(studioCtx.remote.studio.convertWxWork(workId, targetType, sessionId ?? ''))
+      ),
     }
     studioCtx.slots.inject('sidebar.panellist', () => studioCtx.slots.register({
       name: 'sidebar.panellist',

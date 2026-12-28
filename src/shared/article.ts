@@ -7,10 +7,11 @@
  * Pure: no filesystem, no network, no clock.
  */
 
+import { parseFragment } from 'parse5'
 import type { InlineRun } from './inline-runs.js'
 import { isHttpUrl } from './inline-runs.js'
 import { STYLE_PROPERTIES } from './style-fingerprint.js'
-import type { Block } from './work.js'
+import type { Block, Work } from './work.js'
 
 /** Field limits the official draft box enforces. */
 export const ARTICLE_LIMITS = {
@@ -36,12 +37,160 @@ export const ARTICLE_TAGS = [
   'li',
   'strong',
   'em',
+  'span',
   'a',
   'img',
   'figure',
   'figcaption',
+  'table',
+  'thead',
+  'tbody',
+  'tr',
+  'th',
+  'td',
+  'pre',
+  'code',
   'br',
+  'hr',
 ] as const
+
+export const ARTICLE_TEMPLATE_IDS = [
+  'editorial-sage',
+  'warm-paper',
+  'minimalist-ink',
+  'tech-slate',
+] as const
+
+export type ArticleTemplateId = typeof ARTICLE_TEMPLATE_IDS[number]
+
+export interface ArticleTemplateSpec {
+  id: ArticleTemplateId
+  name: string
+  tagline: string
+  accentColor: string
+  canvasBg: string
+  theme: ArticleTheme
+  h3: string
+  strong: string
+  code: string
+  pre: string
+  hr: string
+  table: string
+  th: string
+  td: string
+  wrapper: string
+}
+
+const SANS_STACK = "-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif"
+const HUMANIST_STACK = "-apple-system,BlinkMacSystemFont,'PingFang SC','Songti SC','Noto Serif SC','Microsoft YaHei',serif"
+const MONO_STACK = "'SFMono-Regular',Consolas,'Liberation Mono',Menlo,monospace"
+
+/** Four mobile-optimized WeChat reading templates with inline CSS and absolute hex colors. */
+export const ARTICLE_TEMPLATES: Record<ArticleTemplateId, ArticleTemplateSpec> = {
+  'editorial-sage': {
+    id: 'editorial-sage',
+    name: '清雅森绿',
+    tagline: '科技干货 · AI 教程 · 效率工具首选',
+    accentColor: '#11654F',
+    canvasBg: '#FFFFFF',
+    wrapper: `font-family:${SANS_STACK};color:#2C3E38;word-break:break-word;`,
+    theme: {
+      body: `font-family:${SANS_STACK};font-size:15.5px;line-height:1.8;letter-spacing:0.04em;margin:0 0 18px;color:#2C3E38;`,
+      heading: `font-family:${SANS_STACK};font-size:17px;line-height:1.45;font-weight:700;margin:26px 0 12px;padding-left:10px;border-left:3.5px solid #11654F;color:#11654F;`,
+      quote: `font-family:${SANS_STACK};margin:0 0 18px;padding:12px 14px;border-left:3px solid #11654F;background-color:#F2F9F5;color:#365249;font-size:14.5px;line-height:1.75;border-radius:0 6px 6px 0;`,
+      list: `font-family:${SANS_STACK};margin:0 0 10px;padding-left:20px;font-size:15.5px;line-height:1.8;letter-spacing:0.03em;color:#2C3E38;`,
+      image: 'max-width:100%;height:auto;display:block;margin:14px auto 6px;border-radius:8px;',
+      caption: `font-family:${SANS_STACK};text-align:center;font-size:12.5px;line-height:1.5;color:#7A8A85;margin:4px 0 16px;`,
+    },
+    h3: `font-family:${SANS_STACK};font-size:15.5px;line-height:1.5;font-weight:700;margin:20px 0 10px;color:#11654F;`,
+    strong: 'color:#11654F;font-weight:700;',
+    code: `font-family:${MONO_STACK};font-size:13px;background-color:#EAF4EE;color:#0E5643;padding:2px 5px;border-radius:4px;`,
+    pre: `font-family:${MONO_STACK};font-size:13px;line-height:1.6;background-color:#1D2624;color:#E9F1EE;padding:14px;border-radius:8px;overflow-x:auto;margin:0 0 18px;`,
+    hr: 'border:0;border-top:1px solid #DCE5E0;margin:22px 0;',
+    table: 'width:100%;border-collapse:collapse;margin:0 0 18px;font-size:14px;',
+    th: 'border:1px solid #DCE5E0;background-color:#F2F9F5;color:#11654F;padding:8px 10px;text-align:left;font-weight:700;',
+    td: 'border:1px solid #DCE5E0;padding:8px 10px;color:#2C3E38;',
+  },
+  'warm-paper': {
+    id: 'warm-paper',
+    name: '暖纸人文',
+    tagline: '深度思考 · 随笔评论 · 人物访谈首选',
+    accentColor: '#8B5A2B',
+    canvasBg: '#FCF9F2',
+    wrapper: `font-family:${HUMANIST_STACK};color:#3A3126;word-break:break-word;`,
+    theme: {
+      body: `font-family:${HUMANIST_STACK};font-size:15.5px;line-height:1.85;letter-spacing:0.05em;margin:0 0 20px;color:#3A3126;`,
+      heading: `font-family:${HUMANIST_STACK};font-size:17px;line-height:1.45;font-weight:700;margin:28px 0 12px;padding-bottom:6px;border-bottom:1.5px solid #E2CFA9;color:#7C4D25;`,
+      quote: `font-family:${HUMANIST_STACK};margin:0 0 20px;padding:12px 14px;border-left:3px solid #B5834B;background-color:#F6EEDF;color:#5B442B;font-size:14.5px;line-height:1.8;`,
+      list: `font-family:${HUMANIST_STACK};margin:0 0 10px;padding-left:20px;font-size:15.5px;line-height:1.85;letter-spacing:0.04em;color:#3A3126;`,
+      image: 'max-width:100%;height:auto;display:block;margin:14px auto 6px;border-radius:6px;',
+      caption: `font-family:${SANS_STACK};text-align:center;font-size:12.5px;line-height:1.5;color:#8C7A65;margin:4px 0 18px;`,
+    },
+    h3: `font-family:${HUMANIST_STACK};font-size:15.5px;line-height:1.5;font-weight:700;margin:22px 0 10px;color:#7C4D25;`,
+    strong: 'color:#7C4D25;font-weight:700;',
+    code: `font-family:${MONO_STACK};font-size:13px;background-color:#F2E7D3;color:#6E431E;padding:2px 5px;border-radius:4px;`,
+    pre: `font-family:${MONO_STACK};font-size:13px;line-height:1.6;background-color:#2D251E;color:#F6EFE4;padding:14px;border-radius:8px;overflow-x:auto;margin:0 0 20px;`,
+    hr: 'border:0;border-top:1px solid #E6D8BE;margin:24px 0;',
+    table: 'width:100%;border-collapse:collapse;margin:0 0 20px;font-size:14px;',
+    th: 'border:1px solid #E2CFA9;background-color:#F6EEDF;color:#7C4D25;padding:8px 10px;text-align:left;font-weight:700;',
+    td: 'border:1px solid #E2CFA9;padding:8px 10px;color:#3A3126;',
+  },
+  'minimalist-ink': {
+    id: 'minimalist-ink',
+    name: '杂志黑白',
+    tagline: '商业分析 · 行业研报 · 硬核长文首选',
+    accentColor: '#1A1A1A',
+    canvasBg: '#FFFFFF',
+    wrapper: `font-family:${SANS_STACK};color:#222222;word-break:break-word;`,
+    theme: {
+      body: `font-family:${SANS_STACK};font-size:15px;line-height:1.78;letter-spacing:0.03em;margin:0 0 16px;color:#222222;`,
+      heading: `font-family:${SANS_STACK};font-size:17.5px;line-height:1.4;font-weight:700;margin:24px 0 10px;color:#111111;letter-spacing:-0.01em;`,
+      quote: `font-family:${SANS_STACK};margin:0 0 16px;padding:10px 14px;border-left:2px solid #222222;background-color:#F6F6F6;color:#444444;font-size:14px;line-height:1.75;`,
+      list: `font-family:${SANS_STACK};margin:0 0 8px;padding-left:20px;font-size:15px;line-height:1.78;color:#222222;`,
+      image: 'max-width:100%;height:auto;display:block;margin:14px auto 6px;border-radius:4px;',
+      caption: `font-family:${SANS_STACK};text-align:center;font-size:12.5px;line-height:1.5;color:#777777;margin:4px 0 16px;`,
+    },
+    h3: `font-family:${SANS_STACK};font-size:15px;line-height:1.5;font-weight:700;margin:18px 0 8px;color:#111111;`,
+    strong: 'color:#111111;font-weight:700;',
+    code: `font-family:${MONO_STACK};font-size:13px;background-color:#F0F0F0;color:#111111;padding:2px 5px;border-radius:4px;`,
+    pre: `font-family:${MONO_STACK};font-size:13px;line-height:1.6;background-color:#1A1A1A;color:#F2F2F2;padding:14px;border-radius:6px;overflow-x:auto;margin:0 0 16px;`,
+    hr: 'border:0;border-top:1px solid #E5E5E5;margin:22px 0;',
+    table: 'width:100%;border-collapse:collapse;margin:0 0 16px;font-size:14px;',
+    th: 'border:1px solid #E0E0E0;background-color:#F5F5F5;color:#111111;padding:8px 10px;text-align:left;font-weight:700;',
+    td: 'border:1px solid #E0E0E0;padding:8px 10px;color:#222222;',
+  },
+  'tech-slate': {
+    id: 'tech-slate',
+    name: '科技蓝调',
+    tagline: '工程架构 · 开发者指南 · 数据评测首选',
+    accentColor: '#1D5B9B',
+    canvasBg: '#FFFFFF',
+    wrapper: `font-family:${SANS_STACK};color:#263547;word-break:break-word;`,
+    theme: {
+      body: `font-family:${SANS_STACK};font-size:15px;line-height:1.75;letter-spacing:0.03em;margin:0 0 16px;color:#263547;`,
+      heading: `font-family:${SANS_STACK};font-size:16.5px;line-height:1.45;font-weight:700;margin:24px 0 12px;padding:6px 12px;background-color:#EEF5FC;border-radius:7px;color:#1D5B9B;`,
+      quote: `font-family:${SANS_STACK};margin:0 0 16px;padding:10px 14px;border-left:3px solid #2B6CB0;background-color:#F3F7FB;color:#2C4A6B;font-size:14px;line-height:1.75;border-radius:0 6px 6px 0;`,
+      list: `font-family:${SANS_STACK};margin:0 0 8px;padding-left:20px;font-size:15px;line-height:1.75;color:#263547;`,
+      image: 'max-width:100%;height:auto;display:block;margin:14px auto 6px;border-radius:8px;',
+      caption: `font-family:${SANS_STACK};text-align:center;font-size:12.5px;line-height:1.5;color:#6E8299;margin:4px 0 16px;`,
+    },
+    h3: `font-family:${SANS_STACK};font-size:15px;line-height:1.5;font-weight:700;margin:18px 0 8px;color:#1D5B9B;`,
+    strong: 'color:#1D5B9B;font-weight:700;',
+    code: `font-family:${MONO_STACK};font-size:13px;background-color:#EAF2FA;color:#184E86;padding:2px 5px;border-radius:4px;`,
+    pre: `font-family:${MONO_STACK};font-size:13px;line-height:1.6;background-color:#16212E;color:#E6EFF8;padding:14px;border-radius:8px;overflow-x:auto;margin:0 0 16px;`,
+    hr: 'border:0;border-top:1px solid #D9E5F0;margin:22px 0;',
+    table: 'width:100%;border-collapse:collapse;margin:0 0 16px;font-size:14px;',
+    th: 'border:1px solid #D9E5F0;background-color:#EEF5FC;color:#1D5B9B;padding:8px 10px;text-align:left;font-weight:700;',
+    td: 'border:1px solid #D9E5F0;padding:8px 10px;color:#263547;',
+  },
+}
+
+export function articleTemplateFor(id: string | undefined): ArticleTemplateSpec {
+  if (id !== undefined && id in ARTICLE_TEMPLATES) {
+    return ARTICLE_TEMPLATES[id as ArticleTemplateId]
+  }
+  return ARTICLE_TEMPLATES['editorial-sage']
+}
 
 export interface ArticleTheme {
   body: string
@@ -286,4 +435,189 @@ export function serializeArticle(input: ArticleInput): Article {
   }
 
   return { title, digest, html, warnings }
+}
+
+const WECHAT_ALLOWED_TAGS = new Set<string>(ARTICLE_TAGS)
+const WECHAT_DROP_SUBTREE = new Set<string>(['script', 'style', 'iframe', 'object', 'embed', 'svg', 'form', 'input', 'button', 'textarea', 'select', 'head', 'meta', 'link', 'title'])
+const VOID_TAGS = new Set<string>(['br', 'hr', 'img'])
+
+type Parse5Node = {
+  nodeName: string
+  value?: string
+  attrs?: Array<{ name: string; value: string }>
+  childNodes?: Parse5Node[]
+}
+
+function defaultStyleForTag(tag: string, tpl: ArticleTemplateSpec): string {
+  switch (tag) {
+    case 'p': return tpl.theme.body
+    case 'h2': return tpl.theme.heading
+    case 'h3': return tpl.h3
+    case 'blockquote': return tpl.theme.quote
+    case 'ul':
+    case 'ol': return tpl.theme.list
+    case 'li': return 'margin:0 0 6px;'
+    case 'strong': return tpl.strong
+    case 'img': return tpl.theme.image
+    case 'figcaption': return tpl.theme.caption
+    case 'figure': return 'margin:0 0 14px;'
+    case 'code': return tpl.code
+    case 'pre': return tpl.pre
+    case 'hr': return tpl.hr
+    case 'table': return tpl.table
+    case 'th': return tpl.th
+    case 'td': return tpl.td
+    case 'a': return `color:${tpl.accentColor};text-decoration:underline;`
+    default: return ''
+  }
+}
+
+/** Strip CSS variables, fixed/absolute positioning, and dangerous values from inline style strings. */
+function cleanInlineStyle(raw: string): string {
+  const safe: string[] = []
+  for (const part of raw.split(';')) {
+    const colon = part.indexOf(':')
+    if (colon < 0) continue
+    const prop = part.slice(0, colon).trim().toLowerCase()
+    const val = part.slice(colon + 1).trim()
+    if (prop.length === 0 || val.length === 0) continue
+    if (prop === 'position' || prop === 'z-index' || prop.startsWith('--')) continue
+    if (/var\s*\(|expression\s*\(|javascript:|url\s*\(/i.test(val)) continue
+    safe.push(`${prop}:${val}`)
+  }
+  return safe.length > 0 ? `${safe.join(';')};` : ''
+}
+
+export interface SanitizeWechatHtmlOptions {
+  linksKept?: boolean
+  /** Replace image `src` attributes (e.g. local asset path -> WeChat mmbiz URL). */
+  resolveImgSrc?: (src: string) => string | undefined
+  /** Wrap output in a root `<section>` carrying template font & base ink color. */
+  wrapRoot?: boolean
+}
+
+/**
+ * Normalize arbitrary HTML into 100% WeChat Draft Box-compatible inline-style HTML.
+ * - Drops `<style>`, `<script>`, `<iframe>`, `class`, `id`, `on*`, `var(--*)`, `position:fixed`.
+ * - Maps h1 -> h2 and h4..h6 -> h3 so hierarchy stays clean on mobile.
+ * - Applies the chosen mobile reading template's inline CSS with absolute hex colors.
+ */
+export function sanitizeWechatHtml(
+  rawHtml: string,
+  templateId?: string,
+  options: SanitizeWechatHtmlOptions = {},
+): string {
+  const tpl = articleTemplateFor(templateId)
+  const linksKept = options.linksKept !== false
+  const fragment = parseFragment(rawHtml) as unknown as Parse5Node
+
+  function walk(node: Parse5Node): string {
+    if (node.nodeName === '#text') {
+      return escapeHtml(node.value ?? '')
+    }
+    if (node.nodeName === '#comment') return ''
+    if (node.nodeName === '#document-fragment') {
+      return (node.childNodes ?? []).map(walk).join('')
+    }
+
+    let tag = node.nodeName.toLowerCase()
+    if (WECHAT_DROP_SUBTREE.has(tag)) return ''
+    if (tag === 'h1') tag = 'h2'
+    if (tag === 'h4' || tag === 'h5' || tag === 'h6') tag = 'h3'
+    if (tag === 'b') tag = 'strong'
+    if (tag === 'i') tag = 'em'
+    if (tag === 'div' || tag === 'article' || tag === 'main') tag = 'section'
+
+    const children = (node.childNodes ?? []).map(walk).join('')
+
+    if (!WECHAT_ALLOWED_TAGS.has(tag)) {
+      return children
+    }
+
+    const attrs = new Map((node.attrs ?? []).map(a => [a.name.toLowerCase(), a.value]))
+
+    if (tag === 'a') {
+      const href = (attrs.get('href') ?? '').trim()
+      if (!linksKept || !isHttpUrl(href)) return children
+      const style = defaultStyleForTag('a', tpl)
+      return `<a href="${escapeHtml(href)}" style="${style}">${children}</a>`
+    }
+
+    if (tag === 'img') {
+      const origSrc = (attrs.get('src') ?? '').trim()
+      const resolved = options.resolveImgSrc ? options.resolveImgSrc(origSrc) : origSrc
+      if (!resolved || /^javascript:/i.test(resolved)) return ''
+      const alt = (attrs.get('alt') ?? '').trim()
+      const style = defaultStyleForTag('img', tpl)
+      return `<img src="${escapeHtml(resolved)}" alt="${escapeHtml(alt)}" style="${style}">`
+    }
+
+    if (VOID_TAGS.has(tag)) {
+      const style = defaultStyleForTag(tag, tpl)
+      return style.length > 0 ? `<${tag} style="${style}">` : `<${tag}>`
+    }
+
+    const tplStyle = defaultStyleForTag(tag, tpl)
+    const userStyle = tag === 'span' ? cleanInlineStyle(attrs.get('style') ?? '') : ''
+    const mergedStyle = tplStyle.length > 0 ? tplStyle : userStyle
+    const styleAttr = mergedStyle.length > 0 ? ` style="${escapeHtml(mergedStyle)}"` : ''
+
+    if (tag === 'section' && children.trim().length === 0) return ''
+    return `<${tag}${styleAttr}>${children}</${tag}>`
+  }
+
+  const inner = walk(fragment).trim()
+  if (inner.length === 0) return ''
+  if (options.wrapRoot === false) return inner
+  return `<section style="${escapeHtml(tpl.wrapper)}">${inner}</section>`
+}
+
+/** Extract clean plain text from WeChat HTML for word counting and digest generation. */
+export function extractPlainTextFromHtml(html: string): string {
+  return html
+    .replaceAll(/<(script|style)[\s\S]*?<\/\1>/gi, '')
+    .replaceAll(/<br\s*\/?>/gi, '\n')
+    .replaceAll(/<\/(p|div|h[1-6]|li|blockquote|section|tr)>/gi, '\n')
+    .replaceAll(/<[^>]+>/g, '')
+    .replaceAll('&nbsp;', ' ')
+    .replaceAll('&amp;', '&')
+    .replaceAll('&lt;', '<')
+    .replaceAll('&gt;', '>')
+    .replaceAll('&quot;', '"')
+    .replaceAll('&#39;', "'")
+    .replaceAll(/\n{3,}/g, '\n\n')
+    .trim()
+}
+
+/** Generate a compliant <=120 char digest from explicit digest or opening paragraph of HTML. */
+export function extractDigestFromHtml(html: string, explicit?: string): string {
+  const trimmed = (explicit ?? '').trim()
+  if (trimmed.length > 0) return sliceChars(trimmed, ARTICLE_LIMITS.digest)
+  const firstPara = /<p\b[^>]*>([\s\S]*?)<\/p>/i.exec(html)?.[1]
+  const source = extractPlainTextFromHtml(firstPara ?? html).replaceAll(/\s+/g, ' ').trim()
+  return sliceChars(source, ARTICLE_LIMITS.digestFromBody)
+}
+
+/**
+ * Produce canonical WeChat-compatible inline HTML for any `wx` article work:
+ * prefers `work.articleHtml` when present, and falls back smoothly to serializing legacy `work.blocks`.
+ */
+export function workToWechatHtml(
+  work: Work,
+  templateId?: string,
+  options: SanitizeWechatHtmlOptions = {},
+): string {
+  const tplId = templateId ?? work.articleThemeId ?? 'editorial-sage'
+  if (typeof work.articleHtml === 'string' && work.articleHtml.trim().length > 0) {
+    return sanitizeWechatHtml(work.articleHtml, tplId, options)
+  }
+  const tpl = articleTemplateFor(tplId)
+  const serialized = serializeArticle({
+    blocks: work.blocks,
+    theme: tpl.theme,
+    linksKept: options.linksKept !== false,
+    allowRefFallback: options.resolveImgSrc === undefined,
+  })
+  if (serialized.html.trim().length === 0) return ''
+  return sanitizeWechatHtml(serialized.html, tplId, options)
 }

@@ -20,6 +20,10 @@ export interface WxAccount {
   contentSourceUrl: string
   openComment: boolean
   fansOnlyComment: boolean
+  defaultArticleTheme?: string
+  defaultTietuSkin?: string
+  customForbiddenWords?: string[]
+  strictCompliance?: boolean
 }
 
 export interface WxRoster {
@@ -49,6 +53,11 @@ export function accountSettings(account: WxAccount): WxDraftSettings {
     contentSourceUrl: account.contentSourceUrl,
     openComment: account.openComment,
     fansOnlyComment: account.fansOnlyComment,
+    ...(account.defaultArticleTheme !== undefined ? { defaultArticleTheme: account.defaultArticleTheme } : {}),
+    ...(account.defaultTietuSkin !== undefined ? { defaultTietuSkin: account.defaultTietuSkin } : {}),
+    ...(account.customForbiddenWords !== undefined && account.customForbiddenWords.length > 0
+      ? { customForbiddenWords: [...account.customForbiddenWords] } : {}),
+    ...(account.strictCompliance !== undefined ? { strictCompliance: account.strictCompliance } : {}),
   }
 }
 
@@ -59,6 +68,11 @@ export function withAccountSettings(account: WxAccount, settings: WxDraftSetting
     contentSourceUrl: settings.contentSourceUrl,
     openComment: settings.openComment,
     fansOnlyComment: settings.fansOnlyComment,
+    ...(settings.defaultArticleTheme !== undefined ? { defaultArticleTheme: settings.defaultArticleTheme } : {}),
+    ...(settings.defaultTietuSkin !== undefined ? { defaultTietuSkin: settings.defaultTietuSkin } : {}),
+    ...(settings.customForbiddenWords !== undefined && settings.customForbiddenWords.length > 0
+      ? { customForbiddenWords: [...settings.customForbiddenWords] } : {}),
+    ...(settings.strictCompliance !== undefined ? { strictCompliance: settings.strictCompliance } : {}),
   }
 }
 

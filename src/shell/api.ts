@@ -8,7 +8,7 @@ import type { AdoptOutcome, VersionSummary, VersionView } from '../shared/versio
 import type { MaterialOutcome, MaterialRequest, MaterialSnapshot } from '../shared/material.js'
 import type { ToolStatusReport } from '../shared/tool-status.js'
 import type { OfficeEngine, OfficeSettings, TencentParserInput, WpsAuthView } from '../shared/office.js'
-import type { Evidence, BriefInput, Patch, Work, WorkList } from '../shared/work.js'
+import type { Evidence, BriefInput, Patch, TietuSpec, Work, WorkList, WxContentType, WxCoverCrop } from '../shared/work.js'
 import type { StyleCertificate, StyleProbeResult } from '../shared/style-certificate.js'
 
 export interface StudioApi {
@@ -138,4 +138,19 @@ export interface StudioApi {
   styleCertificate?(accountId: string): Promise<StyleCertificate | undefined>
   /** Write the style fixture and store what this account kept. */
   verifyStyle?(accountId: string): Promise<StyleProbeResult>
+  /** Create a WeChat article or tietu work (works even before AppID/AppSecret are bound). */
+  createWxWork?(
+    wxType: WxContentType,
+    title: string,
+    accountId?: string,
+    sessionId?: string,
+    options?: { themeId?: string; skinId?: string; brief?: BriefInput; derivedFromWorkId?: string },
+  ): Promise<Work>
+  saveWxArticle?(workId: string, patch: { title?: string; articleHtml?: string; articleThemeId?: string; articleDigest?: string; coverCrop?: WxCoverCrop }): Promise<Work>
+  saveWxCover?(workId: string, filename: string, mime: string, base64: string): Promise<Work>
+  saveWxTietu?(workId: string, tietu: TietuSpec): Promise<Work>
+  renderTietuCards?(workId: string, cardIds?: string[]): Promise<Work>
+  importTietuImage?(workId: string, filename: string, mime: string, base64: string): Promise<Work>
+  readWxAsset?(workId: string, assetPath: string): Promise<string>
+  convertWxWork?(workId: string, targetType: WxContentType, sessionId?: string): Promise<Work>
 }
