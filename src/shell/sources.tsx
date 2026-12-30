@@ -37,6 +37,60 @@ export interface SourcesPageProps {
   api: StudioApi
   /** The cached report, when one was read before the page opened. */
   cached?: ToolStatusReport | undefined
+  /** Called after jumping into the host's AI-guided setup chat (e.g. to close a drawer). */
+  onAfterGuide?: () => void
+}
+
+/** Build a clear, actionable Agent prompt for installing or authorizing one material tool. */
+export function buildToolGuidePrompt(tool: ToolStatus, zh = true): string {
+  if (!zh) {
+    switch (tool.id) {
+      case 'feishu':
+        return tool.state === 'needs-auth'
+          ? 'Please guide me step by step to authorize `lark-cli` for Feishu Docs in deepseek-harness, then verify that Feishu Docs reading is ready.'
+          : 'Please help me install and configure `lark-cli` (Feishu Docs tool) for Matrix Studio in deepseek-harness, guide me through sign-in, and verify it works.'
+      case 'tencent-docs':
+        return 'Please guide me step by step to install, enable, and authorize the Tencent Docs integration/MCP in deepseek-harness so Matrix Studio can read Tencent Docs directly, then verify the connection.'
+      case 'wps':
+        return tool.state === 'needs-auth'
+          ? `Please guide me step by step to finish Kingsoft Docs authorization (\`kdocs-cli auth login\`, current reason: ${tool.reason ?? 'auth required'}) and verify \`kdocs-cli auth status\` reports authenticated.`
+          : 'Please help me install and configure Kingsoft Docs support for Matrix Studio (`kdocs-cli` and sign-in via `kdocs-cli auth login`), then verify `kdocs-cli auth status` reports authenticated.'
+      case 'office':
+        return `Please help me fix local Office document parsing for Matrix Studio (current engine: ${tool.engine ?? 'host'}, state: ${tool.state}, reason: ${tool.reason ?? 'missing'}) and verify Word/Excel/PPT/PDF parsing works.`
+    }
+  }
+  switch (tool.id) {
+    case 'feishu':
+      return tool.state === 'needs-auth'
+        ? '请一步步引导我完成「飞书文档（lark-cli）」的账号授权登录，并在完成后检测确认矩阵工坊可以直接读取飞书文档。'
+        : '请一步步引导我在当前 deepseek-harness 环境中安装并配置「飞书文档（lark-cli）」素材源工具，完成授权登录并验证状态可用。'
+    case 'tencent-docs':
+      return '请一步步引导我在当前 deepseek-harness 环境中安装、配置并授权「腾讯文档」素材源工具（如腾讯文档 MCP / 插件），完成后帮我验证矩阵工坊已可正常读取腾讯文档。'
+    case 'wps':
+      return tool.state === 'needs-auth'
+        ? `请一步步引导我完成「金山文档（kdocs-cli）」的授权登录（执行 \`kdocs-cli auth login\` 或设置 Token），并用 \`kdocs-cli auth status\` 验证状态可用。`
+        : '请一步步引导我在当前 deepseek-harness 环境中安装并配置「金山文档（kdocs-cli）」素材源工具，完成授权登录并用 `kdocs-cli auth status` 验证状态可用。'
+    case 'office':
+      return `请一步步引导我修复矩阵工坊的「本机 Office 文档解析」能力（当前解析方式：${tool.engine ?? 'host'}，状态：${tool.state}${tool.reason ? `，原因：${tool.reason}` : ''}），确保 Word/Excel/PPT/PDF 都能正常解析。`
+  }
+}
+
+/** Build a combined Agent prompt when the user clicks "AI 一键引导配置" for all unready tools. */
+export function buildAllToolsGuidePrompt(tools: readonly ToolStatus[], zh = true): string {
+  const unready = tools.filter(item => item.state !== 'ready')
+  if (unready.length === 1) return buildToolGuidePrompt(unready[0]!, zh)
+  const names = unready.map(item => {
+    if (!zh) return `${item.id} (${item.state})`
+    const label = item.id === 'feishu' ? '飞书文档 (lark-cli)'
+      : item.id === 'tencent-docs' ? '腾讯文档 (MCP/插件)'
+        : item.id === 'wps' ? '金山文档 (kdocs-cli)'
+          : 'Office 文档解析'
+    const st = item.state === 'needs-auth' ? '待授权' : '未安装'
+    return `- ${label}：${st}`
+  })
+  return zh
+    ? `请一步步引导我完成矩阵工坊素材源的安装与授权配置，当前待处理项如下：\n${names.join('\n')}\n\n请先检查当前本机和 deepseek-harness 插件/MCP 状态，再按顺序带我逐项安装、授权并验证可用。`
+    : `Please guide me step by step to install and authorize the missing Matrix Studio material sources:\n${names.join('\n')}\n\nInspect the current environment first, then walk me through each item and verify it is ready.`
 }
 
 /**
@@ -130,10 +184,12 @@ function officeDetail(t: Translate, tool: ToolStatus): string {
  * The page. It draws the cached report immediately, then rechecks once; a slow
  * host therefore never leaves the page blank.
  */
-export function SourcesPage({ t, api, cached }: SourcesPageProps): ReactNode {
+export function SourcesPage({ t, api, cached, onAfterGuide }: SourcesPageProps): ReactNode {
   const [report, setReport] = useState<ToolStatusReport | undefined>(cached)
   const [checking, setChecking] = useState(cached === undefined)
   const [error, setError] = useState<string | undefined>(undefined)
+  const [guidingId, setGuidingId] = useState<string | undefined>(undefined)
+  const [guideError, setGuideError] = useState<string | undefined>(undefined)
   const [settings, setSettings] = useState<OfficeSettings | undefined>(undefined)
   const [auth, setAuth] = useState<WpsAuthView | undefined>(undefined)
   const [secretId, setSecretId] = useState('')
@@ -191,6 +247,48 @@ export function SourcesPage({ t, api, cached }: SourcesPageProps): ReactNode {
   const tools = report?.tools ?? []
   const byId = new Map(tools.map(tool => [tool.id, tool]))
   const engine = settings?.engine ?? 'host'
+  const isZh = t('toolReady') === '可用'
+  const hasAiGuide = api.openGuideChat !== undefined
+
+  async function launchAiGuide(key: string, prompt: string): Promise<void> {
+    if (!api.openGuideChat || guidingId !== undefined) return
+    setGuidingId(key)
+    setGuideError(undefined)
+    try {
+      const ok = await api.openGuideChat(prompt)
+      if (ok) {
+        onAfterGuide?.()
+      } else {
+        setGuideError(t('toolAiGuideFailed'))
+      }
+    } catch {
+      setGuideError(t('toolAiGuideFailed'))
+    } finally {
+      setGuidingId(undefined)
+    }
+  }
+
+  function aiGuideButton(tool: ToolStatus): ReactNode {
+    if (api.openGuideChat === undefined || tool.state === 'ready') return null
+    const busy = guidingId === tool.id
+    const label = busy
+      ? t('toolAiGuiding')
+      : tool.state === 'needs-auth'
+        ? `✨ ${t('toolAiGuideAuth')}`
+        : `✨ ${t('toolAiGuideInstall')}`
+    return (
+      <button
+        type="button"
+        className="dsh-wx-ai-guide-btn"
+        data-action="ai-guide-install"
+        data-tool-id={tool.id}
+        disabled={guidingId !== undefined}
+        onClick={() => { void launchAiGuide(tool.id, buildToolGuidePrompt(tool, isZh)) }}
+      >
+        {label}
+      </button>
+    )
+  }
 
   async function chooseEngine(next: OfficeEngine): Promise<void> {
     const saved = await api.setOfficeEngine?.(next)
@@ -238,33 +336,51 @@ export function SourcesPage({ t, api, cached }: SourcesPageProps): ReactNode {
           <p className="dsh-matrix-studio-lead">{t('sourcesLead')}</p>
           <p className="dsh-matrix-studio-hint">{t('sourcesHint')}</p>
         </div>
-        <button type="button" data-action="recheck-tools" disabled={checking} onClick={() => { void check() }}>
-          {checking ? t('toolsChecking') : t('toolsRecheck')}
-        </button>
+        <div className="dsh-matrix-studio-page-tools-actions">
+          <button type="button" data-action="recheck-tools" disabled={checking} onClick={() => { void check() }}>
+            {checking ? t('toolsChecking') : t('toolsRecheck')}
+          </button>
+        </div>
       </header>
+      {guideError !== undefined ? (
+        <p role="alert" className="dsh-matrix-studio-alert">
+          <span>{guideError}</span>
+        </p>
+      ) : null}
       <div className="dsh-matrix-studio-card" data-tools="cloud">
         <h3>{t('toolsCloudGroup')}</h3>
         {(['feishu', 'tencent-docs', 'wps'] as const).map(id => {
           const tool = byId.get(id)
+          const showManualHint = api.openPlugins === undefined && !hasAiGuide
           return tool === undefined ? null : (
             <ToolRow
               key={id}
               t={t}
               tool={tool}
-              action={(
+              action={hasAiGuide ? (
+                <span className="dsh-matrix-studio-tool-buttons">
+                  {aiGuideButton(tool)}
+                </span>
+              ) : (
                 <span className="dsh-matrix-studio-tool-buttons">
                   {tool.state === 'needs-auth' ? (
                     id === 'wps' && (tool.reason === 'no-app' || tool.reason === 'logged-out') && api.beginWpsAuth !== undefined
                       ? wpsButton(tool.reason)
-                      : <HostJump t={t} api={api} action="authorize-tool" label={t('toolAuthorize')} toolId={id} />
+                      : (api.openPlugins !== undefined || showManualHint)
+                        ? <HostJump t={t} api={api} action="authorize-tool" label={t('toolAuthorize')} toolId={id} />
+                        : null
                   ) : null}
                   {id === 'wps' && tool.state === 'not-installed' ? (
-                    <>
-                      <HostJump t={t} api={api} action="install-wps-cli" label={t('toolInstallCli')} />
-                      <HostJump t={t} api={api} action="use-wps-mcp" label={t('toolUseMcp')} />
-                    </>
+                    api.openPlugins === undefined ? (
+                      showManualHint ? <HostJump t={t} api={api} action="install-wps-cli" label={t('toolInstallCli')} /> : null
+                    ) : (
+                      <>
+                        <HostJump t={t} api={api} action="install-wps-cli" label={t('toolInstallCli')} />
+                        <HostJump t={t} api={api} action="use-wps-mcp" label={t('toolUseMcp')} />
+                      </>
+                    )
                   ) : null}
-                  {id !== 'wps' && tool.state === 'not-installed' ? (
+                  {id !== 'wps' && tool.state === 'not-installed' && (api.openPlugins !== undefined || showManualHint) ? (
                     <HostJump t={t} api={api} action="install-tool" label={t('toolInstall')} toolId={id} />
                   ) : null}
                 </span>
@@ -293,10 +409,17 @@ export function SourcesPage({ t, api, cached }: SourcesPageProps): ReactNode {
         {(['office'] as const).map(id => {
           const tool = byId.get(id)
           if (tool === undefined) return null
-          const login = tool.state === 'needs-auth' && (tool.reason === 'no-app' || tool.reason === 'logged-out')
+          const login = !hasAiGuide && tool.state === 'needs-auth' && (tool.reason === 'no-app' || tool.reason === 'logged-out')
             ? wpsButton(tool.reason)
             : null
-          return <ToolRow key={id} t={t} tool={tool} {...(login === null ? {} : { action: login })} />
+          const guide = aiGuideButton(tool)
+          const action = login !== null || guide !== null ? (
+            <span className="dsh-matrix-studio-tool-buttons">
+              {guide}
+              {login}
+            </span>
+          ) : undefined
+          return <ToolRow key={id} t={t} tool={tool} {...(action === undefined ? {} : { action })} />
         })}
         {auth !== undefined && auth.phase !== 'idle' ? (
           <div data-wps-auth={auth.phase}>

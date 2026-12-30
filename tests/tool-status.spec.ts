@@ -5,6 +5,7 @@ import {
   parseToolReport,
   type DetectPorts,
 } from '../src/host/tool-status.ts'
+import { classifyWpsAuth } from '../src/host/materials/office-wps.ts'
 
 const at = '2026-12-04T15:00:00.000Z'
 
@@ -50,12 +51,18 @@ describe('detectTools', () => {
     expect(report.tools[1]).toMatchObject({ id: 'feishu', state: 'needs-auth' })
   })
 
-  it('prefers the Kingsoft CLI and records which path answered', async () => {
+  it('prefers the Kingsoft CLI (kdocs-cli) and records which path answered', async () => {
     const report = await detectTools(ports({
-      has: async command => command === 'wps365-cli',
+      has: async command => command === 'kdocs-cli',
       wpsMcpConfigured: async () => true,
     }))
     expect(report.tools[3]).toMatchObject({ id: 'wps', state: 'ready', via: 'wps-cli' })
+  })
+
+  it('classifies kdocs-cli auth status JSON output accurately', () => {
+    expect(classifyWpsAuth(JSON.stringify({ authenticated: true, source: 'system keychain' }), '', 0)).toBe('ready')
+    expect(classifyWpsAuth(JSON.stringify({ authenticated: true, token_valid: false }), '', 0)).toBe('logged-out')
+    expect(classifyWpsAuth(JSON.stringify({ authenticated: false }), '', 0)).toBe('logged-out')
   })
 
   it('falls back to the Kingsoft MCP when the CLI is absent', async () => {

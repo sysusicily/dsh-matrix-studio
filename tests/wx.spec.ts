@@ -122,7 +122,10 @@ describe('wechat channel', () => {
     const cases = [
       { errcode: 48001, errmsg: 'api unauthorized', reason: 'permission' },
       { errcode: 40164, errmsg: 'invalid ip, not in whitelist', reason: 'whitelist' },
-      { errcode: 99999, errmsg: 'system busy hint', reason: 'platform' },
+      { errcode: 40164, errmsg: 'invalid ip 114.242.248.12 ipv6 ::ffff:114.242.248.12, not in whitelist rid: abc', reason: 'whitelist', expectedDetail: '114.242.248.12' },
+      { errcode: 40164, errmsg: 'invalid ip ::ffff:203.0.113.9, not in whitelist rid: def', reason: 'whitelist', expectedDetail: '203.0.113.9' },
+      { errcode: 40164, errmsg: 'invalid ip 240e:390:1234::1, not in whitelist rid: ghi', reason: 'whitelist', expectedDetail: '240e:390:1234::1' },
+      { errcode: 99999, errmsg: 'system busy hint', reason: 'platform', expectedDetail: 'system busy hint' },
     ]
     for (const item of cases) {
       const http = scriptedHttp(url => {
@@ -135,7 +138,7 @@ describe('wechat channel', () => {
       const outcome = await adapter.loginStatus()
       expect(outcome.reason).toBe(item.reason)
       expect(outcome.loggedIn).toBe(false)
-      if (item.reason === 'platform') expect(outcome.detail).toBe('system busy hint')
+      if (item.expectedDetail) expect(outcome.detail).toBe(item.expectedDetail)
       expect(http.urls.some(url => url.includes('add_material') || url.includes('draft/add'))).toBe(false)
       expect(JSON.stringify(outcome)).not.toContain(APP_SECRET)
       expect(JSON.stringify(outcome)).not.toContain(TOKEN)

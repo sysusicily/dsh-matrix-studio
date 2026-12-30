@@ -11,18 +11,24 @@ import { anyCloudReady } from '../shared/tool-status.js';
 import { Glyph } from './glyphs.js';
 import type { StudioKey } from './locales.js';
 type Translate = (key: StudioKey, params?: Record<string, unknown>) => string;
-import type { ToolStatusReport } from '../shared/tool-status.js';
+import type { ToolStatus, ToolStatusReport } from '../shared/tool-status.js';
 export interface SourcesPageProps {
     t: Translate;
     api: StudioApi;
     /** The cached report, when one was read before the page opened. */
     cached?: ToolStatusReport | undefined;
+    /** Called after jumping into the host's AI-guided setup chat (e.g. to close a drawer). */
+    onAfterGuide?: () => void;
 }
+/** Build a clear, actionable Agent prompt for installing or authorizing one material tool. */
+export declare function buildToolGuidePrompt(tool: ToolStatus, zh?: boolean): string;
+/** Build a combined Agent prompt when the user clicks "AI 一键引导配置" for all unready tools. */
+export declare function buildAllToolsGuidePrompt(tools: readonly ToolStatus[], zh?: boolean): string;
 /**
  * The page. It draws the cached report immediately, then rechecks once; a slow
  * host therefore never leaves the page blank.
  */
-export declare function SourcesPage({ t, api, cached }: SourcesPageProps): ReactNode;
+export declare function SourcesPage({ t, api, cached, onAfterGuide }: SourcesPageProps): ReactNode;
 /** A compact marker other pages can show when no cloud tool exists. */
 export declare const anyCloudToolReady: typeof anyCloudReady;
 export { Glyph };

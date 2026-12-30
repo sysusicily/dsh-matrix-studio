@@ -24,6 +24,7 @@
     "icon.svg",
     "cordis.patch.yml",
     "locale/*.json",
+    "skills/**",
     "lib/**/*.js",
     "lib/**/*.js.map",
     "lib/**/*.d.ts"
@@ -49,6 +50,8 @@
   },
   "scripts": {
     "build": "node scripts/build.mjs",
+    "dev:web": "bash scripts/dev-web.sh --dev",
+    "start:web": "bash scripts/dev-web.sh --start",
     "clean": "rm -rf lib tsconfig.tsbuildinfo",
     "prepack": "npm run build",
     "check:lib": "pnpm run build && node scripts/check-lib.mjs",

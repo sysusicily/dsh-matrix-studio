@@ -37,6 +37,7 @@ afterEach(async () => {
 
 function makeApi(initialWorks: Work[]): StudioApi {
   let works = [...initialWorks]
+  let skillEnabled = true
   const accounts = [
     { id: 'acct-1', label: '矩阵效率志', appIdMask: 'wx8a****3f12', workCount: 2 },
     { id: 'acct-2', label: '深思科技观察', appIdMask: 'wx4c****9d08', workCount: 1 },
@@ -68,9 +69,40 @@ function makeApi(initialWorks: Work[]): StudioApi {
       works = works.map(w => w.id === workId ? withArticleContent(w, patch) : w)
       return works.find(w => w.id === workId)!
     },
+    generateWxCover: async (workId) => {
+      works = works.map(w => w.id === workId ? withArticleContent(w, {
+        coverCrop: {
+          filename: 'cover-gen.png',
+          mime: 'image/png',
+          assetPath: 'cover-gen.png',
+          dataUrl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+          ratio235: '0_0_1_0.298519',
+          ratio11: '0_0.298519_1_1',
+        },
+      }) : w)
+      return works.find(w => w.id === workId)!
+    },
     saveWxTietu: async (workId, tietu) => {
       works = works.map(w => w.id === workId ? withTietu(w, tietu) : w)
       return works.find(w => w.id === workId)!
+    },
+    readWxWork: async (workId) => works.find(w => w.id === workId)!,
+    wxSkillState: async () => ({
+      id: 'wechat-article-tietu',
+      name: '公众号文章与贴图写作',
+      version: '1.0.2',
+      description: '内置微信公众号写作技能',
+      enabled: skillEnabled,
+    }),
+    setWxSkillEnabled: async (enabled) => {
+      skillEnabled = enabled
+      return {
+        id: 'wechat-article-tietu',
+        name: '公众号文章与贴图写作',
+        version: '1.0.2',
+        description: '内置微信公众号写作技能',
+        enabled: skillEnabled,
+      }
     },
     convertWxWork: async (workId, targetType) => {
       const src = works.find(w => w.id === workId)!
@@ -178,6 +210,34 @@ describe('Redesigned Media / WeChat Studio UI', () => {
       expect(host.querySelector('[data-page-tab="config"]')).toBeNull()
       expect(host.querySelector('[data-page-tab="board"]')).toBeNull()
 
+      // Left Matrix Studio catalog supports collapse into slim icon rail, expand back, and right-edge resizing
+      const resizerBefore = host.querySelector('[data-action="resize-catalog"]') as HTMLDivElement
+      expect(resizerBefore).toBeTruthy()
+      await act(async () => {
+        resizerBefore.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
+      })
+      expect((host.querySelector('[data-catalog="tree"]') as HTMLElement).style.width).toBe('232px')
+
+      const toggleCatalogBtn = host.querySelector('[data-action="toggle-catalog"]') as HTMLButtonElement
+      expect(toggleCatalogBtn).toBeTruthy()
+      expect(host.querySelector('[data-catalog="tree"]')?.getAttribute('data-catalog-collapsed')).toBe('false')
+      await act(async () => { toggleCatalogBtn.click() })
+      expect(host.querySelector('[data-catalog="tree"]')?.getAttribute('data-catalog-collapsed')).toBe('true')
+      expect(host.querySelector('.dsh-matrix-studio-rail')).toBeTruthy()
+      const railButtons = Array.from(host.querySelectorAll<HTMLButtonElement>('.dsh-matrix-studio-rail-btn'))
+      const railGlyphs = railButtons.map(b => b.dataset.railGlyph)
+      expect(new Set(railGlyphs).size).toBe(railGlyphs.length)
+      await act(async () => {
+        railButtons[0]?.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
+        railButtons[0]?.focus()
+      })
+      expect(host.querySelector('[data-rail-tooltip]')?.textContent).toBeTruthy()
+      expect(host.querySelector('[data-action="resize-catalog"]')).toBeNull()
+      const expandCatalogBtn = host.querySelector('[data-action="toggle-catalog"]') as HTMLButtonElement
+      await act(async () => { expandCatalogBtn.click() })
+      expect(host.querySelector('[data-catalog="tree"]')?.getAttribute('data-catalog-collapsed')).toBe('false')
+      expect(host.querySelector('[data-action="resize-catalog"]')).toBeTruthy()
+
       // Xiaohongshu is a single placeholder node with no child pages
       const xhsNode = host.querySelector('[data-node="xhs"]')
       expect(xhsNode?.getAttribute('data-placeholder')).toBe('true')
@@ -185,10 +245,14 @@ describe('Redesigned Media / WeChat Studio UI', () => {
       await act(async () => { xhsBtn.click() })
       expect(host.querySelector('[data-xhs-placeholder="true"]')).toBeTruthy()
 
-      // Go back to 公众号 / 文章创作 -> test 4-state sync filter (有待更新)
+      // Go back to 公众号 / 文章创作 -> renders as list (not cards) & test 4-state sync filter (有待更新)
       const wxArtBtn = host.querySelector('[data-page-tab="wx-article"]') as HTMLButtonElement
       await act(async () => { wxArtBtn.click() })
       expect(host.querySelector('[data-wx-library="article"]')).toBeTruthy()
+      expect(host.querySelector('[data-wx-view="list"]')).toBeTruthy()
+      expect(host.querySelector('.dsh-wx-row[data-wx-work-id="w-art-1"]')).toBeTruthy()
+      expect(host.querySelector('.dsh-wx-lib-grid')).toBeNull()
+      expect(host.querySelector('.dsh-wx-card')).toBeNull()
       const dirtyFilter = host.querySelector('[data-wx-filter="dirty"]') as HTMLButtonElement
       await act(async () => { dirtyFilter.click() })
       expect(host.querySelector('[data-wx-work-id="w-art-1"]')).toBeTruthy()
@@ -202,21 +266,68 @@ describe('Redesigned Media / WeChat Studio UI', () => {
       await act(async () => { closeBtn.click() })
       expect(host.querySelector('[data-wx-settings-drawer="open"]')).toBeNull()
 
-      // Open article into Article Studio -> check compliance fix, chatFor bridge, and version rollback
+      // Open article into Article Studio -> defaults to Web reading view, can toggle Mobile reading view
       const artCard = host.querySelector('[data-wx-work-id="w-art-1"] .go') as HTMLButtonElement
       await act(async () => { artCard.click() })
       expect(host.querySelector('[data-wx-studio="article"]')).toBeTruthy()
+      expect(host.querySelector('[data-view-mode="web"]')).toBeTruthy()
+      const mobileBtn = host.querySelector('[data-reading-mode="mobile"]') as HTMLButtonElement
+      await act(async () => { mobileBtn.click() })
+      expect(host.querySelector('[data-view-mode="mobile"]')).toBeTruthy()
+      const webBtn = host.querySelector('[data-reading-mode="web"]') as HTMLButtonElement
+      await act(async () => { webBtn.click() })
+      expect(host.querySelector('[data-view-mode="web"]')).toBeTruthy()
       expect(host.querySelectorAll('[data-article-template]').length).toBe(4)
+
+      // Built-in wechat-mp-writer skill toggle is checked by default and can be unchecked by user
+      const skillToggle = host.querySelector('[data-action="toggle-wx-skill"]') as HTMLInputElement
+      expect(skillToggle).toBeTruthy()
+      expect(skillToggle.checked).toBe(true)
+      await act(async () => { skillToggle.click() })
+      expect(skillToggle.checked).toBe(false)
+      await act(async () => { skillToggle.click() })
+      expect(skillToggle.checked).toBe(true)
+
+      // Standalone cover generation + auto-generated digest box (<= 200 chars) + dual crop preview in push modal
+      const genCoverBtn = host.querySelector('[data-action="generate-wx-cover"]') as HTMLButtonElement
+      expect(genCoverBtn).toBeTruthy()
+      await act(async () => { genCoverBtn.click() })
+      expect(host.querySelector('[data-cover-crops-ready="true"]')).toBeTruthy()
+
+      const digestInput = host.querySelector('[data-wx-digest-box] textarea') as HTMLTextAreaElement
+      expect(digestInput).toBeTruthy()
+      expect(digestInput.value.length).toBeGreaterThan(10)
+      expect(digestInput.maxLength).toBe(200)
 
       const compBadge = host.querySelector('[data-compliance-badge="error"]') as HTMLButtonElement
       await act(async () => { compBadge.click() })
       expect(host.querySelector('[data-compliance-badge="ok"]')).toBeTruthy()
 
-      // Quick pill forwards directly to native composer via chatFor(work.id)
+      // Open Push Modal -> redesigned 2-column view keeps only Title, Digest, Body & Dual Cover (no author/url/comment inputs)
+      const openPushBtn = host.querySelector('[data-action="open-wx-push"]') as HTMLButtonElement
+      await act(async () => { openPushBtn.click() })
+      expect(host.querySelector('[data-wx-push-modal="open"]')).toBeTruthy()
+      expect(host.querySelector('#wx-push-title')).toBeTruthy()
+      expect(host.querySelector('[data-wx-cover-dual-preview]')).toBeTruthy()
+      expect(host.querySelector('#wx-push-author')).toBeNull()
+      expect(host.querySelector('#wx-push-url')).toBeNull()
+      const modalDigest = host.querySelector('#wx-push-digest') as HTMLTextAreaElement
+      expect(modalDigest.value.length).toBeGreaterThan(10)
+      expect(modalDigest.maxLength).toBe(200)
+      const closeModalBtn = host.querySelector('[data-wx-push-modal] .dsh-wx-modal-foot button') as HTMLButtonElement
+      await act(async () => { closeModalBtn.click() })
+
+      // Quick pills forward directly to native composer via chatFor(work.id), including 去极限词 when no local hits remain
       const leadPill = [...host.querySelectorAll('.dsh-wx-quick-pill')].find(b => b.textContent?.includes('精炼导语')) as HTMLButtonElement
       await act(async () => { leadPill.click() })
       expect(appendedToNative.length).toBe(1)
       expect(appendedToNative[0]).toContain('80–150')
+
+      const deExtremePill = host.querySelector('[data-action="wx-quick-de-extreme"]') as HTMLButtonElement
+      expect(deExtremePill).toBeTruthy()
+      await act(async () => { deExtremePill.click() })
+      expect(appendedToNative.length).toBe(2)
+      expect(appendedToNative[1]).toContain('广告法极限词')
 
       // Open version history strip and restore v1
       const verBtn = host.querySelector('[data-action="toggle-wx-versions"]') as HTMLButtonElement
@@ -254,10 +365,95 @@ describe('Redesigned Media / WeChat Studio UI', () => {
       expect(descInput.value).toContain('重点')
       expect(descInput.value).toContain('段落内容')
       expect(descInput.value).toContain('#DeepSeek')
-      expect(host.querySelector('[data-tietu-native-settings]')?.textContent).toContain('位置')
-      expect(host.querySelector('[data-tietu-native-settings]')?.textContent).toContain('留言')
+      expect(host.querySelector('[data-tietu-native-settings]')).toBeNull()
+
+      // Every tietu card has a zoom preview trigger that opens the fullscreen lightbox with Prev/Next & Esc
+      const cardSlots = host.querySelectorAll('[data-tietu-card]')
+      const zoomBtns = host.querySelectorAll('[data-action="tietu-preview-card"]')
+      expect(zoomBtns.length).toBe(cardSlots.length)
+      expect(zoomBtns.length).toBeGreaterThanOrEqual(2)
+
+      await act(async () => { (zoomBtns[1] as HTMLButtonElement).click() })
+      expect(host.querySelector('[data-tietu-lightbox="open"]')).toBeTruthy()
+      expect(host.querySelector('[data-tietu-lightbox-caption]')?.textContent).toContain(`卡片 #2 / ${cardSlots.length}`)
+
+      const nextBtn = host.querySelector('[data-action="tietu-lightbox-next"]') as HTMLButtonElement
+      await act(async () => { nextBtn.click() })
+      expect(host.querySelector('[data-tietu-lightbox-caption]')?.textContent).toContain(`卡片 #${cardSlots.length > 2 ? 3 : 1} / ${cardSlots.length}`)
+
+      await act(async () => {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+      })
+      expect(host.querySelector('[data-tietu-lightbox="open"]')).toBeNull()
+
+      const phonePreview = host.querySelector('[data-action="tietu-preview-phone"]') as HTMLElement
+      await act(async () => { phonePreview.click() })
+      expect(host.querySelector('[data-tietu-lightbox="open"]')).toBeTruthy()
+      await act(async () => { (host.querySelector('[data-action="tietu-lightbox-close"]') as HTMLButtonElement).click() })
+      expect(host.querySelector('[data-tietu-lightbox="open"]')).toBeNull()
     } finally {
       unregister()
+    }
+  })
+
+  it('distinguishes bound-but-whitelist accounts from unbound accounts in settings status', async () => {
+    const { describeWxAccountConnection } = await import('../src/shell/wx-settings-drawer.js')
+    const account = { id: 'acct-1', label: '穿拖鞋的兽兽 AI', appIdMask: '····9878', workCount: 4 }
+    const whitelist = describeWxAccountConnection(account, {
+      status: 'denied',
+      loggedIn: false,
+      reason: 'whitelist',
+      detail: '114.242.248.12',
+      appIdMask: '····9878',
+    })
+    expect(whitelist.bound).toBe(true)
+    expect(whitelist.connected).toBe(false)
+    expect(whitelist.state).toBe('whitelist')
+    expect(whitelist.ip).toBe('114.242.248.12')
+    expect(whitelist.summary).toContain('已绑定凭据')
+    expect(whitelist.summary).toContain('白名单')
+    expect(whitelist.summary).not.toContain('未绑定')
+
+    const unbound = describeWxAccountConnection(undefined, { status: 'unconfigured', loggedIn: false, reason: 'unconfigured' })
+    expect(unbound.bound).toBe(false)
+    expect(unbound.state).toBe('unbound')
+    expect(unbound.summary).toContain('尚未绑定')
+
+    // In Push Modal, whitelist state offers a direct browser link to mp.weixin.qq.com + in-place recheck
+    const { WxPushModal } = await import('../src/shell/wx-push-modal.js')
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const root = createRoot(host)
+    try {
+      let rechecked = 0
+      const work = withArticleContent(
+        withAccount(withWxType(newWork('wx', 'w-wl-1', '白名单测试'), 'article'), 'acct-1'),
+        { title: '白名单测试', articleHtml: '<p>正文内容</p>' },
+      )
+      await act(async () => {
+        root.render(
+          <WxPushModal
+            api={makeApi([work])}
+            work={work}
+            open
+            account={account}
+            accountOutcome={{ status: 'denied', loggedIn: false, reason: 'whitelist', detail: '43.255.191.171', appIdMask: '····9878' }}
+            onClose={() => undefined}
+            onUpdatedWork={() => undefined}
+            onOpenSettings={() => undefined}
+            onRoster={() => { rechecked += 1 }}
+          />,
+        )
+      })
+      const mpLink = host.querySelector('[data-action="open-wx-mp-admin"]') as HTMLAnchorElement
+      expect(mpLink?.getAttribute('href')).toBe('https://mp.weixin.qq.com/')
+      expect(mpLink?.getAttribute('target')).toBe('_blank')
+      expect(host.querySelector('[data-wx-whitelist-ip]')?.textContent).toBe('43.255.191.171')
+      const recheckBtn = host.querySelector('[data-action="push-recheck-account"]') as HTMLButtonElement
+      await act(async () => { recheckBtn.click() })
+      expect(rechecked).toBe(1)
+    } finally {
+      act(() => root.unmount())
     }
   })
 })

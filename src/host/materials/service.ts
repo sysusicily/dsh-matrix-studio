@@ -6,7 +6,8 @@
  * beyond the provider label recorded on the snapshot.
  */
 import { readFile } from 'node:fs/promises'
-import { isAbsolute } from 'node:path'
+import { homedir } from 'node:os'
+import { delimiter, isAbsolute, join } from 'node:path'
 import { execFile } from 'node:child_process'
 import type { MaterialFailure, MaterialRequest, MaterialSnapshot } from '../../shared/material.js'
 import type { OfficeEngine } from '../../shared/office.js'
@@ -366,6 +367,16 @@ export function absolutePath(path: string, cwd: string): string | undefined {
   return `${cwd.replace(/[\\/]+$/, '')}/${path}`
 }
 
+function cliEnv(): NodeJS.ProcessEnv {
+  if (process.platform === 'win32') return process.env
+  const current = process.env.PATH ?? ''
+  const parts = current.split(delimiter).filter(Boolean)
+  const extras = [join(homedir(), '.local', 'bin'), '/opt/homebrew/bin', '/usr/local/bin']
+  const missing = extras.filter(dir => !parts.includes(dir))
+  if (missing.length === 0) return process.env
+  return { ...process.env, PATH: [...parts, ...missing].join(delimiter) }
+}
+
 /** Default runner used by the host wiring. */
 export async function defaultRun(
   command: string,
@@ -373,7 +384,7 @@ export async function defaultRun(
   timeoutMs: number,
 ): Promise<{ code: number | null; stdout: string; stderr: string }> {
   return new Promise(resolve => {
-    execFile(command, args, { timeout: timeoutMs, maxBuffer: 8 * 1024 * 1024, encoding: 'utf8' }, (error, stdout, stderr) => {
+    execFile(command, args, { env: cliEnv(), timeout: timeoutMs, maxBuffer: 8 * 1024 * 1024, encoding: 'utf8' }, (error, stdout, stderr) => {
       const raw = error === null ? 0 : (error as NodeJS.ErrnoException).code
       const code = typeof raw === 'number' ? raw : 1
       resolve({ code, stdout: typeof stdout === 'string' ? stdout : '', stderr: typeof stderr === 'string' ? stderr : '' })

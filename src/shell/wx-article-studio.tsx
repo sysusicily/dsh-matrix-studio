@@ -6,7 +6,7 @@
  * - Click / text-selection surgical quoting ("指哪改哪") + direct inline editing
  * - Live Advertising Law & editorial compliance scanner + one-click objective replacement
  */
-import { useEffect, useMemo, useRef, useState, type ChangeEvent, type MutableRefObject, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type MouseEvent as ReactMouseEvent, type MutableRefObject, type ReactNode } from 'react'
 import {
   ARTICLE_TEMPLATE_IDS,
   ARTICLE_TEMPLATES,
@@ -21,11 +21,42 @@ import {
   scanWxCompliance,
   WX_ARTICLE_EDITORIAL_PROMPT,
 } from '../shared/wx-compliance.js'
+import {
+  generateArticleDigest,
+  isStackedDualCover,
+  WX_DIGEST_API_MAX,
+  WX_DIGEST_EDITOR_MAX,
+} from '../shared/wx-cover.js'
+import {
+  DEFAULT_WX_SKILL_STATE,
+  extractArticleFromAssistantText,
+  type WxBuiltinSkillState,
+} from '../shared/wx-skill.js'
 import type { AdapterOutcome, WxAccountSummary } from '../shared/adapter.js'
 import type { VersionSummary } from '../shared/version.js'
 import type { Work } from '../shared/work.js'
 import type { StudioApi } from './api.js'
 import { chatFor } from './doc-chat-bridge.js'
+import { buildDomTableGrid, computeElementLocator, resolveElementByPath } from './doc-selection.js'
+import type { SentQuoteItem } from './doc-sent-quotes.js'
+import { useWxLiveSync } from './use-wx-live-sync.js'
+import {
+  buildWxBlockQuote,
+  buildWxTableQuote,
+  classifyWxObject,
+  cleanOuterHtml,
+  findWxDirectObjectChain,
+  findWxObjectChain,
+  useWxQuotes,
+  WxFloatingQuoteBar,
+  wxHoverLabel,
+  WxImageLightbox,
+  WxQuoteDock,
+  type WxPickedBlock,
+  type WxPickedImage,
+  type WxPickedTable,
+} from './wx-quote-kit.js'
+import type { WxQuoteItem } from '../shared/wx-quote.js'
 
 export interface WxArticleStudioProps {
   api: StudioApi
@@ -33,6 +64,8 @@ export interface WxArticleStudioProps {
   zh: boolean
   account: WxAccountSummary | undefined
   accountOutcome: AdapterOutcome | undefined
+  skillState?: WxBuiltinSkillState
+  onToggleSkill?: (enabled: boolean) => void
   renderChat?: (owner: { workId: string; sessionId: string; zh: boolean }) => ReactNode
   beforeLeave?: MutableRefObject<(() => Promise<boolean>) | undefined>
   onWorkChange: (work: Work) => void
@@ -40,12 +73,16 @@ export interface WxArticleStudioProps {
   onOpenPush: () => void
 }
 
+export type ArticleReadingMode = 'web' | 'mobile'
+
 export function WxArticleStudio({
   api,
   work,
   zh,
   account,
   accountOutcome,
+  skillState = DEFAULT_WX_SKILL_STATE,
+  onToggleSkill,
   renderChat,
   beforeLeave,
   onWorkChange,
@@ -58,23 +95,63 @@ export function WxArticleStudio({
     initialTheme in ARTICLE_TEMPLATES ? initialTheme : 'editorial-sage',
   )
   const [html, setHtml] = useState<string>(() => workToWechatHtml(work, initialTheme))
-  const [quote, setQuote] = useState<string | undefined>(undefined)
+  const [digest, setDigest] = useState<string>(() => {
+    if (work.articleDigest && work.articleDigest.trim().length > 0) return work.articleDigest
+    return generateArticleDigest(work.title, workToWechatHtml(work, initialTheme))
+  })
+  const [generatingCover, setGeneratingCover] = useState(false)
+  const [pickMode, setPickMode] = useState(false)
+  const [barPos, setBarPos] = useState<{ top: number; left: number } | undefined>(undefined)
+  const [pickedText, setPickedText] = useState<string | undefined>(undefined)
+  const [pickedTable, setPickedTable] = useState<WxPickedTable | undefined>(undefined)
+  const [pickedBlock, setPickedBlock] = useState<WxPickedBlock | undefined>(undefined)
+  const [pickedImage, setPickedImage] = useState<WxPickedImage | undefined>(undefined)
+  const [hoverBox, setHoverBox] = useState<{ top: number; left: number; width: number; height: number; label: string } | undefined>(undefined)
+  const [lightbox, setLightbox] = useState<{ src: string; alt: string; actual: boolean } | undefined>(undefined)
   const [saving, setSaving] = useState(false)
   const [savedAt, setSavedAt] = useState<string | undefined>(undefined)
+  const [syncNotice, setSyncNotice] = useState<string | undefined>(undefined)
   const [showIssues, setShowIssues] = useState(false)
   const [showVersions, setShowVersions] = useState(false)
   const [versions, setVersions] = useState<readonly VersionSummary[]>([])
-  const [coverRatio, setCoverRatio] = useState<'2.35:1' | '1:1'>('2.35:1')
+  const [restoringVersion, setRestoringVersion] = useState<number | undefined>(undefined)
+  const [versionError, setVersionError] = useState<string | undefined>(undefined)
+  const [readingMode, setReadingMode] = useState<ArticleReadingMode>('web')
+  const [coverRatio, setCoverRatio] = useState<'2.35:1' | '1:1' | 'composite'>('2.35:1')
   const [fallbackInput, setFallbackInput] = useState('')
   const [fallbackFeed, setFallbackFeed] = useState<Array<{ role: 'user' | 'assistant'; text: string }>>([
     {
       role: 'assistant',
-      text: '已接入公众号文章写作规范（导语 80–150 字、手机短段 40–110 字、严禁广告法极限词）。选中右侧任意文字即可精准引用改写，也可直接双击正文编辑。',
+      text: '已接入公众号文章写作规范（导语 80–150 字、手机短段 40–110 字、严禁广告法极限词）。选中右侧文字、点击表格/图片或开启「拾取区块」即可精准引用改写，也可直接点击正文编辑。',
     },
   ])
   const bodyRef = useRef<HTMLDivElement>(null)
+  const bodyDirtyRef = useRef(false)
+  const stageRef = useRef<HTMLDivElement>(null)
+  const coverMediaRef = useRef<HTMLDivElement>(null)
+  const titleWrapRef = useRef<HTMLDivElement>(null)
+  const digestBoxRef = useRef<HTMLDivElement>(null)
+  const chatStageRef = useRef<HTMLDivElement>(null)
   const saveTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
-  const pendingRef = useRef<{ title: string; html: string; theme: ArticleTemplateId } | undefined>(undefined)
+  const pendingRef = useRef<{ title: string; html: string; theme: ArticleTemplateId; digest: string } | undefined>(undefined)
+
+  const {
+    quotes,
+    sentQuotes,
+    notice: quoteNotice,
+    clearNotice: clearQuoteNotice,
+    addQuote,
+    removeQuote,
+    clearQuotes,
+    buildPromptWithQuotes,
+    lookupQuoteMeta,
+  } = useWxQuotes({
+    api,
+    workId: work.id,
+    sessionId: work.sessionId,
+    mode: 'article',
+    zh,
+  })
 
   useEffect(() => {
     const nextTheme = (work.articleThemeId as ArticleTemplateId) || 'editorial-sage'
@@ -82,6 +159,17 @@ export function WxArticleStudio({
     setThemeId(nextTheme in ARTICLE_TEMPLATES ? nextTheme : 'editorial-sage')
     const nextHtml = workToWechatHtml(work, nextTheme)
     setHtml(nextHtml)
+    setDigest(work.articleDigest && work.articleDigest.trim().length > 0
+      ? work.articleDigest
+      : generateArticleDigest(work.title, nextHtml))
+    setPickMode(false)
+    setBarPos(undefined)
+    setPickedText(undefined)
+    setPickedTable(undefined)
+    setPickedBlock(undefined)
+    setPickedImage(undefined)
+    setHoverBox(undefined)
+    setLightbox(undefined)
     if (bodyRef.current && bodyRef.current.innerHTML !== nextHtml) {
       bodyRef.current.innerHTML = nextHtml
     }
@@ -92,6 +180,66 @@ export function WxArticleStudio({
       bodyRef.current.innerHTML = html
     }
   }, [html])
+
+  // Live sync: when the AI updates this article via wx_patch_article_html OR
+  // writes an article directly in chat, automatically reflect it on the right-hand canvas.
+  useWxLiveSync({
+    api,
+    work,
+    hasLocalPending: () => pendingRef.current !== undefined,
+    onRemoteWork: latest => {
+      const nextTheme = (latest.articleThemeId as ArticleTemplateId) || themeId
+      const validTheme = nextTheme in ARTICLE_TEMPLATES ? nextTheme : themeId
+      const nextHtml = workToWechatHtml(latest, validTheme)
+      setTitle(latest.title)
+      setThemeId(validTheme)
+      setHtml(nextHtml)
+      setDigest(latest.articleDigest && latest.articleDigest.trim().length > 0
+        ? latest.articleDigest
+        : generateArticleDigest(latest.title, nextHtml))
+      if (bodyRef.current) bodyRef.current.innerHTML = nextHtml
+      onWorkChange(latest)
+      setSyncNotice('已同步 AI 写入内容')
+      setTimeout(() => setSyncNotice(undefined), 3500)
+    },
+    onAssistantFallbackText: async text => {
+      // Only auto-sync plain chat replies when the canvas is still blank/starter placeholder,
+      // OR when the assistant explicitly provided a fenced ```html article block.
+      // Never clobber an existing real article with conversational summaries or option lists!
+      const currentPlain = extractPlainTextFromHtml(bodyRef.current?.innerHTML ?? html).trim()
+      const isStarterCanvas = currentPlain.length < 180
+        || currentPlain.includes('在左侧对话中描述你的观点')
+        || currentPlain.includes('在左侧向写作助手描述')
+      const hasExplicitFencedHtml = /```html\s*\n[\s\S]{120,}?```/i.test(text)
+      if (!isStarterCanvas && !hasExplicitFencedHtml) return
+
+      const parsed = extractArticleFromAssistantText(text, title, themeId)
+      if (!parsed) return
+      const nextTitle = parsed.title || title
+      const nextDigest = parsed.digest || generateArticleDigest(nextTitle, parsed.html)
+      setTitle(nextTitle)
+      setHtml(parsed.html)
+      setDigest(nextDigest)
+      if (bodyRef.current) bodyRef.current.innerHTML = parsed.html
+      if (api.saveWxArticle) {
+        const saved = await api.saveWxArticle(work.id, {
+          title: nextTitle,
+          articleHtml: parsed.html,
+          articleThemeId: themeId,
+          articleDigest: nextDigest,
+        })
+        const titleChanged = nextTitle !== title
+        if (api.generateWxCover && (!saved.coverCrop?.assetPath || (saved.coverCrop.assetPath.startsWith('cover-gen-') && titleChanged))) {
+          const withCover = await api.generateWxCover(work.id, nextDigest.slice(0, 36)).catch(() => saved)
+          onWorkChange(withCover)
+        } else {
+          onWorkChange(saved)
+        }
+      }
+      setSyncNotice('已自动将成稿同步到右侧视图')
+      setTimeout(() => setSyncNotice(undefined), 3500)
+    },
+  })
 
   // Register leave guard to flush any pending debounced edits before switching pages/works.
   useEffect(() => {
@@ -104,7 +252,7 @@ export function WxArticleStudio({
       const p = pendingRef.current
       if (p) {
         pendingRef.current = undefined
-        await persist(p.title, p.html, p.theme)
+        await persist(p.title, p.html, p.theme, p.digest)
       }
       return true
     }
@@ -117,7 +265,7 @@ export function WxArticleStudio({
         const p = pendingRef.current
         if (p) {
           pendingRef.current = undefined
-          void persist(p.title, p.html, p.theme)
+          void persist(p.title, p.html, p.theme, p.digest)
         }
       }
     }
@@ -126,6 +274,7 @@ export function WxArticleStudio({
   async function toggleVersions(): Promise<void> {
     const next = !showVersions
     setShowVersions(next)
+    setVersionError(undefined)
     if (next && api.listVersions) {
       try {
         setVersions(await api.listVersions(work.id))
@@ -135,18 +284,43 @@ export function WxArticleStudio({
     }
   }
 
-  async function restoreArticleVersion(n: number): Promise<void> {
-    if (!api.restoreVersion) return
-    const outcome = await api.restoreVersion(work.id, n)
-    const restoredTheme = (outcome.work.articleThemeId as ArticleTemplateId) || themeId
-    const restoredHtml = workToWechatHtml(outcome.work, restoredTheme)
-    setTitle(outcome.work.title)
-    setThemeId(restoredTheme in ARTICLE_TEMPLATES ? restoredTheme : themeId)
-    setHtml(restoredHtml)
-    if (bodyRef.current) bodyRef.current.innerHTML = restoredHtml
-    onWorkChange(outcome.work)
-    if (api.listVersions) {
-      try { setVersions(await api.listVersions(work.id)) } catch { /* ignore */ }
+  async function restoreArticleVersion(n: number): Promise<boolean> {
+    if (!api.restoreVersion || restoringVersion !== undefined) return false
+    setRestoringVersion(n)
+    setVersionError(undefined)
+    // Cancel any pending debounced autosave so it cannot overwrite the restored snapshot.
+    if (saveTimer.current) {
+      clearTimeout(saveTimer.current)
+      saveTimer.current = undefined
+    }
+    pendingRef.current = undefined
+    bodyDirtyRef.current = false
+    try {
+      const outcome = await api.restoreVersion(work.id, n)
+      const restoredTheme = (outcome.work.articleThemeId as ArticleTemplateId) || themeId
+      const validTheme = restoredTheme in ARTICLE_TEMPLATES ? restoredTheme : themeId
+      const restoredHtml = workToWechatHtml(outcome.work, validTheme)
+      const restoredDigest = outcome.work.articleDigest && outcome.work.articleDigest.trim().length > 0
+        ? outcome.work.articleDigest
+        : generateArticleDigest(outcome.work.title, restoredHtml)
+      setTitle(outcome.work.title)
+      setThemeId(validTheme)
+      setHtml(restoredHtml)
+      setDigest(restoredDigest)
+      if (bodyRef.current) bodyRef.current.innerHTML = restoredHtml
+      onWorkChange(outcome.work)
+      setSyncNotice(`已恢复到 v${n}`)
+      setTimeout(() => setSyncNotice(undefined), 3500)
+      if (api.listVersions) {
+        try { setVersions(await api.listVersions(work.id)) } catch { /* ignore */ }
+      }
+      return true
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error)
+      setVersionError(msg.includes('missing') ? `版本 v${n} 已不存在` : `恢复 v${n} 失败，请重试`)
+      return false
+    } finally {
+      setRestoringVersion(undefined)
     }
   }
 
@@ -162,30 +336,62 @@ export function WxArticleStudio({
     ...(accountOutcome?.customForbiddenWords ? { customForbiddenWords: accountOutcome.customForbiddenWords } : {}),
   }), [title, html, accountOutcome?.customForbiddenWords])
 
-  function scheduleSave(nextTitle: string, nextHtml: string, nextTheme: ArticleTemplateId): void {
-    pendingRef.current = { title: nextTitle, html: nextHtml, theme: nextTheme }
+  function scheduleSave(nextTitle: string, nextHtml: string, nextTheme: ArticleTemplateId, nextDigest = digest): void {
+    pendingRef.current = { title: nextTitle, html: nextHtml, theme: nextTheme, digest: nextDigest }
     if (saveTimer.current) clearTimeout(saveTimer.current)
     saveTimer.current = setTimeout(() => {
       pendingRef.current = undefined
-      void persist(nextTitle, nextHtml, nextTheme)
+      void persist(nextTitle, nextHtml, nextTheme, nextDigest)
     }, 350)
   }
 
-  async function persist(nextTitle: string, nextHtml: string, nextTheme: ArticleTemplateId): Promise<void> {
+  async function persist(nextTitle: string, nextHtml: string, nextTheme: ArticleTemplateId, nextDigest = digest): Promise<void> {
     if (!api.saveWxArticle) return
     setSaving(true)
     try {
       const sanitized = sanitizeWechatHtml(nextHtml, nextTheme)
+      const resolvedDigest = nextDigest.trim().length > 0
+        ? nextDigest.trim()
+        : generateArticleDigest(nextTitle, sanitized)
       const updated = await api.saveWxArticle(work.id, {
         title: nextTitle,
         articleHtml: sanitized,
         articleThemeId: nextTheme,
+        articleDigest: resolvedDigest,
       })
       onWorkChange(updated)
       setSavedAt(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }))
     } finally {
       setSaving(false)
     }
+  }
+
+  async function handleGenerateCover(): Promise<void> {
+    if (!api.generateWxCover || generatingCover) return
+    setGeneratingCover(true)
+    try {
+      // Flush latest title/theme first so the generated cover reflects current edits.
+      const rawHtml = bodyRef.current?.innerHTML ?? html
+      if (api.saveWxArticle) {
+        await api.saveWxArticle(work.id, {
+          title,
+          articleHtml: sanitizeWechatHtml(rawHtml, themeId),
+          articleThemeId: themeId,
+          articleDigest: digest.trim(),
+        })
+      }
+      const updated = await api.generateWxCover(work.id, digest.trim().slice(0, 36))
+      onWorkChange(updated)
+    } finally {
+      setGeneratingCover(false)
+    }
+  }
+
+  function handleGenerateDigest(): void {
+    const rawHtml = bodyRef.current?.innerHTML ?? html
+    const generated = generateArticleDigest(title, rawHtml)
+    setDigest(generated)
+    void persist(title, rawHtml, themeId, generated)
   }
 
   function switchTemplate(next: ArticleTemplateId): void {
@@ -197,36 +403,484 @@ export function WxArticleStudio({
     void persist(title, rethemed, next)
   }
 
+  const clearFloatingPick = useCallback(() => {
+    setBarPos(undefined)
+    setPickedText(undefined)
+    setPickedTable(undefined)
+    setPickedBlock(undefined)
+    setPickedImage(undefined)
+  }, [])
+
+  const measureBarForRect = useCallback((rect: DOMRect) => {
+    const stage = stageRef.current
+    if (!stage) {
+      setBarPos({ top: 12, left: 220 })
+      return
+    }
+    const sBox = stage.getBoundingClientRect()
+    const scrollTop = stage.scrollTop
+    const scrollLeft = stage.scrollLeft
+    if (rect.width === 0 && rect.height === 0) {
+      setBarPos({ top: Math.max(12, scrollTop + 24), left: Math.max(160, Math.round(stage.clientWidth / 2)) })
+      return
+    }
+    const relTop = rect.top - sBox.top + scrollTop
+    const relBottom = rect.bottom - sBox.top + scrollTop
+    const rawTop = relTop - 48
+    const candidateTop = rawTop < scrollTop + 8 ? relBottom + 8 : rawTop
+    const minVisibleTop = scrollTop + 8
+    const maxVisibleTop = scrollTop + Math.max(80, stage.clientHeight - 52)
+    const top = Math.max(minVisibleTop, Math.min(maxVisibleTop, candidateTop))
+    const half = Math.min(180, Math.max(60, stage.clientWidth / 2))
+    const center = rect.left - sBox.left + scrollLeft + rect.width / 2
+    const left = Math.max(half, Math.min(Math.max(half, stage.clientWidth - half), center))
+    setBarPos({ top: Math.round(top), left: Math.round(left) })
+  }, [])
+
+  // Sync [data-picked] and [data-attached] visual highlights inside article body & cover.
+  useEffect(() => {
+    const root = bodyRef.current
+    const coverEl = coverMediaRef.current
+    if (coverEl) {
+      const coverImg = coverEl.querySelector<HTMLImageElement>('img')
+      const coverPicked = Boolean(pickedImage?.isCover)
+      const coverAttached = quotes.some(q => q.image?.isCover)
+      if (coverImg) {
+        if (coverPicked) coverImg.dataset.picked = ''
+        else delete coverImg.dataset.picked
+        if (coverAttached) coverImg.dataset.attached = ''
+        else delete coverImg.dataset.attached
+      }
+    }
+    if (!root) return
+    for (const el of Array.from(root.querySelectorAll<HTMLElement>('[data-picked]'))) {
+      delete el.dataset.picked
+    }
+    for (const el of Array.from(root.querySelectorAll<HTMLElement>('[data-attached]'))) {
+      delete el.dataset.attached
+    }
+    for (const q of quotes) {
+      if (q.domPath && q.domPath.length > 0) {
+        const resolved = resolveElementByPath(root, q.domPath)
+        if (resolved) resolved.dataset.attached = ''
+      }
+    }
+    if (pickedImage && !pickedImage.isCover && root.contains(pickedImage.element)) {
+      pickedImage.element.dataset.picked = ''
+    }
+    if (pickedBlock && root.contains(pickedBlock.element)) {
+      pickedBlock.element.dataset.picked = ''
+    }
+    if (pickedTable && root.contains(pickedTable.table)) {
+      const grid = buildDomTableGrid(pickedTable.table)
+      if (pickedTable.scope === 'table') {
+        pickedTable.table.dataset.picked = ''
+      } else if (pickedTable.scope === 'row') {
+        const tr = grid.rows[pickedTable.rowIndex]
+        if (tr) tr.dataset.picked = ''
+      } else if (pickedTable.scope === 'col') {
+        for (const cell of grid.cellsInCol(pickedTable.colIndex)) cell.dataset.picked = ''
+      } else {
+        const cell = grid.grid[pickedTable.rowIndex]?.[pickedTable.colIndex]?.cell
+        if (cell) cell.dataset.picked = ''
+      }
+    }
+  }, [quotes, pickedImage, pickedBlock, pickedTable, html])
+
+  const commitFloatingQuote = useCallback(async () => {
+    const root = bodyRef.current
+    if (pickedImage) {
+      const isCover = pickedImage.isCover === true
+      const domPath = !isCover && root && root.contains(pickedImage.element)
+        ? computeElementLocator(root, pickedImage.element).path
+        : undefined
+      const rawHtml = !isCover ? cleanOuterHtml(pickedImage.element) : undefined
+      const ok = await addQuote({
+        kind: 'image',
+        quote: pickedImage.alt || (isCover ? (zh ? '文章封面图' : 'Article cover') : (zh ? '正文图片' : 'Article image')),
+        ...(rawHtml ? { html: rawHtml } : {}),
+        ...(domPath ? { domPath } : {}),
+        image: {
+          ordinal: 1,
+          alt: pickedImage.alt,
+          ...(pickedImage.src ? { src: pickedImage.src } : {}),
+          ...(isCover ? { isCover: true } : {}),
+        },
+        field: isCover ? 'cover' : 'body',
+      }, pickedImage.src)
+      if (ok) {
+        clearFloatingPick()
+        if (pickMode) setPickMode(false)
+      }
+      return
+    }
+    if (pickedTable && root && root.contains(pickedTable.table)) {
+      const built = buildWxTableQuote(root, pickedTable, zh)
+      if (built) {
+        const ok = await addQuote(built)
+        if (ok) {
+          clearFloatingPick()
+          if (pickMode) setPickMode(false)
+        }
+      }
+      return
+    }
+    if (pickedBlock && (pickedBlock.fieldOverride || (root && root.contains(pickedBlock.element)))) {
+      const built = buildWxBlockQuote(root ?? pickedBlock.element, pickedBlock, zh)
+      if (built) {
+        const ok = await addQuote(built)
+        if (ok) {
+          clearFloatingPick()
+          if (pickMode) setPickMode(false)
+        }
+      }
+      return
+    }
+    if (pickedText) {
+      const ok = await addQuote({
+        kind: 'text',
+        quote: pickedText,
+        field: 'body',
+      })
+      if (ok) {
+        globalThis.window?.getSelection?.()?.removeAllRanges()
+        clearFloatingPick()
+      }
+    }
+  }, [addQuote, clearFloatingPick, pickMode, pickedBlock, pickedImage, pickedTable, pickedText, zh])
+
+  // Global keyboard shortcuts: Esc clears pick/lightbox/floating bar; Ctrl/Cmd+Enter adds active selection.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        if (lightbox) { setLightbox(undefined); return }
+        if (showVersions) { setShowVersions(false); return }
+        if (showIssues) { setShowIssues(false); return }
+        if (barPos) clearFloatingPick()
+        if (pickMode) { setPickMode(false); setHoverBox(undefined) }
+      } else if ((event.ctrlKey || event.metaKey) && event.key === 'Enter' && barPos) {
+        event.preventDefault()
+        void commitFloatingQuote()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [barPos, clearFloatingPick, commitFloatingQuote, lightbox, pickMode, showIssues, showVersions])
+
   function handleBodyInput(): void {
+    bodyDirtyRef.current = true
+    clearFloatingPick()
     const raw = bodyRef.current?.innerHTML ?? ''
     setHtml(raw)
     scheduleSave(title, raw, themeId)
   }
 
   function handleBodyBlur(): void {
+    // Only re-sanitize & persist when the user actually edited the body;
+    // otherwise clicking outside (e.g. clicking a quote button) must NOT rewrite innerHTML and detach picked DOM nodes.
+    if (!bodyDirtyRef.current) return
+    bodyDirtyRef.current = false
     const raw = bodyRef.current?.innerHTML ?? html
     const sanitized = sanitizeWechatHtml(raw, themeId)
     setHtml(sanitized)
-    if (bodyRef.current) bodyRef.current.innerHTML = sanitized
+    if (bodyRef.current && bodyRef.current.innerHTML !== sanitized) {
+      bodyRef.current.innerHTML = sanitized
+    }
     void persist(title, sanitized, themeId)
   }
 
   function handleSelectionQuote(): void {
+    if (pickMode) return
+    const root = bodyRef.current
     const sel = globalThis.window?.getSelection?.()
-    const selectedText = sel?.toString().trim() ?? ''
+    if (!root || !sel || sel.rangeCount === 0) return
+    const range = sel.getRangeAt(0)
+    if (!root.contains(range.commonAncestorContainer)) return
+    const selectedText = sel.toString().trim()
     if (selectedText.length > 0) {
-      setQuote(selectedText.slice(0, 140))
+      setPickedImage(undefined)
+      setPickedTable(undefined)
+      setPickedBlock(undefined)
+      setPickedText(selectedText.slice(0, 600))
+      measureBarForRect(range.getBoundingClientRect())
+    } else if (pickedText) {
+      setPickedText(undefined)
+      setBarPos(undefined)
     }
   }
 
-  function handleObjectiveFix(): void {
-    const fixedTitle = applyObjectiveReplacements(title, compliance.issues)
+  function handleBodyClick(event: ReactMouseEvent<HTMLDivElement>): void {
+    const root = bodyRef.current
+    if (!root) return
+    const target = event.target as HTMLElement | null
+    if (!target || !root.contains(target)) return
+
+    if (pickMode) {
+      event.preventDefault()
+      event.stopPropagation()
+    }
+
+    const sel = globalThis.window?.getSelection?.()
+    const hasTextSelection = Boolean(!pickMode && sel && !sel.isCollapsed && sel.toString().trim().length > 0)
+    if (hasTextSelection) return
+
+    // 1. Clicked an inline image
+    const clickedImg = target.matches('img')
+      ? target as HTMLImageElement
+      : (pickMode ? target.closest('figure')?.querySelector<HTMLImageElement>('img') ?? null : null)
+    if (clickedImg && root.contains(clickedImg)) {
+      setPickedText(undefined)
+      setPickedTable(undefined)
+      setPickedBlock(undefined)
+      setPickedImage({
+        element: clickedImg,
+        src: clickedImg.currentSrc || clickedImg.getAttribute('src') || '',
+        alt: clickedImg.getAttribute('alt') || '',
+      })
+      measureBarForRect(clickedImg.getBoundingClientRect())
+      return
+    }
+
+    // 2. Clicked a table cell -> 4-scope selector (Cell / Row / Col / Table)
+    const cell = target.closest<HTMLTableCellElement>('td,th')
+    const table = cell?.closest<HTMLTableElement>('table')
+    if (cell && table && root.contains(table)) {
+      const grid = buildDomTableGrid(table)
+      const entry = grid.findCell(cell)
+      if (entry) {
+        setPickedText(undefined)
+        setPickedImage(undefined)
+        setPickedBlock(undefined)
+        setPickedTable({
+          table,
+          rowIndex: entry.originRow,
+          colIndex: entry.originCol,
+          rowCount: grid.rows.length,
+          colCount: grid.colCount,
+          scope: 'table',
+        })
+        const rect = table.getBoundingClientRect()
+        measureBarForRect(rect.width === 0 && rect.height === 0 ? cell.getBoundingClientRect() : rect)
+        return
+      }
+    }
+
+    // 3. In pickMode: pick any block (paragraph, heading, list, callout, code, card, section);
+    //    outside pickMode: clicking a rich object block (blockquote, pre, figure, styled section card) also offers quoting!
+    const chain = pickMode
+      ? findWxObjectChain(target, root)
+      : findWxDirectObjectChain(target, root)
+    if (chain.length > 0) {
+      const [element, ...parents] = chain
+      setPickedText(undefined)
+      setPickedImage(undefined)
+      setPickedTable(undefined)
+      setPickedBlock({
+        element: element!,
+        kind: classifyWxObject(element!),
+        parents,
+        history: [],
+      })
+      measureBarForRect(element!.getBoundingClientRect())
+      return
+    }
+
+    // Otherwise dismiss stale floating bar when clicking plain text in normal editing mode
+    if (!pickMode) {
+      clearFloatingPick()
+    }
+  }
+
+  function handleBodyDblClick(event: ReactMouseEvent<HTMLDivElement>): void {
+    const target = event.target as HTMLElement | null
+    if (target && target.matches('img')) {
+      const img = target as HTMLImageElement
+      const src = img.currentSrc || img.getAttribute('src') || ''
+      if (src) {
+        event.preventDefault()
+        clearFloatingPick()
+        setLightbox({ src, alt: img.getAttribute('alt') || '', actual: false })
+      }
+    }
+  }
+
+  function handleBodyMouseMove(event: ReactMouseEvent<HTMLDivElement>): void {
+    if (!pickMode) {
+      if (hoverBox) setHoverBox(undefined)
+      return
+    }
+    const root = bodyRef.current
+    const stage = stageRef.current
+    const target = event.target as HTMLElement | null
+    if (!root || !stage || !target || !root.contains(target)) {
+      if (hoverBox) setHoverBox(undefined)
+      return
+    }
+    let hit: HTMLElement | undefined
+    if (target.matches('img')) hit = target
+    else {
+      const cell = target.closest<HTMLElement>('td,th')
+      if (cell && root.contains(cell)) hit = cell
+      else hit = findWxObjectChain(target, root)[0]
+    }
+    if (!hit) {
+      if (hoverBox) setHoverBox(undefined)
+      return
+    }
+    const sBox = stage.getBoundingClientRect()
+    const rect = hit.getBoundingClientRect()
+    if (rect.width <= 0 || rect.height <= 0) {
+      if (hoverBox) setHoverBox(undefined)
+      return
+    }
+    const next = {
+      top: Math.round(rect.top - sBox.top + stage.scrollTop),
+      left: Math.round(rect.left - sBox.left + stage.scrollLeft),
+      width: Math.round(rect.width),
+      height: Math.round(rect.height),
+      label: wxHoverLabel(hit, zh),
+    }
+    setHoverBox(prev => (
+      prev && prev.top === next.top && prev.left === next.left && prev.width === next.width && prev.height === next.height && prev.label === next.label
+        ? prev
+        : next
+    ))
+  }
+
+  function handleSheetPickHover(boxEl: HTMLElement | null, label: string): void {
+    if (!pickMode || !boxEl || !stageRef.current) return
+    const stage = stageRef.current
+    const sBox = stage.getBoundingClientRect()
+    const rect = boxEl.getBoundingClientRect()
+    if (rect.width <= 0 || rect.height <= 0) return
+    const next = {
+      top: Math.round(rect.top - sBox.top + stage.scrollTop),
+      left: Math.round(rect.left - sBox.left + stage.scrollLeft),
+      width: Math.round(rect.width),
+      height: Math.round(rect.height),
+      label,
+    }
+    setHoverBox(prev => (
+      prev && prev.top === next.top && prev.left === next.left && prev.width === next.width && prev.height === next.height && prev.label === next.label
+        ? prev
+        : next
+    ))
+  }
+
+  function handlePickMetaBlock(field: 'title' | 'digest', el: HTMLElement | null, text: string, event: ReactMouseEvent): void {
+    if (!pickMode || !el) return
+    const clean = text.trim()
+    if (!clean) return
+    event.preventDefault()
+    event.stopPropagation()
+    setPickedText(undefined)
+    setPickedImage(undefined)
+    setPickedTable(undefined)
+    setPickedBlock({
+      element: el,
+      kind: 'block',
+      parents: [],
+      history: [],
+      fieldOverride: field,
+      textOverride: clean,
+    })
+    measureBarForRect(el.getBoundingClientRect())
+  }
+
+  function handleCoverImageClick(event: ReactMouseEvent<HTMLImageElement>): void {
+    const img = event.currentTarget
+    const src = img.currentSrc || img.getAttribute('src') || ''
+    if (!src) return
+    event.stopPropagation()
+    setPickedText(undefined)
+    setPickedTable(undefined)
+    setPickedBlock(undefined)
+    setPickedImage({
+      element: img,
+      src,
+      alt: title || '公众号文章封面图',
+      isCover: true,
+    })
+    measureBarForRect(img.getBoundingClientRect())
+  }
+
+  const locateQuoteTarget = useCallback((meta: WxQuoteItem | undefined, fallbackText?: string) => {
+    if (meta?.image?.isCover) {
+      const el = coverMediaRef.current
+      if (el) {
+        el.scrollIntoView?.({ block: 'center', behavior: 'smooth' })
+        el.dataset.wxFlash = 'true'
+        setTimeout(() => { delete el.dataset.wxFlash }, 1400)
+      }
+      return
+    }
+    if (meta?.field === 'title' && titleWrapRef.current) {
+      const el = titleWrapRef.current
+      el.scrollIntoView?.({ block: 'center', behavior: 'smooth' })
+      el.dataset.wxFlash = 'true'
+      setTimeout(() => { delete el.dataset.wxFlash }, 1400)
+      return
+    }
+    if (meta?.field === 'digest' && digestBoxRef.current) {
+      const el = digestBoxRef.current
+      el.scrollIntoView?.({ block: 'center', behavior: 'smooth' })
+      el.dataset.wxFlash = 'true'
+      setTimeout(() => { delete el.dataset.wxFlash }, 1400)
+      return
+    }
+    const root = bodyRef.current
+    if (!root) return
+    let target: HTMLElement | undefined
+    if (meta?.domPath && meta.domPath.length > 0) {
+      target = resolveElementByPath(root, meta.domPath)
+    }
+    const needle = (meta?.quote || fallbackText || '').trim().slice(0, 32)
+    if (!target && needle) {
+      const candidates = Array.from(root.querySelectorAll<HTMLElement>('p,h2,h3,blockquote,li,td,th,pre,section,figure'))
+      target = candidates.find(el => (el.textContent ?? '').includes(needle))
+    }
+    if (target) {
+      target.scrollIntoView?.({ block: 'center', behavior: 'smooth' })
+      target.dataset.wxFlash = 'true'
+      setTimeout(() => { delete target.dataset.wxFlash }, 1400)
+    }
+  }, [])
+
+  const locateSentQuote = useCallback((item: SentQuoteItem) => {
+    const id = item.kind === 'text' ? item.rangeId : item.refId
+    const meta = lookupQuoteMeta(id)
+    locateQuoteTarget(meta, item.kind === 'text' ? item.quote : item.alt)
+  }, [locateQuoteTarget, lookupQuoteMeta])
+
+  function handleObjectiveFix(): boolean {
     const raw = bodyRef.current?.innerHTML ?? html
+    const baseHtml = sanitizeWechatHtml(raw, themeId)
+    const fixedTitle = applyObjectiveReplacements(title, compliance.issues)
+    const fixedDigest = applyObjectiveReplacements(digest, compliance.issues)
     const fixedHtml = sanitizeWechatHtml(applyObjectiveReplacements(raw, compliance.issues), themeId)
-    setTitle(fixedTitle)
-    setHtml(fixedHtml)
-    if (bodyRef.current) bodyRef.current.innerHTML = fixedHtml
-    void persist(fixedTitle, fixedHtml, themeId)
+    const changed = fixedTitle !== title || fixedDigest !== digest || fixedHtml !== baseHtml
+    if (changed) {
+      setTitle(fixedTitle)
+      setDigest(fixedDigest)
+      setHtml(fixedHtml)
+      if (bodyRef.current) bodyRef.current.innerHTML = fixedHtml
+      void persist(fixedTitle, fixedHtml, themeId, fixedDigest)
+      const replacedCount = compliance.issues.filter(i => i.word && i.suggestion).length
+      setSyncNotice(replacedCount > 0 ? `已客观化替换 ${replacedCount} 处极限词` : '已客观化替换违规表述')
+      setTimeout(() => setSyncNotice(undefined), 3500)
+    }
+    return changed
+  }
+
+  function handleQuickDeExtreme(): void {
+    if (handleObjectiveFix()) return
+    const customWords = compliance.issues
+      .filter(i => i.word && !i.suggestion)
+      .map(i => `「${i.word}」`)
+    const instruction = customWords.length > 0
+      ? `请将标题、摘要和正文中的禁用词（${customWords.join('、')}）及其他广告法极限词替换为客观自然的表达，并直接更新到右侧文章视图`
+      : '请全面排查标题、摘要和正文中的广告法极限词、夸大承诺及绝对化表述（如「最、第一、顶级、唯一、绝对、100%、秒杀、颠覆」等），全部改写为客观自然的表达并直接更新到右侧文章视图'
+    sendQuickPrompt(instruction)
   }
 
   function handleCoverUpload(event: ChangeEvent<HTMLInputElement>): void {
@@ -244,12 +898,10 @@ export function WxArticleStudio({
   }
 
   function sendQuickPrompt(instruction: string): void {
-    const prefix = quote ? `【引用片段】「${quote}」\n` : ''
-    const message = `${prefix}${instruction}`
+    const { message, usedStaged } = buildPromptWithQuotes(instruction)
     const bridge = chatFor(work.id)
     if (bridge.append(message)) {
       bridge.focus()
-      setQuote(undefined)
       return
     }
     setFallbackFeed(prev => [
@@ -257,64 +909,66 @@ export function WxArticleStudio({
       { role: 'user', text: message },
       { role: 'assistant', text: `已收到指令（遵循公众号规范与广告法合规约束）：${instruction}` },
     ])
-    setQuote(undefined)
+    if (usedStaged) void clearQuotes()
   }
 
   const hasDraft = Boolean(work.receipt?.draftId)
+  const syncLabel = syncNotice
+    ? syncNotice
+    : saving
+      ? '保存中…'
+      : hasDraft
+        ? (work.dirtySinceSync ? '有未推修改' : '已同步草稿箱')
+        : (savedAt ? `已保存 ${savedAt}` : '已保存')
+  const syncTone = syncNotice ? 'ok' : hasDraft ? (work.dirtySinceSync ? 'warn' : 'ok') : 'muted'
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }} data-wx-studio="article">
-      {/* 5-stage pipeline bar */}
-      <div className="dsh-wx-pipeline">
-        <div className="dsh-wx-pipe-steps">
-          <span className="dsh-wx-pipe-step done">✓ 1. 选题素材</span>
-          <span>→</span>
-          <span className="dsh-wx-pipe-step done">✓ 2. 大纲结构</span>
-          <span>→</span>
-          <span className="dsh-wx-pipe-step done">✓ 3. HTML 初稿</span>
-          <span>→</span>
-          <span className="dsh-wx-pipe-step now">● 4. 指哪改哪精修</span>
-          <span>→</span>
-          <span className="dsh-wx-pipe-step">{hasDraft ? '✓ 5. 更新草稿箱' : '5. 推草稿箱'}</span>
-        </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <span className={`dsh-wx-tag ${hasDraft ? (work.dirtySinceSync ? 'warn' : 'ok') : 'accent'}`}>
-            {saving ? '保存中…' : hasDraft ? (work.dirtySinceSync ? '已关联草稿 · 有未推修改' : '已同步草稿箱 ✓') : (savedAt ? `已保存 ${savedAt}` : '微信兼容 HTML')}
-          </span>
-          <button type="button" className="dsh-wx-btn" data-action="convert-to-tietu" onClick={onConvertToTietu}>
-            ⇄ 一键转为贴图
-          </button>
-          <button type="button" className="dsh-wx-btn push" data-action="open-wx-push" onClick={onOpenPush}>
-            🚀 {hasDraft ? '更新草稿箱' : '推草稿箱'}
-          </button>
-        </div>
-      </div>
-
-      {/* Main Split: Left Native Chat + Right Mobile Phone HTML Canvas */}
+      {/* Main Split: Left Native Chat + Right Clean Article Studio */}
       <div className="dsh-wx-split">
         <aside className="dsh-wx-chat-col">
           <div className="dsh-wx-chat-head">
-            <span>🤖 宿主原生对话（复用工作台）</span>
-            <span style={{ fontWeight: 400 }}>{work.sources?.length ?? 0} 份素材</span>
+            <span className="dsh-wx-chat-title">
+              <span className="dsh-wx-chat-dot" aria-hidden="true" />
+              写作助手
+            </span>
+            <span
+              className="dsh-wx-chat-scope"
+              data-active={quotes.length > 0 ? 'true' : 'false'}
+              title="选中文字、点击表格/图片或开启拾取区块可精准引用到对话"
+            >
+              {quotes.length > 0
+                ? `已引用 ${quotes.length} 处`
+                : (work.sources?.length ? `${work.sources.length} 份素材` : '选中可引用')}
+            </span>
+          </div>
+          <div className="dsh-wx-skill-bar" data-wx-skill-bar="">
+            <label
+              className="dsh-wx-skill-toggle"
+              data-enabled={skillState.enabled ? 'true' : 'false'}
+              title={`${skillState.name}（wechat-mp-writer v${skillState.version}）：${skillState.description}`}
+            >
+              <input
+                type="checkbox"
+                data-action="toggle-wx-skill"
+                checked={skillState.enabled}
+                onChange={e => onToggleSkill?.(e.target.checked)}
+              />
+              <span>{skillState.name}</span>
+            </label>
+            <span className="dsh-wx-skill-ver">
+              {skillState.enabled ? `自动调用 · v${skillState.version}` : `已关闭 · v${skillState.version}`}
+            </span>
           </div>
 
-          {quote ? (
-            <div className="dsh-wx-quote-chip" data-wx-quote="">
-              <span>已引用：「{quote.slice(0, 32)}{quote.length > 32 ? '…' : ''}」</span>
-              <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-                <button
-                  type="button"
-                  data-action="quote-to-chat"
-                  onClick={() => sendQuickPrompt('请帮我局部优化这段表达，保持其他段落不变')}
-                >
-                  添加到对话
-                </button>
-                <button type="button" aria-label="清除引用" onClick={() => setQuote(undefined)}>✕</button>
-              </div>
+          {quoteNotice ? (
+            <div className="dsh-wx-quote-chip" data-wx-quote-notice="">
+              <span>{quoteNotice}</span>
+              <button type="button" aria-label="关闭提示" onClick={clearQuoteNotice}>✕</button>
             </div>
           ) : null}
 
-          <div className="dsh-wx-chat-slot">
+          <div ref={chatStageRef} className="dsh-wx-chat-slot">
             {renderChat && work.sessionId ? (
               renderChat({ workId: work.id, sessionId: work.sessionId, zh })
             ) : (
@@ -339,7 +993,7 @@ export function WxArticleStudio({
                   <input
                     type="text"
                     value={fallbackInput}
-                    placeholder="输入修改要求或选中右侧文字引用…"
+                    placeholder="输入修改要求或选中右侧文字/区块引用…"
                     style={{ flex: 1, border: '1px solid #dce5e0', borderRadius: 8, padding: '6px 9px', fontSize: 12.5 }}
                     onChange={e => setFallbackInput(e.target.value)}
                     onKeyDown={e => {
@@ -363,141 +1017,440 @@ export function WxArticleStudio({
                 </div>
               </div>
             )}
+            <WxQuoteDock
+              stageRef={chatStageRef}
+              quotes={quotes}
+              sentQuotes={sentQuotes}
+              zh={zh}
+              onLocateStaged={item => locateQuoteTarget(item)}
+              onLocateSent={locateSentQuote}
+              onRemove={id => { void removeQuote(id) }}
+              onClear={() => { void clearQuotes() }}
+            />
           </div>
 
           <div className="dsh-wx-quick-pills" title={WX_ARTICLE_EDITORIAL_PROMPT}>
-            <button type="button" className="dsh-wx-quick-pill" onClick={handleObjectiveFix}>🛡️ 一键去极限词</button>
-            <button type="button" className="dsh-wx-quick-pill" onClick={() => sendQuickPrompt('将导语精炼到 80–150 字，明确说明这篇文章解决什么问题')}>✨ 精炼导语</button>
-            <button type="button" className="dsh-wx-quick-pill" onClick={() => sendQuickPrompt('将过长段落拆分为 40–110 字短段，适配手机阅读')}>📱 优化手机断行</button>
+            <button type="button" className="dsh-wx-quick-pill" data-action="wx-quick-de-extreme" onClick={handleQuickDeExtreme}>去极限词</button>
+            <button type="button" className="dsh-wx-quick-pill" onClick={() => sendQuickPrompt('将导语精炼到 80–150 字，明确说明这篇文章解决什么问题')}>精炼导语</button>
+            <button type="button" className="dsh-wx-quick-pill" onClick={() => sendQuickPrompt('将过长段落拆分为 40–110 字短段，适配手机阅读')}>优化手机断行</button>
           </div>
         </aside>
 
         <section className="dsh-wx-canvas-col">
-          {/* Template & Compliance Toolbar */}
+          {/* Unified calm single-row Studio Toolbar */}
           <div className="dsh-wx-canvas-bar">
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-              <span style={{ color: '#586d68' }}>手机排版模版：</span>
-              {ARTICLE_TEMPLATE_IDS.map(id => (
+            <div className="dsh-wx-bar-group">
+              <div className="dsh-wx-seg" role="group" aria-label="阅读视图切换">
                 <button
-                  key={id}
                   type="button"
-                  className="dsh-wx-theme-btn"
-                  data-article-template={id}
-                  aria-pressed={themeId === id}
-                  onClick={() => switchTemplate(id)}
+                  data-reading-mode="web"
+                  aria-pressed={readingMode === 'web'}
+                  onClick={() => setReadingMode('web')}
                 >
-                  {ARTICLE_TEMPLATES[id].name}
+                  网页
                 </button>
-              ))}
+                <button
+                  type="button"
+                  data-reading-mode="mobile"
+                  aria-pressed={readingMode === 'mobile'}
+                  onClick={() => setReadingMode('mobile')}
+                >
+                  手机
+                </button>
+              </div>
+              <button
+                type="button"
+                className="dsh-wx-pick-toggle"
+                data-action="toggle-wx-pick-mode"
+                aria-pressed={pickMode}
+                data-active={pickMode ? 'true' : undefined}
+                title={pickMode
+                  ? '拾取已开启：悬停查看虚边框，单击将任意区块/表格行列/图片添加到对话（再次点击或 Esc 退出）'
+                  : '开启后悬停显示虚边框，单击即可将任意区块/表格行列/图片添加到对话（Esc 退出）'}
+                onClick={() => {
+                  setPickMode(prev => {
+                    const next = !prev
+                    if (!next) {
+                      setHoverBox(undefined)
+                      clearFloatingPick()
+                    }
+                    return next
+                  })
+                }}
+              >
+                <span className="dsh-wx-pick-mark" aria-hidden="true" />
+                拾取区块
+              </button>
+              <span className="dsh-wx-bar-sep" aria-hidden="true" />
+              <div className="dsh-wx-swatches" role="group" aria-label="排版模版">
+                {ARTICLE_TEMPLATE_IDS.map(id => {
+                  const spec = ARTICLE_TEMPLATES[id]
+                  const active = themeId === id
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      className="dsh-wx-swatch-btn"
+                      data-article-template={id}
+                      aria-pressed={active}
+                      title={`${spec.name} · ${spec.tagline}`}
+                      onClick={() => switchTemplate(id)}
+                    >
+                      <span className="dsh-wx-swatch-dot" style={{ background: spec.accentColor }} aria-hidden="true" />
+                      {active ? <span className="dsh-wx-swatch-label">{spec.name}</span> : null}
+                    </button>
+                  )
+                })}
+              </div>
             </div>
 
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+            <div className="dsh-wx-bar-group">
+              <span className="dsh-wx-quiet-meta" title={charCount > 0 ? `正文 ${charCount} 字，约读 ${readMinutes} 分钟` : '空白草稿，可在左侧对话向 AI 提出写作要求'}>
+                {charCount > 0 ? `${charCount} 字 · ${readMinutes} 分钟` : '空白草稿'}
+              </span>
+              <span className="dsh-wx-sync-dot-label" data-tone={syncTone} data-wx-sync-badge="">
+                <i aria-hidden="true" />
+                {syncLabel}
+              </span>
               {compliance.errorCount > 0 ? (
                 <button
                   type="button"
-                  className="dsh-wx-tag danger"
+                  className="dsh-wx-status-btn danger"
                   data-compliance-badge="error"
-                  style={{ cursor: 'pointer' }}
+                  title="点击一键将广告法极限词替换为客观表达"
                   onClick={handleObjectiveFix}
                 >
-                  ⚠️ {compliance.errorCount} 处广告法极限词 · 点此客观化
+                  {compliance.errorCount} 处极限词 · 修复
                 </button>
               ) : (
                 <button
                   type="button"
-                  className="dsh-wx-tag ok"
+                  className="dsh-wx-status-btn ok"
                   data-compliance-badge="ok"
-                  style={{ cursor: 'pointer' }}
-                  onClick={() => setShowIssues(v => !v)}
+                  aria-expanded={showIssues}
+                  title="查看广告法与导语长度体检详情"
+                  onClick={() => { setShowIssues(v => !v); setShowVersions(false) }}
                 >
-                  ✓ 广告法体检通过{compliance.warnCount > 0 ? `（${compliance.warnCount} 建议）` : ''}
+                  <i aria-hidden="true" />
+                  合规{compliance.warnCount > 0 ? ` (${compliance.warnCount})` : ''}
                 </button>
               )}
-              {compliance.leadChars !== undefined ? (
-                <span className={`dsh-wx-tag ${compliance.leadOk ? 'accent' : 'warn'}`}>
-                  导语 {compliance.leadChars} 字 {compliance.leadOk ? '✓' : '(建议80–150)'}
-                </span>
-              ) : null}
-              <span className="dsh-wx-tag">{charCount} 字 · 约读 {readMinutes} 分钟</span>
+              <span className="dsh-wx-bar-sep" aria-hidden="true" />
               <button
                 type="button"
-                className="dsh-wx-btn"
-                style={{ padding: '3px 8px', fontSize: 11.5 }}
+                className="dsh-wx-ghost-btn"
                 data-action="toggle-wx-versions"
-                onClick={() => { void toggleVersions() }}
+                aria-expanded={showVersions}
+                onClick={() => { setShowIssues(false); void toggleVersions() }}
               >
-                📜 版本历史
+                历史
+              </button>
+              <button
+                type="button"
+                className="dsh-wx-ghost-btn"
+                data-action="convert-to-tietu"
+                onClick={onConvertToTietu}
+              >
+                转贴图
+              </button>
+              <button
+                type="button"
+                className="dsh-wx-btn push"
+                data-action="open-wx-push"
+                onClick={onOpenPush}
+              >
+                {hasDraft ? '更新草稿箱' : '推草稿箱'}
               </button>
             </div>
+
+            {/* Floating Version History Popover (never pushes the article canvas down) */}
+            {showVersions ? (
+              <div className="dsh-wx-popover" role="dialog" aria-label="版本历史">
+                <div className="dsh-wx-popover-head">
+                  <span>版本历史{versions.length > 0 ? `（最近 ${Math.min(versions.length, 15)} 版）` : ''}</span>
+                  <button type="button" aria-label="关闭版本历史" onClick={() => setShowVersions(false)}>✕</button>
+                </div>
+                {versionError ? (
+                  <p className="dsh-wx-popover-empty" role="alert" style={{ color: '#a63d2f', paddingBottom: 4 }}>
+                    {versionError}
+                  </p>
+                ) : null}
+                {versions.length === 0 ? (
+                  <p className="dsh-wx-popover-empty" data-wx-version-strip="">暂无历史快照，编辑或 AI 改稿后自动记录。</p>
+                ) : (
+                  <div className="dsh-wx-version-list" data-wx-version-strip="">
+                    {versions.slice(0, 15).map(v => {
+                      const timeText = v.createdAt
+                        ? new Date(v.createdAt).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+                        : ''
+                      const busy = restoringVersion === v.n
+                      return (
+                        <div key={v.n} className="dsh-wx-version-row">
+                          <div className="dsh-wx-version-meta">
+                            <span className="dsh-wx-version-num">v{v.n}</span>
+                            <span className="dsh-wx-version-info" title={v.title || ''}>
+                              {v.chars} 字{timeText ? ` · ${timeText}` : ''}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            className="dsh-wx-version-restore"
+                            disabled={restoringVersion !== undefined}
+                            onClick={() => {
+                              void restoreArticleVersion(v.n).then(ok => {
+                                if (ok) setShowVersions(false)
+                              })
+                            }}
+                          >
+                            {busy ? '恢复中…' : '恢复'}
+                          </button>
+                        </div>
+                      )
+                    })}
+                  </div>
+                )}
+              </div>
+            ) : null}
+
+            {/* Floating Compliance & Lead-Check Popover */}
+            {showIssues ? (
+              <div className="dsh-wx-popover" data-wx-compliance-popover="" role="dialog" aria-label="文章体检详情">
+                <div className="dsh-wx-popover-head">
+                  <span>文章合规与阅读体检</span>
+                  <button type="button" aria-label="关闭体检详情" onClick={() => setShowIssues(false)}>✕</button>
+                </div>
+                <div className="dsh-wx-popover-body">
+                  <div className="dsh-wx-metric-line">
+                    <span>广告法极限词</span>
+                    <strong style={{ color: compliance.errorCount > 0 ? '#a63d2f' : '#058a43' }}>
+                      {compliance.errorCount > 0 ? `${compliance.errorCount} 处待修复` : '全部通过 ✓'}
+                    </strong>
+                  </div>
+                  {compliance.leadChars !== undefined ? (
+                    <div className="dsh-wx-metric-line">
+                      <span>导语字数（建议 80–150 字）</span>
+                      <strong style={{ color: compliance.leadOk ? '#11654f' : '#8a4b12' }}>
+                        {compliance.leadChars} 字 {compliance.leadOk ? '✓' : ''}
+                      </strong>
+                    </div>
+                  ) : null}
+                  {compliance.issues.length > 0 ? (
+                    <div className="dsh-wx-issue-list">
+                      {compliance.issues.map(issue => (
+                        <div key={issue.id} className={issue.severity === 'error' ? 'err' : 'warn'}>
+                          • {issue.message}
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="dsh-wx-popover-empty" style={{ padding: '6px 0 0' }}>未发现违规词或段落过长问题。</p>
+                  )}
+                </div>
+              </div>
+            ) : null}
           </div>
 
-          {showVersions ? (
-            <div style={{ padding: '10px 16px', background: '#fff', borderBottom: '1px solid #dce5e0', fontSize: 12.5 }} data-wx-version-strip="">
-              {versions.length === 0 ? (
-                <span style={{ color: '#586d68' }}>暂无历史版本快照，编辑或 AI 改稿后自动记录。</span>
-              ) : (
-                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-                  {versions.slice(0, 8).map(v => (
-                    <span key={v.n} className="dsh-wx-tag" style={{ gap: 6 }}>
-                      <strong>v{v.n}</strong>
-                      <span>{v.chars} 字</span>
-                      <button
-                        type="button"
-                        style={{ border: 0, background: 'transparent', color: '#11654f', cursor: 'pointer', fontWeight: 600, padding: 0 }}
-                        onClick={() => { void restoreArticleVersion(v.n) }}
-                      >
-                        恢复
-                      </button>
-                    </span>
-                  ))}
-                </div>
-              )}
-            </div>
-          ) : null}
-
-          {showIssues && compliance.issues.length > 0 ? (
-            <div style={{ padding: '10px 16px', background: '#fff', borderBottom: '1px solid #dce5e0', fontSize: 12.5 }}>
-              {compliance.issues.map(issue => (
-                <div key={issue.id} style={{ marginBottom: 4, color: issue.severity === 'error' ? '#a63d2f' : '#8a4b12' }}>
-                  • {issue.message}
-                </div>
-              ))}
-            </div>
-          ) : null}
-
-          {/* Mobile Phone WYSIWYG HTML Stage */}
-          <div className="dsh-wx-article-stage">
+          {/* Web / Mobile WYSIWYG HTML Stage */}
+          <div
+            ref={stageRef}
+            className="dsh-wx-article-stage"
+            data-stage-mode={readingMode}
+            data-pick-mode={pickMode ? 'true' : 'false'}
+            onMouseLeave={() => setHoverBox(undefined)}
+          >
+            {hoverBox && pickMode ? (
+              <div
+                className="dsh-wx-pick-overlay"
+                style={{
+                  top: hoverBox.top,
+                  left: hoverBox.left,
+                  width: hoverBox.width,
+                  height: hoverBox.height,
+                }}
+                aria-hidden="true"
+              >
+                <span className="dsh-wx-pick-tag">{hoverBox.label}</span>
+              </div>
+            ) : null}
+            {barPos ? (
+              <WxFloatingQuoteBar
+                pos={barPos}
+                zh={zh}
+                pickedTable={pickedTable}
+                pickedBlock={pickedBlock}
+                pickedImage={pickedImage}
+                onAdd={() => { void commitFloatingQuote() }}
+                onTableScopeChange={scope => {
+                  setPickedTable(prev => (prev ? { ...prev, scope } : prev))
+                }}
+                onPickParent={() => {
+                  setPickedBlock(prev => {
+                    if (!prev || prev.parents.length === 0) return prev
+                    const [next, ...rest] = prev.parents
+                    if (!next) return prev
+                    measureBarForRect(next.getBoundingClientRect())
+                    return {
+                      element: next,
+                      kind: classifyWxObject(next),
+                      parents: rest,
+                      history: [prev.element, ...prev.history],
+                    }
+                  })
+                }}
+                onPickInner={() => {
+                  setPickedBlock(prev => {
+                    if (!prev || prev.history.length === 0) return prev
+                    const [inner, ...rest] = prev.history
+                    if (!inner) return prev
+                    measureBarForRect(inner.getBoundingClientRect())
+                    return {
+                      element: inner,
+                      kind: classifyWxObject(inner),
+                      parents: [prev.element, ...prev.parents],
+                      history: rest,
+                    }
+                  })
+                }}
+              />
+            ) : null}
             <article
-              className="dsh-wx-phone"
+              className={`dsh-wx-article-sheet ${readingMode === 'mobile' ? 'is-mobile' : 'is-web'}`}
+              data-view-mode={readingMode}
               data-template-id={themeId}
               style={{ background: template.canvasBg }}
             >
-              <div
-                className="dsh-wx-cover"
-                style={{
-                  minHeight: coverRatio === '1:1' ? 220 : 142,
-                  ...(work.coverCrop?.dataUrl ? { backgroundImage: `url(${work.coverCrop.dataUrl})` } : {}),
-                }}
-              >
-                <div style={{ position: 'absolute', top: 10, left: 10, display: 'flex', gap: 4 }}>
-                  <button
-                    type="button"
-                    className="dsh-wx-cover-upload"
-                    style={{ position: 'static' }}
-                    onClick={() => setCoverRatio(r => (r === '2.35:1' ? '1:1' : '2.35:1'))}
-                  >
-                    封面比例 {coverRatio}
-                  </button>
+              {readingMode === 'mobile' ? (
+                <div className="dsh-wx-mobile-chrome" aria-hidden="true">
+                  <span>9:41</span>
+                  <span className="dsh-wx-mobile-pill" />
+                  <span>公众号预览</span>
                 </div>
-                <label className="dsh-wx-cover-upload">
-                  更换封面
-                  <input type="file" accept="image/jpeg,image/png" style={{ display: 'none' }} onChange={handleCoverUpload} />
-                </label>
+              ) : null}
+              {/* Standalone Cover Image Preview (blank until article content exists; supports 2.35:1 / 1:1 / composite) */}
+              {(() => {
+                const hasCover = Boolean(work.coverCrop?.dataUrl)
+                const stackedCover = isStackedDualCover(work.coverCrop)
+                const hasContent = charCount > 0 || title.trim().length > 0
+                const mediaModeClass = !hasCover
+                  ? 'is-empty'
+                  : coverRatio === '1:1'
+                    ? 'is-square'
+                    : coverRatio === 'composite'
+                      ? 'is-composite'
+                      : 'is-wide'
+                const nextCoverRatio = (): '2.35:1' | '1:1' | 'composite' => {
+                  if (coverRatio === '2.35:1') return '1:1'
+                  if (coverRatio === '1:1') return stackedCover ? 'composite' : '2.35:1'
+                  return '2.35:1'
+                }
+                const ratioLabel = coverRatio === '2.35:1'
+                  ? '横图 2.35:1'
+                  : coverRatio === '1:1'
+                    ? '方图 1:1'
+                    : '拼接原图'
+
+                return (
+                  <>
+                    <div
+                      ref={coverMediaRef}
+                      className={`dsh-wx-cover-media ${mediaModeClass}`}
+                      data-has-cover-image={hasCover ? 'true' : 'false'}
+                      data-stacked-cover={stackedCover ? 'true' : 'false'}
+                      onMouseMove={() => handleSheetPickHover(coverMediaRef.current, '文章封面')}
+                    >
+                      {hasCover ? (
+                        <img
+                          className="dsh-wx-cover-img"
+                          src={work.coverCrop!.dataUrl}
+                          alt={title || '公众号文章双图拼接封面'}
+                          title="点击封面图可添加到对话修改"
+                          style={{ cursor: 'pointer' }}
+                          onClick={handleCoverImageClick}
+                        />
+                      ) : (
+                        <div className="dsh-wx-cover-empty" data-wx-cover-empty="true">
+                          <span className="dsh-wx-cover-empty-title">封面图暂为空白</span>
+                          <span className="dsh-wx-cover-empty-sub">
+                            文章生成内容后将按内置技能自动生成「上 2.35:1 横图 + 下 1:1 方图」双图拼接封面，方便同时设置消息列表与转发卡片封面
+                          </span>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Compact single-row Cover Control Bar (never overlaps cover artwork) */}
+                    <div className="dsh-wx-cover-bar">
+                      <div className="dsh-wx-cover-actions">
+                        {hasCover ? (
+                          <>
+                            <button
+                              type="button"
+                              className="dsh-wx-cover-btn"
+                              data-cover-ratio-toggle=""
+                              title="切换预览：消息列表横图 2.35:1 / 转发卡片方图 1:1 / 拼接原图"
+                              onClick={() => setCoverRatio(nextCoverRatio())}
+                            >
+                              {ratioLabel}
+                            </button>
+                            <span className="dsh-wx-cover-status" data-cover-crops-ready="true">
+                              ✓ {readingMode === 'mobile'
+                                ? '双图就绪'
+                                : (stackedCover ? '上 2.35:1 + 下 1:1 双图已就绪' : '横图 + 方图已就绪')}
+                            </span>
+                          </>
+                        ) : (
+                          <span className="dsh-wx-cover-hint">
+                            支持上 2.35:1 + 下 1:1 双图拼接封面
+                          </span>
+                        )}
+                      </div>
+                      <div className="dsh-wx-cover-actions">
+                        {hasCover && work.coverCrop?.dataUrl ? (
+                          <a
+                            className="dsh-wx-cover-btn"
+                            href={work.coverCrop.dataUrl}
+                            download={work.coverCrop.filename || 'wechat-cover-composite.png'}
+                            title="下载 900×1283 双图拼接原图，方便在公众号后台直接裁切两个封面位"
+                          >
+                            下载原图
+                          </a>
+                        ) : null}
+                        {api.generateWxCover ? (
+                          <button
+                            type="button"
+                            className="dsh-wx-cover-btn primary"
+                            data-action="generate-wx-cover"
+                            disabled={generatingCover || !hasContent}
+                            title={!hasContent ? '请先通过左侧对话生成或输入文章内容，再生成封面图' : '按文章内容生成上 2.35:1 + 下 1:1 双图拼接封面'}
+                            onClick={() => { void handleGenerateCover() }}
+                          >
+                            {generatingCover ? '生成中…' : hasCover ? '✨ 重新生成' : '✨ 生成封面'}
+                          </button>
+                        ) : null}
+                        <label className="dsh-wx-cover-btn">
+                          {hasCover ? '更换' : '上传封面'}
+                          <input type="file" accept="image/jpeg,image/png" style={{ display: 'none' }} onChange={handleCoverUpload} />
+                        </label>
+                      </div>
+                    </div>
+                  </>
+                )
+              })()}
+
+              {/* Article Title in clean white header (matches real WeChat layout) */}
+              <div
+                ref={titleWrapRef}
+                className="dsh-wx-title-wrap"
+                data-picked={pickedBlock?.fieldOverride === 'title' ? '' : undefined}
+                data-attached={quotes.some(q => q.field === 'title') ? '' : undefined}
+                onMouseMove={() => handleSheetPickHover(titleWrapRef.current, '文章标题')}
+                onClick={e => handlePickMetaBlock('title', titleWrapRef.current, title, e)}
+              >
                 <input
                   className="dsh-wx-article-title-input"
                   aria-label="文章标题"
                   placeholder="请输入文章标题（≤64 字）"
                   maxLength={64}
+                  readOnly={pickMode}
                   value={title}
                   onChange={e => {
                     setTitle(e.target.value)
@@ -506,17 +1459,65 @@ export function WxArticleStudio({
                 />
               </div>
 
-              <div style={{ padding: '12px 20px 0', fontSize: 12, color: '#7a8a85', display: 'flex', gap: 10 }}>
+              <div className="dsh-wx-article-meta">
                 <span>原创 · {accountOutcome?.draftAuthor || account?.label || '未绑定账号'}</span>
                 <span>{template.name}</span>
-                <span>全程微信兼容 HTML</span>
+                <span>{readingMode === 'web' ? '网页阅读版' : '手机阅读版'}</span>
+              </div>
+
+              {/* Auto-generated & editable article digest (<= 200 chars) */}
+              <div
+                ref={digestBoxRef}
+                className="dsh-wx-digest-box"
+                data-wx-digest-box=""
+                data-picked={pickedBlock?.fieldOverride === 'digest' ? '' : undefined}
+                data-attached={quotes.some(q => q.field === 'digest') ? '' : undefined}
+                onMouseMove={() => handleSheetPickHover(digestBoxRef.current, '文章摘要')}
+                onClick={e => handlePickMetaBlock('digest', digestBoxRef.current, digest, e)}
+              >
+                <div className="dsh-wx-digest-head">
+                  <span>📝 {readingMode === 'mobile' ? '文章摘要' : '文章摘要（推草稿箱自动填入）'}</span>
+                  <div className="dsh-wx-digest-tools">
+                    <span className={`dsh-wx-digest-count ${[...digest].length > WX_DIGEST_API_MAX ? 'warn' : ''}`}>
+                      {[...digest].length}/{WX_DIGEST_EDITOR_MAX}
+                    </span>
+                    <button
+                      type="button"
+                      className="dsh-wx-digest-gen"
+                      data-action="generate-wx-digest"
+                      onClick={handleGenerateDigest}
+                    >
+                      ✨ 生成摘要
+                    </button>
+                  </div>
+                </div>
+                <textarea
+                  className="dsh-wx-digest-input"
+                  aria-label="文章摘要"
+                  rows={2}
+                  maxLength={WX_DIGEST_EDITOR_MAX}
+                  readOnly={pickMode}
+                  placeholder="自动根据导语与正文生成，不超过 200 字…"
+                  value={digest}
+                  onChange={e => {
+                    const next = [...e.target.value].slice(0, WX_DIGEST_EDITOR_MAX).join('')
+                    setDigest(next)
+                    scheduleSave(title, bodyRef.current?.innerHTML ?? html, themeId, next)
+                  }}
+                />
+                {[...digest].length > WX_DIGEST_API_MAX ? (
+                  <div className="dsh-wx-digest-hint">
+                    提示：微信草稿箱接口限制摘要不超过 {WX_DIGEST_API_MAX} 字，当前已保存完整摘要，推送时会自动精简至 {WX_DIGEST_API_MAX} 字以内。
+                  </div>
+                ) : null}
               </div>
 
               <div
                 ref={bodyRef}
                 className="dsh-wx-article-body"
                 data-wx-article-editor=""
-                contentEditable
+                data-placeholder="在左侧对话框向 AI 提出写作要求即可自动生成文章，或直接在这里输入正文…"
+                contentEditable={!pickMode}
                 suppressContentEditableWarning
                 role="textbox"
                 aria-multiline="true"
@@ -524,9 +1525,20 @@ export function WxArticleStudio({
                 onInput={handleBodyInput}
                 onBlur={handleBodyBlur}
                 onMouseUp={handleSelectionQuote}
+                onClick={handleBodyClick}
+                onDoubleClick={handleBodyDblClick}
+                onMouseMove={handleBodyMouseMove}
               />
             </article>
           </div>
+          {lightbox ? (
+            <WxImageLightbox
+              image={lightbox}
+              zh={zh}
+              onToggleActual={() => setLightbox(prev => (prev ? { ...prev, actual: !prev.actual } : prev))}
+              onClose={() => setLightbox(undefined)}
+            />
+          ) : null}
         </section>
       </div>
     </div>

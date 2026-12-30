@@ -36,7 +36,7 @@ function makeApi(initial: Work[]) {
       let w = withWxType(newWork('wx', `wx-${works.length + 1}`, title), wxType)
       w = wxType === 'tietu'
         ? withTietu(w, defaultTietuSpec(title))
-        : withArticleContent(w, { title, articleHtml: `<p>${title}</p>`, articleThemeId: opts?.themeId ?? 'editorial-sage' })
+        : withArticleContent(w, { title, articleHtml: title ? `<p>${title}</p>` : '', articleThemeId: opts?.themeId ?? 'editorial-sage' })
       works = [w, ...works]
       return w
     },
@@ -71,7 +71,7 @@ describe('WeChat Quick-Create brief & offline creation integration', () => {
     document.body.innerHTML = ''
   })
 
-  it('creates an article with topic brief offline even when no WeChat account is bound', async () => {
+  it('creates a blank article draft directly without requiring a topic modal even offline', async () => {
     const api = makeApi([])
     const host = document.createElement('div')
     document.body.appendChild(host)
@@ -84,19 +84,14 @@ describe('WeChat Quick-Create brief & offline creation integration', () => {
     const newBtn = host.querySelector('[data-action="wx-new-work"]') as HTMLButtonElement
     expect(newBtn).toBeTruthy()
     await act(async () => { newBtn.click() })
-    expect(host.querySelector('[data-wx-new-modal="open"]')).toBeTruthy()
-
-    const topicInput = host.querySelector('#wx-new-topic') as HTMLInputElement
-    await act(async () => {
-      const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set
-      setter?.call(topicInput, '自动化写公众号实战指南')
-      topicInput.dispatchEvent(new Event('input', { bubbles: true }))
-    })
-    const form = host.querySelector('[data-wx-new-modal="open"] form') as HTMLFormElement
-    await act(async () => { form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })) })
     await act(async () => { await Promise.resolve() })
 
-    expect(api.createdBriefs[0]?.topic).toBe('自动化写公众号实战指南')
+    // No topic modal should open for New Article; enters a blank draft with blank cover directly
+    expect(host.querySelector('[data-wx-new-modal="open"]')).toBeNull()
     expect(host.querySelector('[data-wx-studio="article"]')).toBeTruthy()
+    expect(host.querySelector('[data-wx-cover-empty="true"]')).toBeTruthy()
+    const titleInput = host.querySelector('input[aria-label="文章标题"]') as HTMLInputElement
+    expect(titleInput?.value).toBe('')
+    expect(api.createdBriefs.length).toBe(0)
   })
 })

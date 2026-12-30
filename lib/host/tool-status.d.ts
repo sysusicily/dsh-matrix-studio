@@ -21,7 +21,7 @@ export interface DetectPorts {
     wpsMcpConfigured(): Promise<boolean>;
     /** The local Office engine this profile selected. Absent means the host kit. */
     officeEngine?(): Promise<OfficeEngine>;
-    /** What `wps365-cli auth status` says. Called only when the binary exists. */
+    /** What `kdocs-cli auth status` says. Called only when the binary exists. */
     wpsAuth?(): Promise<'ready' | 'logged-out' | 'no-app'>;
     /** True when a Tencent parser secret is saved. The secret itself stays on the host. */
     tencentConfigured?(): Promise<boolean>;

@@ -22,7 +22,7 @@ import type { StudioApi } from './api.js'
 import { DocChatBody, DocChatSeat } from './doc-chat.js'
 import { StudioIcon } from './Icon.js'
 import { en, NS, zh } from './locales.js'
-import { createMirrorPort, type MirrorPort, type SessionsLike } from './mirror-port.js'
+import { createMirrorPort, newRequestId, type MirrorPort, type SessionsLike } from './mirror-port.js'
 import { studioRemote } from './remote.js'
 import type { SessionReference } from './session-source.js'
 import { StudioMain } from './Studio.js'
@@ -51,7 +51,19 @@ const MIRROR_SERVICES = ['sessions'] as const
  * the plugin-manager package is not a dependency here. Undefined means the
  * Sources page shows a sentence instead of a button that goes nowhere.
  */
-function pluginOpener(ctx: Context): (() => void) | undefined {
+function pluginOpener(ctx: Context): ((packageName?: string) => void) | undefined {
+  const nav = ctx.get('pluginNavigation', false) as
+    | { openList?: () => void; openBundle?: (packageName: string) => void }
+    | undefined
+  if (nav !== undefined && typeof nav.openList === 'function') {
+    return (packageName?: string) => {
+      if (packageName && typeof nav.openBundle === 'function') {
+        nav.openBundle(packageName)
+        return
+      }
+      nav.openList!()
+    }
+  }
   for (const name of ['pluginManager', 'pluginsUi', 'plugins']) {
     const service = ctx.get(name, false) as
       | { open?: () => void; show?: () => void; openPage?: () => void }
@@ -63,6 +75,131 @@ function pluginOpener(ctx: Context): (() => void) | undefined {
     }
   }
   return undefined
+}
+
+interface UiWorkspaceLike {
+  openSession?(target: string): void
+  openWorkspace?(workspaceId: string, beforeOpen?: (sessionId: string) => void): Promise<void>
+  startSession?(
+    workspaceId?: string,
+    options?: { prompt?: string; whenDraftExists?: 'replace' | 'append' | 'keep' },
+  ): void
+}
+
+interface WorkspacesLike {
+  list?: {
+    getSnapshot?(): { items?: readonly { workspaceId: string; sessionIds?: readonly string[] }[] }
+  }
+}
+
+interface LayoutLike {
+  selectPanel?(panelId: string | null): void
+}
+
+interface DraftInitConversation {
+  input?: {
+    requestDraftInitialization?(
+      binding: unknown,
+      options: { prompt?: string; whenDraftExists?: 'replace' | 'append' | 'keep' },
+    ): string
+  }
+}
+
+/**
+ * Jump out of the studio panel into the host's main Conversation dialog and
+ * send `prompt` directly to the Agent (falling back to prefilling the composer
+ * draft if immediate submission is unavailable).
+ */
+function guideChatOpener(
+  ctx: Context,
+  getSessions: () => (SessionsLike & ConversationsLike) | undefined,
+): ((prompt: string) => Promise<boolean>) | undefined {
+  const hasWorkspaceNav = () => {
+    const uiWorkspace = ctx.get('uiWorkspace', false) as UiWorkspaceLike | undefined
+    return uiWorkspace !== undefined && (
+      typeof uiWorkspace.openWorkspace === 'function'
+      || typeof uiWorkspace.openSession === 'function'
+      || typeof uiWorkspace.startSession === 'function'
+    )
+  }
+  if (!hasWorkspaceNav()) return undefined
+
+  return async (prompt: string): Promise<boolean> => {
+    const clean = prompt.trim()
+    if (!clean) return false
+    const uiWorkspace = ctx.get('uiWorkspace', false) as UiWorkspaceLike | undefined
+    const workspaces = ctx.get('workspaces', false) as WorkspacesLike | undefined
+    const conversation = ctx.get('conversation', false) as DraftInitConversation | undefined
+    const layout = ctx.get('layout', false) as LayoutLike | undefined
+    const sessions = getSessions()
+
+    const deliverToSession = async (sessionId: string): Promise<boolean> => {
+      const binding = sessions?.binding?.(sessionId)
+      if (binding?.session?.prompt) {
+        try {
+          const res = await binding.session.prompt(
+            [{ type: 'text', text: clean }],
+            'queue',
+            undefined,
+            newRequestId(),
+          )
+          if (res?.ok === true) return true
+        } catch {
+          // Fall through to prefilling the composer draft so the user never loses the prompt.
+        }
+      }
+      if (binding && conversation?.input?.requestDraftInitialization) {
+        try {
+          conversation.input.requestDraftInitialization(binding, { prompt: clean, whenDraftExists: 'replace' })
+          return true
+        } catch {
+          // Ignore draft init error and fall through.
+        }
+      }
+      return false
+    }
+
+    // 1. Open or reuse a blank conversation in the active workspace, switch main panel to it, and send immediately.
+    const workspaceId = workspaces?.list?.getSnapshot?.()?.items?.[0]?.workspaceId
+    if (uiWorkspace?.openWorkspace && workspaceId) {
+      try {
+        let openedId: string | undefined
+        await uiWorkspace.openWorkspace(workspaceId, sid => { openedId = sid })
+        layout?.selectPanel?.(null)
+        if (openedId) {
+          await deliverToSession(openedId)
+          return true
+        }
+      } catch {
+        // Fall through to direct session creation / startSession.
+      }
+    }
+
+    // 2. Mint a fresh session directly and reveal it in the main conversation view.
+    if (sessions?.create && uiWorkspace?.openSession) {
+      try {
+        const sid = await sessions.create()
+        uiWorkspace.openSession(sid)
+        layout?.selectPanel?.(null)
+        await deliverToSession(sid)
+        return true
+      } catch {
+        // Fall through to startSession.
+      }
+    }
+
+    // 3. Fallback: startSession with prefilled prompt draft.
+    if (uiWorkspace?.startSession) {
+      try {
+        uiWorkspace.startSession(workspaceId, { prompt: clean, whenDraftExists: 'replace' })
+        layout?.selectPanel?.(null)
+        return true
+      } catch {
+        return false
+      }
+    }
+    return false
+  }
 }
 
 async function unwrap<T>(pending: Promise<RemoteResult<T>>): Promise<T> {
@@ -134,7 +271,7 @@ export async function apply(ctx: Context): Promise<void> {
      * the store-side shortcut this plugin used before is gone. Absent on a host
      * without sessions, where the work is saved unbound instead.
      */
-    let conversations: ConversationsLike | undefined
+    let conversations: (SessionsLike & ConversationsLike) | undefined
     const sessionStatus = createSwitchableStatusSource()
     // Optional: the host's per-Session status table (ui-session-status). Reading
     // `uiSession.sessionStatus` requires injecting it, so a host without the
@@ -161,6 +298,7 @@ export async function apply(ctx: Context): Promise<void> {
       get mirror() { return mirror },
       sessionStatus,
       get openPlugins() { return pluginOpener(studioCtx) },
+      get openGuideChat() { return guideChatOpener(studioCtx, () => conversations) },
       rebindDocSession: (workId, oldId, newId) => unwrap(studioCtx.remote.studio.rebindDocSession(workId, oldId, newId)),
       getDocAsset: (workId, assetId) => unwrap(studioCtx.remote.studio.getDocAsset(workId, assetId)),
       listDocFormats: () => unwrap(studioCtx.remote.studio.listDocFormats()),
@@ -303,6 +441,9 @@ export async function apply(ctx: Context): Promise<void> {
       saveWxCover: (workId, filename, mime, base64) => (
         unwrap<Work>(studioCtx.remote.studio.saveWxCover(workId, filename, mime, base64))
       ),
+      generateWxCover: (workId, subtitle) => (
+        unwrap<Work>(studioCtx.remote.studio.generateWxCover(workId, subtitle ?? ''))
+      ),
       saveWxTietu: (workId, tietu) => (
         unwrap<Work>(studioCtx.remote.studio.saveWxTietu(workId, JSON.stringify(tietu)))
       ),
@@ -317,6 +458,21 @@ export async function apply(ctx: Context): Promise<void> {
       ),
       convertWxWork: (workId, targetType, sessionId) => (
         unwrap<Work>(studioCtx.remote.studio.convertWxWork(workId, targetType, sessionId ?? ''))
+      ),
+      readWxWork: (workId) => (
+        unwrap<Work>(studioCtx.remote.studio.readWxWork(workId))
+      ),
+      wxSkillState: () => (
+        unwrap(studioCtx.remote.studio.wxSkillState())
+      ),
+      setWxSkillEnabled: (enabled) => (
+        unwrap(studioCtx.remote.studio.setWxSkillEnabled(enabled))
+      ),
+      prepareWxQuotes: (workId, sessionId, quotes) => (
+        unwrap<{ hostInjected: boolean }>(studioCtx.remote.studio.prepareWxQuotes(workId, sessionId, JSON.stringify(quotes)))
+      ),
+      clearWxQuotes: (workId) => (
+        unwrap<boolean>(studioCtx.remote.studio.clearWxQuotes(workId))
       ),
     }
     studioCtx.slots.inject('sidebar.panellist', () => studioCtx.slots.register({

@@ -118,4 +118,46 @@ describe('WeChat AI co-editing tools (wx-tool.ts)', () => {
     expect(createdArt.articleThemeId).toBe('warm-paper')
     expect(createdArt.articleHtml).toContain('<h2')
   })
+
+  it('keeps cover blank until article has content, then supports auto or custom wide+square dual-composite covers', async () => {
+    const { dir, tools } = await setupStore()
+    const blank = withArticleContent(
+      withAccount(withWxType(newWork('wx', 'art-blank-cov', ''), 'article'), 'acct-1'),
+      { title: '', articleHtml: '', articleDigest: '', articleThemeId: 'editorial-sage' },
+    )
+    await saveWork(dir, blank)
+
+    const patch = tools.get(WX_TOOL_NAMES.patchArticleHtml)!
+    // 1. Patching theme only on a blank article must keep cover blank
+    await patch.execute({ workId: 'art-blank-cov', articleThemeId: 'tech-slate' }, {})
+    expect((await readWork(dir, 'art-blank-cov')).coverCrop).toBeUndefined()
+
+    // 2. Generating content automatically produces a 900x1283 stacked dual-composite cover (top 2.35:1 + bottom 1:1)
+    await patch.execute({
+      workId: 'art-blank-cov',
+      title: 'AI 读云文档，别再下载上传了',
+      html: '<p>这篇文章解决日常办公里反复把飞书、钉钉、腾讯文档下载再上传给 AI 的低效问题，通过直连引用一步到位完成整理与写作。</p>',
+    }, {})
+    const afterAuto = await readWork(dir, 'art-blank-cov')
+    expect(afterAuto.coverCrop?.assetPath).toMatch(/^cover-gen-/)
+    expect(afterAuto.coverCrop?.ratio235).toBe('0_0_1_0.298519')
+    expect(afterAuto.coverCrop?.ratio11).toBe('0_0.298519_1_1')
+
+    // 3. Providing coverWidePath + coverSquarePath stitches both into a custom 900x1283 dual-composite cover
+    const { loadSharp } = await import('../src/host/doc-assets.js')
+    const sharp = await loadSharp()
+    const wideFile = join(dir, 'ai-wide.png')
+    const squareFile = join(dir, 'ai-square.png')
+    await sharp({ create: { width: 1175, height: 500, channels: 3, background: { r: 22, g: 52, b: 108 } } }).png().toFile(wideFile)
+    await sharp({ create: { width: 900, height: 900, channels: 3, background: { r: 14, g: 38, b: 84 } } }).png().toFile(squareFile)
+    await patch.execute({
+      workId: 'art-blank-cov',
+      coverWidePath: wideFile,
+      coverSquarePath: squareFile,
+    }, {})
+    const afterStitch = await readWork(dir, 'art-blank-cov')
+    expect(afterStitch.coverCrop?.assetPath).toMatch(/^cover-ai-/)
+    expect(afterStitch.coverCrop?.ratio235).toBe('0_0_1_0.298519')
+    expect(afterStitch.coverCrop?.ratio11).toBe('0_0.298519_1_1')
+  })
 })

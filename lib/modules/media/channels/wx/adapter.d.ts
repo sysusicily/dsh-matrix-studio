@@ -87,12 +87,16 @@ export interface WxDeps {
         bytes: Uint8Array;
         sha256: string;
     }>>;
-    /** Stored cover bytes on disk (when the user previously saved a cover asset on the work). */
+    /** Stored (or auto-generated) cover bytes on disk with normalized 2.35:1 & 1:1 crop coords. */
     savedCover?: (work: Work) => Promise<{
         filename: string;
         mime: 'image/png' | 'image/jpeg';
         bytes: Uint8Array;
         sha256: string;
+        assetPath?: string;
+        dataUrl?: string;
+        ratio235?: string;
+        ratio11?: string;
     } | undefined>;
     /** Resolve a non-WeChat local `<img src>` inside `work.articleHtml` into uploadable bytes. */
     resolveHtmlImage?: (work: Work, src: string) => Promise<{

@@ -54,6 +54,10 @@ export interface StudioView {
   statusFilter?: WorkStatus
   /** Official account selected in the header. Shared by config, create, and the board. */
   wxAccountId?: string
+  /** Whether the left Matrix Studio catalog panel is collapsed into a slim rail. */
+  catalogCollapsed?: boolean
+  /** Custom width (px) of the expanded left Matrix Studio catalog panel. */
+  catalogWidth?: number
 }
 
 const WORK_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,80}$/
@@ -125,6 +129,9 @@ export function writeStudioView(view: StudioView): void {
     ...(view.selectedId !== undefined ? { selectedId: view.selectedId } : {}),
     ...(view.statusFilter !== undefined ? { statusFilter: view.statusFilter } : {}),
     ...(view.wxAccountId !== undefined ? { wxAccountId: view.wxAccountId } : {}),
+    ...(view.catalogCollapsed === true ? { catalogCollapsed: true } : {}),
+    ...(typeof view.catalogWidth === 'number' && view.catalogWidth >= 176 && view.catalogWidth <= 360
+      ? { catalogWidth: Math.round(view.catalogWidth) } : {}),
   }
   try {
     studioStorage().setItem(STUDIO_VIEW_KEY, JSON.stringify(body))
@@ -208,6 +215,9 @@ function parseStudioView(value: unknown): StudioView | undefined {
     ...(selectedId !== undefined ? { selectedId } : {}),
     ...(statusFilter !== undefined ? { statusFilter } : {}),
     ...(wxAccountId !== undefined ? { wxAccountId } : {}),
+    ...(value.catalogCollapsed === true ? { catalogCollapsed: true } : {}),
+    ...(typeof value.catalogWidth === 'number' && Number.isFinite(value.catalogWidth) && value.catalogWidth >= 176 && value.catalogWidth <= 360
+      ? { catalogWidth: Math.round(value.catalogWidth) } : {}),
   }
 }
 

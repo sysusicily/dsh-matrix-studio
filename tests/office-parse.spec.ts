@@ -188,7 +188,7 @@ describe('office engine detection', () => {
   const at = '2026-12-05T00:00:00.000Z'
   const ports = {
     hasOffice: async () => true,
-    has: async (command: string) => command === 'wps365-cli',
+    has: async (command: string) => command === 'kdocs-cli',
     wpsMcpConfigured: async () => false,
     now: () => at,
   }

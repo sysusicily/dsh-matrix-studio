@@ -29,6 +29,10 @@ export interface DraftOptions {
     fansOnlyComment: boolean;
     /** A summary typed at the gate. Overrides the serializer's digest when present. */
     digest?: string;
+    /** Normalized `X1_Y1_X2_Y2` crop string for 2.35:1 headline banner. */
+    picCrop235_1?: string;
+    /** Normalized `X1_Y1_X2_Y2` crop string for 1:1 square share card. */
+    picCrop1_1?: string;
 }
 export interface InlineImage {
     /** The block id this image belongs to. */

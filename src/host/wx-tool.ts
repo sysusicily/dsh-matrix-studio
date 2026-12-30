@@ -6,6 +6,7 @@
 
 import type { Context } from '@deepseek-ai/cordis'
 import { sanitizeWechatHtml, workToWechatHtml } from '../shared/article.js'
+import { generateArticleDigest } from '../shared/wx-cover.js'
 import {
   articleToTietuDraft,
   defaultTietuSpec,
@@ -34,7 +35,13 @@ import {
 } from '../shared/work.js'
 import type { HostToolDefinition } from './doc-tool.js'
 import { readWork, saveWork, type WorkStore } from './store.js'
-import { renderWorkTietuCards } from './tietu-render.js'
+import {
+  generateArticleCoverPng,
+  importCoverFileAsset,
+  renderWorkTietuCards,
+  stitchDualCoverPng,
+} from './tietu-render.js'
+import { appendVersion } from './versions.js'
 
 export const WX_TOOL_NAMES = {
   patchArticleHtml: 'wx_patch_article_html',
@@ -66,13 +73,51 @@ function asTemplateKind(value: unknown, fallback: TietuTemplateKind = 'grid'): T
     : fallback
 }
 
+function escapeRegex(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+/**
+ * Replace one quoted snippet inside a WeChat article HTML string.
+ * Tries exact match first, then whitespace-flexible match (handling browser
+ * DOM `outerHTML` formatting differences vs persisted inline-styled HTML).
+ */
+function replaceArticleSnippet(html: string, target: string, replacement: string): { html: string; matched: boolean } {
+  if (!target) return { html, matched: false }
+  if (html.includes(target)) {
+    return { html: html.replace(target, replacement), matched: true }
+  }
+  const trimmed = target.trim()
+  if (trimmed.length > 0 && html.includes(trimmed)) {
+    return { html: html.replace(trimmed, replacement), matched: true }
+  }
+  // Strip transient data-picked / data-attached attrs that DOM outerHTML might have carried
+  const cleaned = trimmed.replace(/\s+data-(?:picked|attached)(?:="[^"]*")?/g, '')
+  if (cleaned.length > 0 && html.includes(cleaned)) {
+    return { html: html.replace(cleaned, replacement), matched: true }
+  }
+  // Whitespace-tolerant match for multi-tag HTML snippets or wrapped paragraphs
+  const tokens = cleaned.split(/\s+/).filter(Boolean)
+  if (tokens.length >= 2 && tokens.length <= 240) {
+    const pattern = new RegExp(tokens.map(escapeRegex).join('\\s+'))
+    const match = pattern.exec(html)
+    if (match) {
+      return {
+        html: html.slice(0, match.index) + replacement + html.slice(match.index + match[0].length),
+        matched: true,
+      }
+    }
+  }
+  return { html, matched: false }
+}
+
 const WX_TOOL_OUTPUT = {
   schema: { type: 'string' },
   render: (_args: unknown, value: unknown) => [{ type: 'text' as const, text: typeof value === 'string' ? value : JSON.stringify(value) }],
 }
 
 /** Build all 5 WeChat structured co-editing tool definitions bound to the host WorkStore. */
-export function createWxToolDefinitions(store: WorkStore): HostToolDefinition[] {
+export function createWxToolDefinitions(store: WorkStore, versionsRoot = ''): HostToolDefinition[] {
   const ensureDir = (): string => {
     if (!store.worksDir) throw new Error('no-profile')
     return store.worksDir
@@ -87,11 +132,26 @@ export function createWxToolDefinitions(store: WorkStore): HostToolDefinition[] 
       properties: {
         workId: { type: 'string', description: '公众号文章作品 ID。' },
         title: { type: 'string', description: '文章标题（≤64 字），省略保持不变。' },
-        digest: { type: 'string', description: '文章摘要（≤120 字），省略保持不变。' },
+        digest: { type: 'string', description: '文章摘要（建议 ≤120 字，最多 200 字），省略则自动根据正文生成。' },
         articleThemeId: { type: 'string', description: '手机排版模版：editorial-sage | warm-paper | minimalist-ink | tech-slate。' },
         html: { type: 'string', description: '完整的或更新后的微信兼容 HTML 正文。' },
-        targetSnippet: { type: 'string', description: '局部改写时要替换的原文本片段（可选；省略则替换全文 html）。' },
+        coverPath: { type: 'string', description: '可选：本地封面图片路径（优先传入按内置技能规范生成的 900×1283 上 2.35:1 + 下 1:1 双图拼接封面 PNG）。' },
+        coverWidePath: { type: 'string', description: '可选：本地 2.35:1 横图路径，与 coverSquarePath 同时传入时由宿主自动上下拼接为 900×1283 双图封面。' },
+        coverSquarePath: { type: 'string', description: '可选：本地 1:1 方图路径，与 coverWidePath 同时传入时由宿主自动上下拼接为 900×1283 双图封面。' },
+        targetSnippet: { type: 'string', description: '局部改写时要替换的原文本或 HTML 片段（可选；省略则替换全文 html）。' },
         replacementHtml: { type: 'string', description: '配合 targetSnippet 使用的局部替换 HTML（可选）。' },
+        edits: {
+          type: 'array',
+          description: '批量局部替换数组（用户引用多处区块/表格/文字/图片时优先使用，每项精确替换一处而不改其余内容）。',
+          items: {
+            type: 'object',
+            properties: {
+              targetSnippet: { type: 'string', description: '原文本或原始 HTML 片段。' },
+              replacementHtml: { type: 'string', description: '替换后的微信兼容 HTML 片段（传空字符串表示删除）。' },
+            },
+            required: ['targetSnippet', 'replacementHtml'],
+          },
+        },
       },
       required: ['workId'],
     },
@@ -109,21 +169,125 @@ export function createWxToolDefinitions(store: WorkStore): HostToolDefinition[] 
       const fullHtml = asString(args.html)
       const target = asString(args.targetSnippet)
       const replacement = asString(args.replacementHtml)
+      const rawEdits = Array.isArray(args.edits) ? args.edits : []
 
-      if (target.length > 0 && replacement.length > 0 && nextHtml.includes(target)) {
-        nextHtml = nextHtml.replace(target, replacement)
-      } else if (fullHtml.trim().length > 0) {
+      let appliedPartial = false
+      if (rawEdits.length > 0) {
+        for (const item of rawEdits) {
+          if (!item || typeof item !== 'object' || Array.isArray(item)) continue
+          const rec = item as Record<string, unknown>
+          const t = asString(rec.targetSnippet)
+          const r = typeof rec.replacementHtml === 'string' ? rec.replacementHtml : ''
+          if (!t) continue
+          const res = replaceArticleSnippet(nextHtml, t, r)
+          if (res.matched) {
+            nextHtml = res.html
+            appliedPartial = true
+          }
+        }
+      }
+      if (!appliedPartial && target.length > 0 && typeof args.replacementHtml === 'string') {
+        const res = replaceArticleSnippet(nextHtml, target, replacement)
+        if (res.matched) {
+          nextHtml = res.html
+          appliedPartial = true
+        }
+      }
+      if (!appliedPartial && fullHtml.trim().length > 0) {
         nextHtml = fullHtml
       }
 
       const sanitized = sanitizeWechatHtml(nextHtml, themeId)
+      const resolvedDigest = digest && digest.trim().length > 0
+        ? digest.trim()
+        : generateArticleDigest(title, sanitized)
       const compliance = scanWxCompliance({ mode: 'article', title, html: sanitized })
+      const coverPath = asString(args.coverPath).trim()
+      const coverWidePath = asString(args.coverWidePath).trim()
+      const coverSquarePath = asString(args.coverSquarePath).trim()
+      const hasArticleContent = sanitized.trim().length > 0 || title.trim().length > 0
+      let coverCrop = work.coverCrop
+
+      if (coverWidePath.length > 0 && coverSquarePath.length > 0) {
+        try {
+          const stitched = await stitchDualCoverPng(dir, work.id, coverWidePath, coverSquarePath)
+          coverCrop = {
+            ...(work.coverCrop ?? {}),
+            filename: stitched.filename,
+            mime: stitched.mime,
+            assetPath: stitched.assetPath,
+            dataUrl: stitched.dataUrl,
+            ratio235: stitched.ratio235,
+            ratio11: stitched.ratio11,
+          }
+        } catch {
+          // Fall through to auto cover if stitching fails
+        }
+      } else if (coverPath.length > 0) {
+        try {
+          const imported = await importCoverFileAsset(dir, work.id, coverPath)
+          coverCrop = {
+            ...(work.coverCrop ?? {}),
+            filename: imported.filename,
+            mime: imported.mime,
+            assetPath: imported.assetPath,
+            dataUrl: imported.dataUrl,
+            ratio235: imported.ratio235,
+            ratio11: imported.ratio11,
+          }
+        } catch {
+          // Fall through to auto cover if import fails
+        }
+      }
+
+      const explicitCoverApplied = coverCrop !== work.coverCrop
+      const shouldRefreshAutoCover = !explicitCoverApplied && hasArticleContent && (
+        !work.coverCrop?.assetPath
+        || (work.coverCrop.assetPath.startsWith('cover-gen-') && (title !== work.title || themeId !== work.articleThemeId))
+      )
+      if (shouldRefreshAutoCover) {
+        try {
+          const generated = await generateArticleCoverPng(dir, work.id, {
+            title: title || '公众号原创深度好文',
+            subtitle: resolvedDigest.slice(0, 36),
+            templateId: themeId,
+          })
+          coverCrop = {
+            ...(work.coverCrop ?? {}),
+            filename: generated.filename,
+            mime: generated.mime,
+            assetPath: generated.assetPath,
+            dataUrl: generated.dataUrl,
+            ratio235: generated.ratio235,
+            ratio11: generated.ratio11,
+          }
+        } catch {
+          // Keep existing cover if sharp fails in restricted environments
+        }
+      }
       const updated = await saveWork(dir, withArticleContent(work, {
         title,
         articleHtml: sanitized,
         articleThemeId: themeId,
-        ...(digest !== undefined ? { articleDigest: digest } : {}),
+        ...(resolvedDigest.length > 0 ? { articleDigest: resolvedDigest } : {}),
+        ...(coverCrop ? { coverCrop } : {}),
       }))
+      const contentChanged = sanitized !== work.articleHtml
+        || title !== work.title
+        || resolvedDigest !== (work.articleDigest ?? '')
+      if (versionsRoot.length > 0 && contentChanged) {
+        const receiptVersion = updated.receipt?.version
+        await appendVersion(versionsRoot, {
+          workId: updated.id,
+          title: updated.title,
+          blocks: [
+            { id: 'wx-html-snapshot', kind: 'paragraph', revision: 1, text: sanitized },
+            ...(resolvedDigest.length > 0 ? [{ id: 'wx-digest-snapshot', kind: 'digest', revision: 1, text: resolvedDigest }] : []),
+          ],
+          origin: 'turn',
+          ...(receiptVersion === undefined ? {} : { keep: receiptVersion }),
+        }).catch(() => undefined)
+      }
       return JSON.stringify({
         ok: true,
         workId: updated.id,
@@ -345,12 +509,12 @@ export async function convertWxWorkOnDisk(
 }
 
 /** Register the 5 WeChat co-editing tools on the host tool registry if present. */
-export function registerWxTools(ctx: Context, store: WorkStore): boolean {
+export function registerWxTools(ctx: Context, store: WorkStore, versionsRoot = ''): boolean {
   for (const name of ['tools', 'toolRegistry', 'agentTools'] as const) {
     const registry = ctx.get(name, false) as ToolRegistryLike | undefined
     if (registry === undefined || typeof registry.register !== 'function') continue
     try {
-      for (const def of createWxToolDefinitions(store)) {
+      for (const def of createWxToolDefinitions(store, versionsRoot)) {
         registry.register(def)
       }
       return true

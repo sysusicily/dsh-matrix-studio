@@ -152,6 +152,11 @@ dsh plugin --profile web add "$(pwd)"
 环境要求：DeepSeek Harness `>=0.2.2-rc.5 <0.3.0` · Node.js `^24.22.3 || >=26.13.1` · pnpm `>=11`（锁定 `11.28.5`）。
 
 ```bash
+# 一键编译本插件并拉起本地 DSH Web（先配好 .env 中的 DSH_REPO_DIR）
+cp .env.example .env
+pnpm run start:web   # 编译本插件 + 直接启动本地 DSH Web
+pnpm run dev:web     # 编译本插件 + 重新编译并启动本地 DSH Web
+
 # 验收与测试
 pnpm run accept      # 构建 → check:lib → 工作台文档回归 (test:office)
 pnpm test            # 全量 Vitest（工作台 + 公众号文章/贴图）

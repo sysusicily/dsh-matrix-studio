@@ -24,7 +24,7 @@ export interface DetectPorts {
   wpsMcpConfigured(): Promise<boolean>
   /** The local Office engine this profile selected. Absent means the host kit. */
   officeEngine?(): Promise<OfficeEngine>
-  /** What `wps365-cli auth status` says. Called only when the binary exists. */
+  /** What `kdocs-cli auth status` says. Called only when the binary exists. */
   wpsAuth?(): Promise<'ready' | 'logged-out' | 'no-app'>
   /** True when a Tencent parser secret is saved. The secret itself stays on the host. */
   tencentConfigured?(): Promise<boolean>
@@ -51,7 +51,7 @@ export async function detectTools(ports: DetectPorts, timeoutMs = DETECT_TIMEOUT
     withTimeout(ports.hasOffice(), timeoutMs, false),
     withTimeout(ports.has('lark-cli'), timeoutMs, false),
     withTimeout(ports.tencentConnected?.() ?? Promise.resolve(false), timeoutMs, false),
-    withTimeout(ports.has('wps365-cli'), timeoutMs, false),
+    withTimeout(ports.has('kdocs-cli'), timeoutMs, false),
     withTimeout(ports.wpsMcpConfigured(), timeoutMs, false),
     withTimeout(ports.officeEngine?.() ?? Promise.resolve('host' as const), timeoutMs, 'host' as const),
   ])

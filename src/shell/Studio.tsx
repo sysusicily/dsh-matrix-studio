@@ -39,6 +39,7 @@ import { WxPushModal } from './wx-push-modal.js'
 import { applyObjectiveReplacements, scanWxCompliance } from '../shared/wx-compliance.js'
 import { sanitizeWechatHtml, workToWechatHtml } from '../shared/article.js'
 import { sanitizeTietuPlainText, extractHashtags } from '../shared/tietu.js'
+import { DEFAULT_WX_SKILL_STATE, type WxBuiltinSkillState } from '../shared/wx-skill.js'
 import { wxTypeOf, type TietuSkinId, type WxContentType } from '../shared/work.js'
 
 type Translate = (key: StudioKey, params?: Record<string, unknown>) => string
@@ -83,8 +84,8 @@ const PAGE_GLYPH: Record<PageId, GlyphName> = {
   create: 'create',
   sources: 'plug',
   board: 'board',
-  'wx-article': 'create',
-  'wx-tietu': 'image',
+  'wx-article': 'wx-article',
+  'wx-tietu': 'wx-tietu',
 }
 
 const STATUS_LABEL: Record<WorkStatus, StudioKey> = {
@@ -204,6 +205,10 @@ export function Studio({ t, api, host, width, entries, renderChat }: StudioProps
   const [lastPage, setLastPage] = useState<Partial<Record<ChannelId, PageId>>>(restored.lastPage)
   /** Whether the creation canvas replaces the work table. Never written onto a work. */
   const [canvasOpen, setCanvasOpen] = useState(restored.canvasOpen)
+  /** Whether the left Matrix Studio catalog panel is collapsed into an icon rail. */
+  const [catalogCollapsed, setCatalogCollapsed] = useState(restored.catalogCollapsed === true)
+  const [catalogWidth, setCatalogWidth] = useState<number>(restored.catalogWidth ?? 220)
+  const [catalogResizing, setCatalogResizing] = useState(false)
   const [statusFilter, setStatusFilter] = useState<WorkStatus | undefined>(restored.statusFilter)
   const [works, setWorks] = useState<Work[]>([])
   const [errors, setErrors] = useState<{ id: string; message: string }[]>([])
@@ -224,6 +229,7 @@ export function Studio({ t, api, host, width, entries, renderChat }: StudioProps
   const [wxSettingsOpen, setWxSettingsOpen] = useState(false)
   const [wxSettingsTab, setWxSettingsTab] = useState<WxSettingsTab>('accounts')
   const [wxPushOpen, setWxPushOpen] = useState(false)
+  const [wxSkill, setWxSkill] = useState<WxBuiltinSkillState>(DEFAULT_WX_SKILL_STATE)
   const [accountMenu, setAccountMenu] = useState(false)
   const [addingAccount, setAddingAccount] = useState(false)
   /** Versions of the work currently open in the canvas. Keyed by work id in memory only. */
@@ -320,8 +326,10 @@ export function Studio({ t, api, host, width, entries, renderChat }: StudioProps
       ...(selectedId !== undefined ? { selectedId } : {}),
       ...(statusFilter !== undefined ? { statusFilter } : {}),
       ...(wxAccountId !== undefined ? { wxAccountId } : {}),
+      ...(catalogCollapsed ? { catalogCollapsed: true } : {}),
+      ...(catalogWidth !== 220 ? { catalogWidth } : {}),
     })
-  }, [space, openDomains, openChannels, lastPage, canvasOpen, selectedId, statusFilter, wxAccountId])
+  }, [space, openDomains, openChannels, lastPage, canvasOpen, selectedId, statusFilter, wxAccountId, catalogCollapsed, catalogWidth])
 
   /**
    * Read the official-account roster for one account id. The header effect and
@@ -338,6 +346,22 @@ export function Studio({ t, api, host, width, entries, renderChat }: StudioProps
       if (rosterQuery.current?.pending === pending) rosterQuery.current = undefined
     })
     return pending
+  }
+
+  useEffect(() => {
+    if (channel !== 'wx' || !api.wxSkillState) return undefined
+    let cancel = false
+    void api.wxSkillState().then(state => {
+      if (!cancel) setWxSkill(state)
+    }).catch(() => undefined)
+    return () => { cancel = true }
+  }, [api, channel])
+
+  function toggleWxSkill(enabled: boolean): void {
+    setWxSkill(prev => ({ ...prev, enabled }))
+    if (api.setWxSkillEnabled) {
+      void api.setWxSkillEnabled(enabled).then(setWxSkill).catch(() => undefined)
+    }
   }
 
   useEffect(() => {
@@ -382,6 +406,8 @@ export function Studio({ t, api, host, width, entries, renderChat }: StudioProps
             openDomains={openDomains}
             openChannels={openChannels}
             domainsInOrder={domainsInOrder}
+            collapsed={catalogCollapsed}
+            onToggleCollapse={() => setCatalogCollapsed(v => !v)}
             onDomain={() => undefined}
             onToggleDomain={() => undefined}
             onChannel={() => undefined}
@@ -574,15 +600,19 @@ export function Studio({ t, api, host, width, entries, renderChat }: StudioProps
     const sessionId = api.createSession === undefined
       ? undefined
       : await api.createSession().catch(() => undefined)
+    const cleanTopic = input.topic.trim()
     let created: Work
     if (api.createWxWork) {
       created = await api.createWxWork(mode, input.title, wxAccountId, sessionId, {
         ...(input.themeId ? { themeId: input.themeId } : {}),
         ...(input.skinId ? { skinId: input.skinId } : {}),
-        brief: { topic: input.topic },
+        ...(cleanTopic.length > 0 ? { brief: { topic: cleanTopic } } : {}),
       })
     } else {
       created = await api.createWork('wx', wxAccountId, sessionId)
+    }
+    if (!created.sessionId && api.ensureSession) {
+      created = await api.ensureSession(created.id).catch(() => created)
     }
     setWorks(current => [created, ...current])
     setSelectedId(created.id)
@@ -931,6 +961,10 @@ export function Studio({ t, api, host, width, entries, renderChat }: StudioProps
           openDomains={openDomains}
           openChannels={openChannels}
           domainsInOrder={domainsInOrder}
+          collapsed={catalogCollapsed}
+          width={layout === 'split' ? catalogWidth : undefined}
+          resizing={catalogResizing}
+          onToggleCollapse={() => setCatalogCollapsed(v => !v)}
           onDomain={(domain, id) => navigate(() => chooseDomain(domain, id))}
           onToggleDomain={toggleDomain}
           onChannel={next => navigate(() => openChannelOf(next))}
@@ -938,6 +972,50 @@ export function Studio({ t, api, host, width, entries, renderChat }: StudioProps
           onStage={(next, stage) => navigate(() => openStage(next, stage))}
           onPage={(next, page) => navigate(() => openPage(next, page))}
         />
+        {layout === 'split' && !catalogCollapsed ? (
+          <div
+            className="dsh-matrix-studio-catalog-resizer"
+            role="separator"
+            tabIndex={0}
+            aria-orientation="vertical"
+            aria-label={t('catalog')}
+            aria-valuenow={catalogWidth}
+            aria-valuemin={176}
+            aria-valuemax={360}
+            data-action="resize-catalog"
+            data-resizing={catalogResizing ? 'true' : undefined}
+            title="拖动调整导航栏宽度（双击恢复默认）"
+            onDoubleClick={() => setCatalogWidth(220)}
+            onKeyDown={event => {
+              if (event.key === 'ArrowLeft') {
+                event.preventDefault()
+                setCatalogWidth(w => Math.max(176, w - 12))
+              } else if (event.key === 'ArrowRight') {
+                event.preventDefault()
+                setCatalogWidth(w => Math.min(360, w + 12))
+              }
+            }}
+            onPointerDown={event => {
+              event.preventDefault()
+              const startX = event.clientX
+              const startW = catalogWidth
+              setCatalogResizing(true)
+              const onMove = (moveEvent: PointerEvent) => {
+                const next = Math.max(176, Math.min(360, Math.round(startW + (moveEvent.clientX - startX))))
+                setCatalogWidth(next)
+              }
+              const onUp = () => {
+                setCatalogResizing(false)
+                window.removeEventListener('pointermove', onMove)
+                window.removeEventListener('pointerup', onUp)
+                window.removeEventListener('pointercancel', onUp)
+              }
+              window.addEventListener('pointermove', onMove)
+              window.addEventListener('pointerup', onUp)
+              window.addEventListener('pointercancel', onUp)
+            }}
+          />
+        ) : null}
         <div className="dsh-matrix-studio-desk">
           {(channel === 'doc' && canvas) || channel === 'wx' || channel === 'xhs' ? null : <WorkspaceHeader
             t={t}
@@ -985,7 +1063,17 @@ export function Studio({ t, api, host, width, entries, renderChat }: StudioProps
                       {(wxAccounts?.find(a => a.id === wxAccountId)?.label ?? '未').slice(0, 1)}
                     </span>
                     <span>{wxAccounts?.find(a => a.id === wxAccountId)?.label ?? '未绑定公众号'}</span>
-                    <span className="dsh-wx-dot" data-state={wxAccountOutcome?.loggedIn ? 'ok' : 'warn'} />
+                    <span
+                      className="dsh-wx-dot"
+                      data-state={wxAccountOutcome?.loggedIn ? 'ok' : 'warn'}
+                      title={wxAccountOutcome?.loggedIn
+                        ? '已连通微信草稿箱'
+                        : wxAccountOutcome?.reason === 'whitelist'
+                          ? `已绑定凭据，当前 IP${wxAccountOutcome.detail ? `（${wxAccountOutcome.detail}）` : ''}未加入公众号白名单`
+                          : wxAccountOutcome?.appIdMask || wxAccounts?.find(a => a.id === wxAccountId)?.appIdMask
+                            ? '已绑定凭据，暂未连通微信草稿箱（点击公众号设置查看原因）'
+                            : '未绑定公众号凭据'}
+                    />
                     <span style={{ fontSize: 10, color: '#586d68' }}>▾</span>
                   </button>
                   {accountMenu ? (
@@ -1128,6 +1216,8 @@ export function Studio({ t, api, host, width, entries, renderChat }: StudioProps
                   zh={t('channelDoc') === '写文档'}
                   account={wxAccounts?.find(a => a.id === wxAccountId)}
                   accountOutcome={wxAccountOutcome}
+                  skillState={wxSkill}
+                  onToggleSkill={toggleWxSkill}
                   beforeLeave={beforeLeaveDoc}
                   {...(renderChat === undefined ? {} : { renderChat })}
                   onWorkChange={replaceWork}
@@ -1141,6 +1231,8 @@ export function Studio({ t, api, host, width, entries, renderChat }: StudioProps
                   zh={t('channelDoc') === '写文档'}
                   account={wxAccounts?.find(a => a.id === wxAccountId)}
                   accountOutcome={wxAccountOutcome}
+                  skillState={wxSkill}
+                  onToggleSkill={toggleWxSkill}
                   beforeLeave={beforeLeaveDoc}
                   {...(renderChat === undefined ? {} : { renderChat })}
                   onWorkChange={replaceWork}
@@ -1157,6 +1249,8 @@ export function Studio({ t, api, host, width, entries, renderChat }: StudioProps
                 account={wxAccounts?.find(a => a.id === wxAccountId)}
                 accounts={wxAccounts}
                 accountOutcome={wxAccountOutcome}
+                skillState={wxSkill}
+                onToggleSkill={toggleWxSkill}
                 toolCache={toolCache}
                 onClose={() => setWxSettingsOpen(false)}
                 onRoster={applyRoster}
@@ -1177,6 +1271,7 @@ export function Studio({ t, api, host, width, entries, renderChat }: StudioProps
                     setWxSettingsTab('accounts')
                     setWxSettingsOpen(true)
                   }}
+                  onRoster={applyRoster}
                   onQuickFixCompliance={() => { void quickFixSelectedCompliance() }}
                 />
               ) : null}
@@ -1260,14 +1355,32 @@ function statusCounts(works: readonly Work[]): Record<WorkStatus, number> {
   return counts
 }
 
+function CatalogToggleIcon({ collapsed }: { collapsed: boolean }): ReactNode {
+  return (
+    <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <rect x="1.75" y="2.25" width="12.5" height="11.5" rx="2.5" stroke="currentColor" strokeWidth="1.3" />
+      <line x1="6" y1="2.5" x2="6" y2="13.5" stroke="currentColor" strokeWidth="1.3" />
+      {collapsed ? (
+        <path d="M8.75 6.25L10.75 8L8.75 9.75" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
+      ) : (
+        <path d="M10.75 6.25L8.75 8L10.75 9.75" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
+      )}
+    </svg>
+  )
+}
+
 function Catalog({
-  t, space, openDomains, openChannels, domainsInOrder, onDomain, onToggleDomain, onChannel, onToggleChannel, onStage, onPage,
+  t, space, openDomains, openChannels, domainsInOrder, collapsed, width, resizing, onToggleCollapse, onDomain, onToggleDomain, onChannel, onToggleChannel, onStage, onPage,
 }: {
   t: Translate
   space: Space
   openDomains: readonly DomainId[]
   openChannels: readonly ChannelId[]
   domainsInOrder: readonly Domain[]
+  collapsed: boolean
+  width?: number | undefined
+  resizing?: boolean | undefined
+  onToggleCollapse: () => void
   onDomain: (next: Domain | undefined, id: DomainId) => void
   onToggleDomain: (id: DomainId) => void
   onChannel: (channel: ChannelId) => void
@@ -1275,12 +1388,128 @@ function Catalog({
   onStage: (domain: DomainId, stage: string) => void
   onPage: (channel: ChannelId, page: PageId) => void
 }): ReactNode {
+  const [railTip, setRailTip] = useState<{ text: string; top: number; left: number } | undefined>(undefined)
+  useEffect(() => {
+    if (!collapsed) setRailTip(undefined)
+  }, [collapsed])
+
+  const showTip = (el: HTMLElement, text: string) => {
+    const rect = el.getBoundingClientRect()
+    setRailTip({
+      text,
+      top: Math.round(rect.top + rect.height / 2),
+      left: Math.round(rect.right + 10),
+    })
+  }
+  const hideTip = () => setRailTip(undefined)
+
+  const toggleLabel = collapsed ? `${t('expand')}${t('catalog')}` : `${t('collapse')}${t('catalog')}`
+  const railEntries = collapsed
+    ? domainsInOrder.flatMap(item => {
+      if (!item.enabled) {
+        return [{
+          key: `d:${item.id}`,
+          domainId: item.id,
+          label: t(DOMAIN_LABEL[item.id]),
+          glyph: DOMAIN_GLYPH[item.id],
+          active: space.domain === item.id,
+          onClick: () => { onDomain(item, item.id) },
+        }]
+      }
+      return item.channels.flatMap(ch => {
+        if (isPlaceholderChannel(ch)) {
+          return [{
+            key: `c:${ch}`,
+            domainId: item.id,
+            label: t(CHANNEL_LABEL[ch]),
+            glyph: CHANNEL_GLYPH[ch],
+            active: space.channel === ch,
+            onClick: () => { onChannel(ch) },
+          }]
+        }
+        return pagesFor(ch).map(pg => ({
+          key: `p:${ch}:${pg}`,
+          domainId: item.id,
+          label: pagesSitOnDomain(item)
+            ? `${t(DOMAIN_LABEL[item.id])} · ${t(PAGE_LABEL[pg])}`
+            : `${t(CHANNEL_LABEL[ch])} · ${t(PAGE_LABEL[pg])}`,
+          glyph: ch === 'doc' && pg === 'create' ? 'file' : PAGE_GLYPH[pg],
+          active: space.channel === ch && space.page === pg,
+          onClick: () => { onPage(ch, pg) },
+        }))
+      })
+    })
+    : []
+
   return (
-    <nav className="dsh-matrix-studio-catalog" aria-label={t('catalog')} data-catalog="tree">
-      <span className="dsh-matrix-studio-brand">
-        <span className="dsh-matrix-studio-logo" aria-hidden="true"><StudioIcon size={15} /></span>
-        {t('panel')}
-      </span>
+    <nav
+      className="dsh-matrix-studio-catalog"
+      aria-label={t('catalog')}
+      data-catalog="tree"
+      data-catalog-collapsed={collapsed ? 'true' : 'false'}
+      data-resizing={resizing ? 'true' : undefined}
+      style={!collapsed && width !== undefined ? { flexBasis: `${width}px`, width: `${width}px` } : undefined}
+    >
+      <div className="dsh-matrix-studio-brand">
+        {!collapsed ? (
+          <span className="dsh-matrix-studio-brand-title">
+            <span className="dsh-matrix-studio-logo" aria-hidden="true"><StudioIcon size={15} /></span>
+            <span>{t('panel')}</span>
+          </span>
+        ) : null}
+        <button
+          type="button"
+          className="dsh-matrix-studio-catalog-toggle"
+          data-action="toggle-catalog"
+          aria-expanded={!collapsed}
+          aria-label={toggleLabel}
+          title={collapsed ? undefined : toggleLabel}
+          onMouseEnter={e => { if (collapsed) showTip(e.currentTarget, toggleLabel) }}
+          onMouseLeave={hideTip}
+          onFocus={e => { if (collapsed) showTip(e.currentTarget, toggleLabel) }}
+          onBlur={hideTip}
+          onClick={() => { hideTip(); onToggleCollapse() }}
+        >
+          <CatalogToggleIcon collapsed={collapsed} />
+        </button>
+      </div>
+      {collapsed ? (
+        <div className="dsh-matrix-studio-rail" role="navigation" aria-label={t('catalog')}>
+          {railEntries.map((entry, idx) => {
+            const prev = idx > 0 ? railEntries[idx - 1] : undefined
+            const showDivider = prev !== undefined && prev.domainId !== entry.domainId
+            return (
+              <div key={entry.key} className="dsh-matrix-studio-rail-item">
+                {showDivider ? <span className="dsh-matrix-studio-rail-sep" aria-hidden="true" /> : null}
+                <button
+                  type="button"
+                  className="dsh-matrix-studio-rail-btn"
+                  data-rail-glyph={entry.glyph}
+                  aria-current={entry.active ? 'true' : undefined}
+                  aria-label={entry.label}
+                  onMouseEnter={e => showTip(e.currentTarget, entry.label)}
+                  onMouseLeave={hideTip}
+                  onFocus={e => showTip(e.currentTarget, entry.label)}
+                  onBlur={hideTip}
+                  onClick={() => { hideTip(); entry.onClick() }}
+                >
+                  <Glyph name={entry.glyph} size={18} />
+                </button>
+              </div>
+            )
+          })}
+          {railTip ? (
+            <div
+              className="dsh-matrix-studio-rail-tip"
+              role="tooltip"
+              data-rail-tooltip=""
+              style={{ top: railTip.top, left: railTip.left }}
+            >
+              {railTip.text}
+            </div>
+          ) : null}
+        </div>
+      ) : (
       <ul className="dsh-matrix-studio-tree" role="tree" aria-label={t('catalog')}>
         {domainsInOrder.map(item => {
           const open = openDomains.includes(item.id)
@@ -1412,6 +1641,7 @@ function Catalog({
           )
         })}
       </ul>
+      )}
     </nav>
   )
 }

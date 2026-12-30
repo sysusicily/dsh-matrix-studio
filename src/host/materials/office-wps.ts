@@ -40,6 +40,14 @@ export function classifyWpsAuth(stdout: string, stderr: string, code: number | n
   const text = `${stdout}\n${stderr}`
   const parsed = parseJson(stdout)
   if (parsed !== undefined) {
+    // kdocs-cli auth status JSON: { "authenticated": true, "token_valid"?: true }
+    const authenticated = readPath(parsed, ['authenticated'])
+    if (authenticated === true) {
+      const tokenValid = readPath(parsed, ['token_valid'])
+      return tokenValid === false ? 'logged-out' : 'ready'
+    }
+    if (authenticated === false) return 'logged-out'
+    // Legacy wps365-cli JSON: { "delegated": { "available": true }, "configured": true }
     const available = readPath(parsed, ['delegated', 'available'])
     if (available === true) return 'ready'
     const configured = readPath(parsed, ['configured']) ?? readPath(parsed, ['app', 'configured'])
@@ -47,7 +55,7 @@ export function classifyWpsAuth(stdout: string, stderr: string, code: number | n
     if (available === false) return 'logged-out'
   }
   if (/not configured|no client|client id is empty|run config init|unbind/i.test(text)) return 'no-app'
-  if (code === 0 && /logged in|login successful|"available"\s*:\s*true/i.test(text)) return 'ready'
+  if (code === 0 && /logged in|login successful|"available"\s*:\s*true|"authenticated"\s*:\s*true/i.test(text)) return 'ready'
   return 'logged-out'
 }
 

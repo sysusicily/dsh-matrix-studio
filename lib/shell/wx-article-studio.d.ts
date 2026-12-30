@@ -7,6 +7,7 @@
  * - Live Advertising Law & editorial compliance scanner + one-click objective replacement
  */
 import { type MutableRefObject, type ReactNode } from 'react';
+import { type WxBuiltinSkillState } from '../shared/wx-skill.js';
 import type { AdapterOutcome, WxAccountSummary } from '../shared/adapter.js';
 import type { Work } from '../shared/work.js';
 import type { StudioApi } from './api.js';
@@ -16,6 +17,8 @@ export interface WxArticleStudioProps {
     zh: boolean;
     account: WxAccountSummary | undefined;
     accountOutcome: AdapterOutcome | undefined;
+    skillState?: WxBuiltinSkillState;
+    onToggleSkill?: (enabled: boolean) => void;
     renderChat?: (owner: {
         workId: string;
         sessionId: string;
@@ -26,5 +29,6 @@ export interface WxArticleStudioProps {
     onConvertToTietu: () => void;
     onOpenPush: () => void;
 }
-export declare function WxArticleStudio({ api, work, zh, account, accountOutcome, renderChat, beforeLeave, onWorkChange, onConvertToTietu, onOpenPush, }: WxArticleStudioProps): ReactNode;
+export type ArticleReadingMode = 'web' | 'mobile';
+export declare function WxArticleStudio({ api, work, zh, account, accountOutcome, skillState, onToggleSkill, renderChat, beforeLeave, onWorkChange, onConvertToTietu, onOpenPush, }: WxArticleStudioProps): ReactNode;
 //# sourceMappingURL=wx-article-studio.d.ts.map

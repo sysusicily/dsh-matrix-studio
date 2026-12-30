@@ -19,4 +19,6 @@ export declare function explainWechatError(errcode: number, errmsg: string): {
 };
 export declare function probeDraftAccess(http: WxHttp, credentials: WxCredentials): Promise<ProbeResult>;
 export declare function fetchToken(http: WxHttp, credentials: WxCredentials): Promise<ProbeResult>;
+/** Extract the caller's outbound IP reported by WeChat 40164/61004 whitelist errors, if present. */
+export declare function extractWhitelistIp(errmsg: string): string | undefined;
 //# sourceMappingURL=probe.d.ts.map

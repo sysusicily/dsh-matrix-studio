@@ -9,13 +9,14 @@
 
 import {
   articleTemplateFor,
-  extractDigestFromHtml,
   sanitizeWechatHtml,
   serializeArticle,
+  sliceChars,
   type ArticleTheme,
   type ArticleWarning,
 } from '../../../../shared/article.js'
 import { sanitizeTietuPlainText, TIETU_LIMITS, validateTietu } from '../../../../shared/tietu.js'
+import { generateArticleDigest, WX_DIGEST_API_MAX, WX_DIGEST_EDITOR_MAX } from '../../../../shared/wx-cover.js'
 import { isWechatImage } from '../../../../shared/style-fingerprint.js'
 import { createBlock, type Block, type TietuSpec, type Work } from '../../../../shared/work.js'
 import { parseJson, type WxHttp } from './http.js'
@@ -47,6 +48,10 @@ export interface DraftOptions {
   fansOnlyComment: boolean
   /** A summary typed at the gate. Overrides the serializer's digest when present. */
   digest?: string
+  /** Normalized `X1_Y1_X2_Y2` crop string for 2.35:1 headline banner. */
+  picCrop235_1?: string
+  /** Normalized `X1_Y1_X2_Y2` crop string for 1:1 square share card. */
+  picCrop1_1?: string
 }
 
 export interface InlineImage {
@@ -90,8 +95,10 @@ export function articleFields(
     const warnings: ArticleWarning[] = []
     if ([...title].length > 64) warnings.push('title-too-long')
     const rawDigest = (digestOverride ?? work.articleDigest ?? '').trim()
-    if (rawDigest.length > 0 && [...rawDigest].length > 120) warnings.push('digest-truncated')
-    const digest = extractDigestFromHtml(html, rawDigest)
+    if (rawDigest.length > 0 && [...rawDigest].length > WX_DIGEST_EDITOR_MAX) warnings.push('digest-truncated')
+    const digest = rawDigest.length > 0
+      ? sliceChars(rawDigest, WX_DIGEST_API_MAX)
+      : generateArticleDigest(title, html, WX_DIGEST_API_MAX)
     return { title, digest, content: html, warnings }
   }
   const tpl = work.articleThemeId ? articleTemplateFor(work.articleThemeId).theme : undefined
@@ -215,14 +222,21 @@ function buildNewsArticlePayload(
   options: DraftOptions,
 ): Record<string, unknown> {
   const openComment = options.openComment
+  const chosenDigest = (options.digest ?? '').trim().length > 0
+    ? sliceChars((options.digest ?? '').trim(), WX_DIGEST_API_MAX)
+    : sliceChars(fields.digest, WX_DIGEST_API_MAX)
+  const crop235 = (options.picCrop235_1 ?? '').trim()
+  const crop11 = (options.picCrop1_1 ?? '').trim()
   return {
     article_type: 'news',
     title: fields.title,
     ...(options.author.length > 0 ? { author: options.author } : {}),
-    digest: (options.digest ?? '').trim().length > 0 ? (options.digest ?? '').trim().slice(0, 120) : fields.digest,
+    digest: chosenDigest,
     content: fields.content,
     content_source_url: options.contentSourceUrl,
     thumb_media_id: thumbMediaId,
+    ...(crop235.length > 0 ? { pic_crop_235_1: crop235 } : {}),
+    ...(crop11.length > 0 ? { pic_crop_1_1: crop11 } : {}),
     need_open_comment: openComment ? 1 : 0,
     only_fans_can_comment: openComment && options.fansOnlyComment ? 1 : 0,
   }

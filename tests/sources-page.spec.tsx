@@ -323,4 +323,49 @@ describe('sources page', () => {
     expect(view.host.textContent).not.toContain('secret-value')
     expect(view.host.textContent).toContain(translate('officeTencentSaved'))
   })
+
+  it('shows only a single AI guided install button per unready tool when host AI guide is available', async () => {
+    const prompts: string[] = []
+    let afterGuideCalled = 0
+    const base = api(report([
+      tool('feishu', 'ready'),
+      tool('tencent-docs', 'not-installed'),
+      tool('wps', 'not-installed'),
+      tool('office', 'ready'),
+    ]))
+    const view = mount(
+      <SourcesPage
+        t={translate}
+        api={{
+          ...base,
+          openGuideChat: async (prompt) => {
+            prompts.push(prompt)
+            return true
+          },
+        }}
+        onAfterGuide={() => { afterGuideCalled += 1 }}
+      />,
+    )
+    roots.push(view.root)
+    await flush()
+
+    // No duplicate top "AI setup all" button
+    expect(view.host.querySelector('[data-action="ai-guide-all"]')).toBeNull()
+
+    // WPS shows ONLY the single AI guided install button (no extra CLI / MCP buttons)
+    const wpsRow = row(view.host, 'wps')!
+    expect(wpsRow.querySelectorAll('button').length).toBe(1)
+    expect(wpsRow.querySelector('[data-action="ai-guide-install"]')).not.toBeNull()
+    expect(wpsRow.querySelector('[data-action="install-wps-cli"]')).toBeNull()
+    expect(wpsRow.querySelector('[data-action="use-wps-mcp"]')).toBeNull()
+
+    // Clicking Tencent Docs AI guide sends a clear install prompt
+    const tencentBtn = row(view.host, 'tencent-docs')?.querySelector('[data-action="ai-guide-install"]') as HTMLButtonElement
+    expect(tencentBtn).not.toBeNull()
+    await act(async () => { tencentBtn.click() })
+    await flush()
+    expect(prompts.length).toBe(1)
+    expect(prompts[0]).toContain('腾讯文档')
+    expect(afterGuideCalled).toBe(1)
+  })
 })

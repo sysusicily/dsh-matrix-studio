@@ -23,6 +23,8 @@ export type GlyphName =
   | 'chevron'
   | 'image'
   | 'sparkles'
+  | 'wx-article'
+  | 'wx-tietu'
 
 /** Filled domain marks. Lower layers use the same hue at a lower opacity. */
 const FILLED: Partial<Record<GlyphName, ReactNode>> = {
@@ -60,8 +62,9 @@ const FILLED: Partial<Record<GlyphName, ReactNode>> = {
 const PATH: Record<Exclude<GlyphName, 'media' | 'commerce' | 'office' | 'stock'>, ReactNode> = {
   xhs: (
     <>
-      <path d="M6 4.5h9.5A2.5 2.5 0 0 1 18 7v12.5H8.5A2.5 2.5 0 0 0 6 22V4.5z" />
-      <path d="M6 19.5A2.5 2.5 0 0 1 8.5 17H18" />
+      <path d="M5.5 4.2h10.5A2.5 2.5 0 0 1 18.5 6.7v12.8H8A2.5 2.5 0 0 0 5.5 22V4.2Z" />
+      <path d="M5.5 19.5A2.5 2.5 0 0 1 8 17h10.5" />
+      <path d="M12 13.1c-.85-.75-2.1-1.7-2.1-2.8a1.3 1.3 0 0 1 2.1-.95 1.3 1.3 0 0 1 2.1.95c0 1.1-1.25 2.05-2.1 2.8Z" />
     </>
   ),
   wx: (
@@ -171,6 +174,22 @@ const PATH: Record<Exclude<GlyphName, 'media' | 'commerce' | 'office' | 'stock'>
     <>
       <path d="M12 3.5 13.7 8.3 18.5 10l-4.8 1.7L12 16.5l-1.7-4.8L5.5 10l4.8-1.7L12 3.5Z" />
       <path d="M18.5 15.5 19.3 17.7 21.5 18.5l-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8.8-2.2Z" />
+    </>
+  ),
+  'wx-article': (
+    <>
+      <rect x="4" y="3.5" width="16" height="17" rx="2.5" />
+      <rect x="7.5" y="6.8" width="9" height="4.2" rx="1" />
+      <path d="M7.5 14.3h9" />
+      <path d="M7.5 17.3h5.8" />
+    </>
+  ),
+  'wx-tietu': (
+    <>
+      <rect x="4" y="4.5" width="12.5" height="15" rx="2.2" />
+      <circle cx="8.2" cy="9.2" r="1.2" />
+      <path d="m5.5 16.5 3.1-3.1a1 1 0 0 1 1.4 0l1.6 1.6 1.4-1.3a1 1 0 0 1 1.4 0l2 1.9" />
+      <path d="M16.5 7.5h1.5A2 2 0 0 1 20 9.5v8a2 2 0 0 1-2 2h-1.5" />
     </>
   ),
 }

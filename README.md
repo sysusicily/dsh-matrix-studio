@@ -147,6 +147,11 @@ See the [open issues](https://github.com/sysusicily/dsh-matrix-studio/issues) fo
 Requirements: DeepSeek Harness `>=0.2.2-rc.5 <0.3.0` · Node.js `^24.22.3 || >=26.13.1` · pnpm `>=11` (pinned `11.28.5`).
 
 ```bash
+# One-command dev loop (copy .env.example to .env and set DSH_REPO_DIR first)
+cp .env.example .env
+pnpm run start:web   # Build this plugin + launch local DSH Web directly
+pnpm run dev:web     # Build this plugin + rebuild & launch local DSH Web
+
 # Acceptance & testing
 pnpm run accept      # Build -> check:lib -> test:office (HTML/Word/PPT regression)
 pnpm test            # Full Vitest suite (Workbench + WeChat Articles & Image-Posts)

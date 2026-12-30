@@ -243,6 +243,11 @@ export declare const zh: {
     readonly toolInstallCli: '安装命令行工具';
     readonly toolUseMcp: '改用 MCP 令牌';
     readonly toolOpenPluginsManual: '宿主没有提供跳转入口，请自己打开插件页处理。';
+    readonly toolAiGuideInstall: 'AI 引导安装';
+    readonly toolAiGuideAuth: 'AI 引导授权';
+    readonly toolAiGuideAll: 'AI 一键引导配置';
+    readonly toolAiGuiding: '正在跳转对话…';
+    readonly toolAiGuideFailed: '暂无法自动跳转到对话框，请切换到主对话后让助手引导安装。';
     readonly officeEngineLabel: '解析方式';
     readonly officeEngineHost: '本机引擎';
     readonly officeEngineWps: '金山命令行';

@@ -20,6 +20,7 @@ export interface LinkResolution {
   unsupported?: true
 }
 import type { Evidence, BriefInput, Patch, Work, WorkList } from '../shared/work.js'
+import type { WxBuiltinSkillState } from '../shared/wx-skill.js'
 
 function strictCodec(typeSymbol: string, parse: (value: unknown) => unknown): TypertRemoteContribution['descriptors'][number]['result'] {
   return {
@@ -130,11 +131,17 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
     'studio/createWxWork'(wxType: string, title: string, accountId: string, sessionId: string, optionsJson: string, signal?: AbortSignal): Promise<RemoteResult<Work>>
     'studio/saveWxArticle'(workId: string, patchJson: string, signal?: AbortSignal): Promise<RemoteResult<Work>>
     'studio/saveWxCover'(workId: string, filename: string, mime: string, base64: string, signal?: AbortSignal): Promise<RemoteResult<Work>>
+    'studio/generateWxCover'(workId: string, subtitle: string, signal?: AbortSignal): Promise<RemoteResult<Work>>
     'studio/saveWxTietu'(workId: string, tietuJson: string, signal?: AbortSignal): Promise<RemoteResult<Work>>
     'studio/renderTietuCards'(workId: string, cardIdsJson: string, signal?: AbortSignal): Promise<RemoteResult<Work>>
     'studio/importTietuImage'(workId: string, filename: string, mime: string, base64: string, signal?: AbortSignal): Promise<RemoteResult<Work>>
     'studio/readWxAsset'(workId: string, assetPath: string, signal?: AbortSignal): Promise<RemoteResult<string>>
     'studio/convertWxWork'(workId: string, targetType: string, sessionId: string, signal?: AbortSignal): Promise<RemoteResult<Work>>
+    'studio/readWxWork'(workId: string, signal?: AbortSignal): Promise<RemoteResult<Work>>
+    'studio/wxSkillState'(signal?: AbortSignal): Promise<RemoteResult<WxBuiltinSkillState>>
+    'studio/setWxSkillEnabled'(enabled: boolean, signal?: AbortSignal): Promise<RemoteResult<WxBuiltinSkillState>>
+    'studio/prepareWxQuotes'(workId: string, sessionId: string, quotesJson: string, signal?: AbortSignal): Promise<RemoteResult<{ hostInjected: boolean }>>
+    'studio/clearWxQuotes'(workId: string, signal?: AbortSignal): Promise<RemoteResult<boolean>>
   }
 
   interface TypertRemoteNamespaceMap {
@@ -1013,6 +1020,18 @@ export const studioRemote: TypertRemoteContribution = {
     cancellation: { parameter: 'signal' },
     result: identity('dsh-matrix-studio#Work'),
   }, {
+    id: 'dsh-matrix-studio#studio/generateWxCover',
+    service: 'studio',
+    namespace: 'studio',
+    method: 'generateWxCover',
+    invocation: { kind: 'direct' },
+    parameters: [
+      { name: 'workId', wire: 'workId', source: 'json', codec: stringCodec },
+      { name: 'subtitle', wire: 'subtitle', source: 'json', codec: stringCodec },
+    ],
+    cancellation: { parameter: 'signal' },
+    result: identity('dsh-matrix-studio#Work'),
+  }, {
     id: 'dsh-matrix-studio#studio/saveWxTietu',
     service: 'studio',
     namespace: 'studio',
@@ -1075,5 +1094,60 @@ export const studioRemote: TypertRemoteContribution = {
     ],
     cancellation: { parameter: 'signal' },
     result: identity('dsh-matrix-studio#Work'),
+  }, {
+    id: 'dsh-matrix-studio#studio/readWxWork',
+    service: 'studio',
+    namespace: 'studio',
+    method: 'readWxWork',
+    invocation: { kind: 'direct' },
+    parameters: [
+      { name: 'workId', wire: 'workId', source: 'json', codec: stringCodec },
+    ],
+    cancellation: { parameter: 'signal' },
+    result: identity('dsh-matrix-studio#Work'),
+  }, {
+    id: 'dsh-matrix-studio#studio/wxSkillState',
+    service: 'studio',
+    namespace: 'studio',
+    method: 'wxSkillState',
+    invocation: { kind: 'direct' },
+    parameters: [],
+    cancellation: { parameter: 'signal' },
+    result: identity('dsh-matrix-studio#WxBuiltinSkillState'),
+  }, {
+    id: 'dsh-matrix-studio#studio/setWxSkillEnabled',
+    service: 'studio',
+    namespace: 'studio',
+    method: 'setWxSkillEnabled',
+    invocation: { kind: 'direct' },
+    parameters: [
+      { name: 'enabled', wire: 'enabled', source: 'json', codec: identity('boolean') },
+    ],
+    cancellation: { parameter: 'signal' },
+    result: identity('dsh-matrix-studio#WxBuiltinSkillState'),
+  }, {
+    id: 'dsh-matrix-studio#studio/prepareWxQuotes',
+    service: 'studio',
+    namespace: 'studio',
+    method: 'prepareWxQuotes',
+    invocation: { kind: 'direct' },
+    parameters: [
+      { name: 'workId', wire: 'workId', source: 'json', codec: stringCodec },
+      { name: 'sessionId', wire: 'sessionId', source: 'json', codec: stringCodec },
+      { name: 'quotesJson', wire: 'quotesJson', source: 'json', codec: stringCodec },
+    ],
+    cancellation: { parameter: 'signal' },
+    result: identity('dsh-matrix-studio#PrepareWxQuotesResult'),
+  }, {
+    id: 'dsh-matrix-studio#studio/clearWxQuotes',
+    service: 'studio',
+    namespace: 'studio',
+    method: 'clearWxQuotes',
+    invocation: { kind: 'direct' },
+    parameters: [
+      { name: 'workId', wire: 'workId', source: 'json', codec: stringCodec },
+    ],
+    cancellation: { parameter: 'signal' },
+    result: identity('boolean'),
   }],
 }

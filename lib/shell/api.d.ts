@@ -8,6 +8,8 @@ import type { MaterialOutcome, MaterialRequest, MaterialSnapshot } from '../shar
 import type { ToolStatusReport } from '../shared/tool-status.js';
 import type { OfficeEngine, OfficeSettings, TencentParserInput, WpsAuthView } from '../shared/office.js';
 import type { Evidence, BriefInput, Patch, TietuSpec, Work, WorkList, WxContentType, WxCoverCrop } from '../shared/work.js';
+import type { WxBuiltinSkillState } from '../shared/wx-skill.js';
+import type { WxQuoteItem } from '../shared/wx-quote.js';
 import type { StyleCertificate, StyleProbeResult } from '../shared/style-certificate.js';
 export interface StudioApi {
     rebindDocSession(workId: string, oldId: string, newId: string): Promise<Work>;
@@ -171,6 +173,11 @@ export interface StudioApi {
      * Sources page explains the install step without a button that goes nowhere.
      */
     openPlugins?: ((packageName?: string) => void) | undefined;
+    /**
+     * Jump to the host's main conversation dialog and send an installation/setup
+     * prompt to the Agent so it guides the user step-by-step.
+     */
+    openGuideChat?: ((prompt: string) => Promise<boolean>) | undefined;
     /** Replace the title. Block text, revision, status, and evidence stay as stored. */
     renameWork(workId: string, title: string): Promise<Work>;
     deleteWork(workId: string): Promise<void>;
@@ -201,10 +208,20 @@ export interface StudioApi {
         coverCrop?: WxCoverCrop;
     }): Promise<Work>;
     saveWxCover?(workId: string, filename: string, mime: string, base64: string): Promise<Work>;
+    generateWxCover?(workId: string, subtitle?: string): Promise<Work>;
     saveWxTietu?(workId: string, tietu: TietuSpec): Promise<Work>;
     renderTietuCards?(workId: string, cardIds?: string[]): Promise<Work>;
     importTietuImage?(workId: string, filename: string, mime: string, base64: string): Promise<Work>;
     readWxAsset?(workId: string, assetPath: string): Promise<string>;
     convertWxWork?(workId: string, targetType: WxContentType, sessionId?: string): Promise<Work>;
+    readWxWork?(workId: string): Promise<Work>;
+    wxSkillState?(): Promise<WxBuiltinSkillState>;
+    setWxSkillEnabled?(enabled: boolean): Promise<WxBuiltinSkillState>;
+    /** Stage quoted blocks/tables/text/images on the host so the next WeChat turn injects them silently. */
+    prepareWxQuotes?(workId: string, sessionId: string, quotes: readonly WxQuoteItem[]): Promise<{
+        hostInjected: boolean;
+    }>;
+    /** Clear any staged WeChat quotes on the host for a work. */
+    clearWxQuotes?(workId: string): Promise<boolean>;
 }
 //# sourceMappingURL=api.d.ts.map

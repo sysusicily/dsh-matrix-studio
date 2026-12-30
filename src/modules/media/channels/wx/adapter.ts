@@ -9,6 +9,7 @@ import { compareHtml } from '../../../../shared/style-fingerprint.js'
 import { DEFAULT_ARTICLE_THEME, sanitizeWechatHtml, type ArticleTheme } from '../../../../shared/article.js'
 import { isWechatImage } from '../../../../shared/style-fingerprint.js'
 import { validateTietu } from '../../../../shared/tietu.js'
+import { computeCoverCrops, WX_COVER_HEIGHT, WX_COVER_WIDTH } from '../../../../shared/wx-cover.js'
 import { withFidelity, withMediaCache, wxTypeOf, type Work, type WxMediaCacheEntry } from '../../../../shared/work.js'
 import { cacheFrom, collectBoard } from './board.js'
 import {
@@ -104,8 +105,17 @@ export interface WxDeps {
   inlineImages?: (work: Work) => Promise<InlineImage[]>
   /** Bytes of every image in a Tietu (`newspic`) work, ordered by card order. */
   tietuImages?: (work: Work) => Promise<Array<{ cardId: string; filename: string; mime: 'image/png' | 'image/jpeg'; bytes: Uint8Array; sha256: string }>>
-  /** Stored cover bytes on disk (when the user previously saved a cover asset on the work). */
-  savedCover?: (work: Work) => Promise<{ filename: string; mime: 'image/png' | 'image/jpeg'; bytes: Uint8Array; sha256: string } | undefined>
+  /** Stored (or auto-generated) cover bytes on disk with normalized 2.35:1 & 1:1 crop coords. */
+  savedCover?: (work: Work) => Promise<{
+    filename: string
+    mime: 'image/png' | 'image/jpeg'
+    bytes: Uint8Array
+    sha256: string
+    assetPath?: string
+    dataUrl?: string
+    ratio235?: string
+    ratio11?: string
+  } | undefined>
   /** Resolve a non-WeChat local `<img src>` inside `work.articleHtml` into uploadable bytes. */
   resolveHtmlImage?: (work: Work, src: string) => Promise<{ filename: string; mime: 'image/png' | 'image/jpeg'; bytes: Uint8Array } | undefined>
   /**
@@ -370,6 +380,9 @@ async function deliverDraft(deps: WxDeps, http: WxHttp, payload: string): Promis
     forceNew?: unknown
     /** Override accountId when pushing a work created offline without an accountId yet. */
     accountId?: unknown
+    /** Optional explicit normalized crop coordinates (`X1_Y1_X2_Y2`) for 2.35:1 and 1:1 covers. */
+    picCrop235_1?: unknown
+    picCrop1_1?: unknown
   }
   try {
     request = JSON.parse(payload) as typeof request
@@ -415,10 +428,17 @@ async function deliverDraft(deps: WxDeps, http: WxHttp, payload: string): Promis
   }
 
   let cover = coverFromPayload(request.cover)
+  let resolvedCoverMeta: { assetPath?: string; dataUrl?: string; ratio235?: string; ratio11?: string } | undefined
   if (cover === undefined && deps.savedCover !== undefined) {
     const storedCover = await deps.savedCover(work).catch(() => undefined)
     if (storedCover !== undefined) {
       cover = { filename: storedCover.filename, mime: storedCover.mime, bytes: storedCover.bytes }
+      resolvedCoverMeta = {
+        ...(storedCover.assetPath ? { assetPath: storedCover.assetPath } : {}),
+        ...(storedCover.dataUrl ? { dataUrl: storedCover.dataUrl } : {}),
+        ...(storedCover.ratio235 ? { ratio235: storedCover.ratio235 } : {}),
+        ...(storedCover.ratio11 ? { ratio11: storedCover.ratio11 } : {}),
+      }
     }
   }
   if (cover === undefined) return denied('cover')
@@ -524,6 +544,26 @@ async function deliverDraft(deps: WxDeps, http: WxHttp, payload: string): Promis
   // A block whose image could not be resolved arrives here as a caption only.
   // Refuse rather than publish a draft with a hole in it, naming the block.
   let drafting = withHostedImageRefs(sourced, inline.urls)
+  if (resolvedCoverMeta !== undefined && typeof work.articleHtml === 'string') {
+    drafting = {
+      ...drafting,
+      coverCrop: {
+        ...(drafting.coverCrop ?? {}),
+        filename: cover.filename,
+        mime: cover.mime,
+        ...(resolvedCoverMeta.assetPath ? { assetPath: resolvedCoverMeta.assetPath } : {}),
+        ...(resolvedCoverMeta.dataUrl ? { dataUrl: resolvedCoverMeta.dataUrl } : {}),
+        ...(resolvedCoverMeta.ratio235 ? { ratio235: resolvedCoverMeta.ratio235 } : {}),
+        ...(resolvedCoverMeta.ratio11 ? { ratio11: resolvedCoverMeta.ratio11 } : {}),
+      },
+    }
+  }
+  if (typeof work.articleHtml === 'string') {
+    const pushedDigest = digestOverride(request.digest) ?? withImages.digest
+    if (pushedDigest.trim().length > 0) {
+      drafting = { ...drafting, articleDigest: pushedDigest.trim() }
+    }
+  }
   if (Object.keys(newCacheEntries).length > 0) {
     drafting = withMediaCache(drafting, acctKey, newCacheEntries)
   }
@@ -532,12 +572,18 @@ async function deliverDraft(deps: WxDeps, http: WxHttp, payload: string): Promis
     return { ...denied('image', credentials, missing.length > 0 ? `image has no uploaded url: ${missing}` : 'an image has no uploaded url'), work }
   }
 
+  const defaultCrops = typeof work.articleHtml === 'string' ? computeCoverCrops(WX_COVER_WIDTH, WX_COVER_HEIGHT) : undefined
+  const picCrop235_1 = textOr(request.picCrop235_1, resolvedCoverMeta?.ratio235 ?? drafting.coverCrop?.ratio235 ?? defaultCrops?.picCrop235_1 ?? '')
+  const picCrop1_1 = textOr(request.picCrop1_1, resolvedCoverMeta?.ratio11 ?? drafting.coverCrop?.ratio11 ?? defaultCrops?.picCrop1_1 ?? '')
+
   const draftOpts = {
     author,
     contentSourceUrl: sourceUrl,
     openComment,
     fansOnlyComment,
     ...(digestOverride(request.digest) === undefined ? {} : { digest: digestOverride(request.digest) }),
+    ...(picCrop235_1.length > 0 ? { picCrop235_1 } : {}),
+    ...(picCrop1_1.length > 0 ? { picCrop1_1 } : {}),
   }
   const draft = wantsUpdate && work.receipt?.draftId
     ? await updateDraft(http, token.accessToken, work.receipt.draftId, withImages, thumbMediaId, draftOpts)

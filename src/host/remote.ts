@@ -9,9 +9,14 @@ import type { ChannelId } from '../shared/domain.js'
 import type { AdapterOutcome } from '../shared/adapter.js'
 import type { AcceptOutcome, Selection, TurnResult } from '../shared/patch.js'
 import { WorkStoreError, assertSessionId, createWorkId, newWork, withAccount, withArticleContent, withBlocks, withBrief, withDerivedFrom, withSession, withSources, withStatus, withTietu, withWxType, type BriefInput, type Evidence, type Patch, type TietuCard, type TietuSkinId, type TietuSpec, type Work, type WorkList, type WxContentType, type WxCoverCrop } from '../shared/work.js'
-import { sanitizeWechatHtml } from '../shared/article.js'
+import { extractPlainTextFromHtml, sanitizeWechatHtml, workToWechatHtml } from '../shared/article.js'
 import { defaultTietuSpec, extractHashtags, sanitizeTietuPlainText } from '../shared/tietu.js'
-import { importTietuLocalImage, readWxAssetDataUrl, renderWorkTietuCards, saveWxCoverAsset } from './tietu-render.js'
+import { generateArticleDigest } from '../shared/wx-cover.js'
+import type { WxBuiltinSkillState } from '../shared/wx-skill.js'
+import { generateArticleCoverPng, importTietuLocalImage, readWxAssetDataUrl, renderWorkTietuCards, saveWxCoverAsset } from './tietu-render.js'
+import { clearPendingWxQuotes, installWxContext, setPendingWxQuotes } from './wx-context.js'
+import { normalizeWxQuotes } from '../shared/wx-quote.js'
+import { getWxSkillState, setWxSkillEnabled as persistWxSkillEnabled } from './wx-skill.js'
 import { convertWxWorkOnDisk, registerWxTools } from './wx-tool.js'
 import { markdownToBlocks } from '../shared/markdown-blocks.js'
 import type { AdoptOutcome, VersionSummary, VersionView } from '../shared/version.js'
@@ -190,6 +195,8 @@ export class StudioRemote extends TypertRemoteService {
   patchToolRegistered: boolean
   /** True when agent/pre-step is hooked to inject document context silently. */
   readonly hasDocContext: boolean
+  /** True when agent/pre-step is hooked to inject WeChat context & staged quotes silently. */
+  readonly hasWxContext: boolean
   /** The Kingsoft browser login currently in progress, if the page started one. */
   private readonly wpsAuth = new WpsAuthSession()
   private readonly pptxPreviewCache = new Map<string, {
@@ -208,17 +215,18 @@ export class StudioRemote extends TypertRemoteService {
     this.store = new WorkStore(this.profileDir === undefined ? undefined : worksDirectory(this.profileDir))
     this.versionsRoot = this.profileDir === undefined ? '' : versionsDirectory(this.profileDir)
     this.patchToolRegistered = registerPatchTool(ctx, this.store.docs)
-    registerWxTools(ctx, this.store)
+    registerWxTools(ctx, this.store, this.versionsRoot)
     if (!this.patchToolRegistered) {
       ctx.inject(['tools'], (toolsCtx) => {
         if (!this.patchToolRegistered) this.patchToolRegistered = registerPatchTool(toolsCtx, this.store.docs)
-        registerWxTools(toolsCtx, this.store)
+        registerWxTools(toolsCtx, this.store, this.versionsRoot)
       })
     }
     // Every turn of a document's conversation carries that document, so the
     // model writes into it instead of answering beside it. A host without agent
     // events keeps the canvas's own context path.
     this.hasDocContext = installDocContext(ctx, this.store.docs) !== undefined
+    this.hasWxContext = installWxContext(ctx, this.store, this.profileDir) !== undefined
     if (this.profileDir !== undefined) {
       void ensureSecretStore(this.profileDir).catch(() => undefined)
     }
@@ -813,7 +821,7 @@ export class StudioRemote extends TypertRemoteService {
       // The CLI keeps its own session. A present binary that is signed out is
       // needs-auth, which is the state the login button is for.
       wpsAuth: async () => {
-        const probe = await defaultRun('wps365-cli', ['-o', 'json', 'auth', 'status'], 4_000)
+        const probe = await defaultRun('kdocs-cli', ['auth', 'status'], 4_000)
         return classifyWpsAuth(probe.stdout, probe.stderr, probe.code)
       },
       feishuSignedIn: async () => {
@@ -953,23 +961,41 @@ export class StudioRemote extends TypertRemoteService {
     const current = await readWork(dir, workId)
     if (current.channel === 'doc') throw new WorkStoreError('invalid channel')
     const htmlBlock = stored.blocks.find(b => b.id === 'wx-html-snapshot')
-    if (htmlBlock !== undefined && current.channel === 'wx') {
+    if (current.channel === 'wx' && (htmlBlock !== undefined || current.articleHtml !== undefined)) {
+      const restoredTitle = (stored.title || current.title).slice(0, 80)
+      const restoredHtml = htmlBlock !== undefined
+        ? htmlBlock.text
+        : workToWechatHtml({ ...current, articleHtml: undefined, blocks: stored.blocks }, current.articleThemeId)
+      const digestBlock = stored.blocks.find(b => b.id === 'wx-digest-snapshot')
+      const restoredDigest = digestBlock?.text.trim()
+        || generateArticleDigest(restoredTitle, restoredHtml)
       const next = withArticleContent(current, {
-        title: stored.title || current.title,
-        articleHtml: htmlBlock.text,
+        title: restoredTitle,
+        articleHtml: restoredHtml,
+        articleDigest: restoredDigest,
       })
       const saved = await saveWork(dir, next)
       const receiptVersion = saved.receipt?.version
+      const snapshotBlocks = [
+        { id: 'wx-html-snapshot', kind: 'paragraph', revision: 1, text: restoredHtml },
+        ...(restoredDigest.length > 0 ? [{ id: 'wx-digest-snapshot', kind: 'digest', revision: 1, text: restoredDigest }] : []),
+      ]
       const version = await appendVersion(this.versionsRoot, {
         workId: saved.id,
         title: saved.title,
-        blocks: stored.blocks,
+        blocks: snapshotBlocks,
         origin: 'restore',
         ...(receiptVersion === undefined ? {} : { keep: receiptVersion }),
       })
       return {
         work: saved,
-        version: { n: version.n, createdAt: version.createdAt, origin: version.origin, title: version.title, chars: [...htmlBlock.text].length },
+        version: {
+          n: version.n,
+          createdAt: version.createdAt,
+          origin: version.origin,
+          title: version.title,
+          chars: [...extractPlainTextFromHtml(restoredHtml)].length,
+        },
       }
     }
     if (current.status === '已交付') throw new WorkStoreError('work already delivered')
@@ -1145,12 +1171,12 @@ export class StudioRemote extends TypertRemoteService {
     }
     if (kind === 'article') {
       const themeId = typeof rec.themeId === 'string' && rec.themeId.trim().length > 0 ? rec.themeId.trim() : 'editorial-sage'
-      const topic = cleanTitle || '未命名文章'
-      const starterHtml = sanitizeWechatHtml(
-        `<p>这篇文章将围绕「${topic}」拆解核心痛点与实操方法，帮你在最短时间内理清思路、落地一套清晰高效的工作流程，避免反复返工与踩坑。</p><h2>01 · 核心痛点与背景</h2><p>在左侧对话中描述你的观点或拖入参考素材，AI 会自动按公众号手机阅读规范生成结构化初稿；你也可以直接双击文字局部修改。</p>`,
-        themeId,
-      )
-      work = withArticleContent(work, { title: cleanTitle, articleHtml: starterHtml, articleThemeId: themeId })
+      work = withArticleContent(work, {
+        title: cleanTitle,
+        articleHtml: '',
+        articleThemeId: themeId,
+        articleDigest: '',
+      })
       work = { ...work, dirtySinceSync: false }
     } else {
       const skinId: TietuSkinId = rec.skinId === 'dark' || rec.skinId === 'warm' ? rec.skinId : 'sage'
@@ -1176,21 +1202,32 @@ export class StudioRemote extends TypertRemoteService {
     const sanitizedHtml = typeof rec.articleHtml === 'string'
       ? sanitizeWechatHtml(rec.articleHtml, themeId)
       : undefined
+    const nextTitle = typeof rec.title === 'string' ? rec.title : current.title
+    const explicitDigest = typeof rec.articleDigest === 'string' ? rec.articleDigest : undefined
+    const autoDigest = explicitDigest === undefined && (!current.articleDigest || current.articleDigest.trim().length === 0) && sanitizedHtml !== undefined
+      ? generateArticleDigest(nextTitle, sanitizedHtml)
+      : undefined
     const next = withArticleContent(current, {
       ...(typeof rec.title === 'string' ? { title: rec.title } : {}),
       ...(sanitizedHtml !== undefined ? { articleHtml: sanitizedHtml } : {}),
       ...(typeof rec.articleThemeId === 'string' ? { articleThemeId: themeId } : {}),
-      ...(typeof rec.articleDigest === 'string' ? { articleDigest: rec.articleDigest } : {}),
+      ...(explicitDigest !== undefined ? { articleDigest: explicitDigest } : autoDigest ? { articleDigest: autoDigest } : {}),
       ...(rec.coverCrop && typeof rec.coverCrop === 'object' && !Array.isArray(rec.coverCrop)
         ? { coverCrop: rec.coverCrop as WxCoverCrop } : {}),
     })
     const saved = await saveWork(dir, next)
-    if (sanitizedHtml !== undefined && this.versionsRoot.length > 0) {
+    const contentChanged = (sanitizedHtml !== undefined && sanitizedHtml !== current.articleHtml)
+      || nextTitle !== current.title
+      || (explicitDigest !== undefined && explicitDigest !== current.articleDigest)
+    if (sanitizedHtml !== undefined && contentChanged && this.versionsRoot.length > 0) {
       const receiptVersion = saved.receipt?.version
       await appendVersion(this.versionsRoot, {
         workId: saved.id,
         title: saved.title,
-        blocks: [{ id: 'wx-html-snapshot', kind: 'paragraph', revision: 1, text: sanitizedHtml }],
+        blocks: [
+          { id: 'wx-html-snapshot', kind: 'paragraph', revision: 1, text: sanitizedHtml },
+          ...(saved.articleDigest ? [{ id: 'wx-digest-snapshot', kind: 'digest', revision: 1, text: saved.articleDigest }] : []),
+        ],
         origin: 'turn',
         ...(receiptVersion === undefined ? {} : { keep: receiptVersion }),
       }).catch(() => undefined)
@@ -1198,7 +1235,7 @@ export class StudioRemote extends TypertRemoteService {
     return saved
   }
 
-  /** Save WeChat cover image bytes into work assets and persist cover metadata on the work. */
+  /** Save WeChat cover image bytes into work assets and persist cover metadata + crops on the work. */
   @Remote
   async saveWxCover(workId: string, filename: string, mime: string, base64: string): Promise<Work> {
     const dir = this.worksDir()
@@ -1214,6 +1251,35 @@ export class StudioRemote extends TypertRemoteService {
         mime: validMime,
         assetPath: stored.assetPath,
         dataUrl,
+        ratio235: stored.ratio235,
+        ratio11: stored.ratio11,
+      },
+    })
+    return saveWork(dir, next)
+  }
+
+  /** Generate a standalone 1175×500 (2.35:1 + centered 1:1 safe zone) PNG cover for a WeChat article. */
+  @Remote
+  async generateWxCover(workId: string, subtitle: string): Promise<Work> {
+    const dir = this.worksDir()
+    const current = await readWork(dir, workId)
+    const cleanSubtitle = typeof subtitle === 'string' && subtitle.trim().length > 0
+      ? subtitle.trim()
+      : (current.articleDigest ?? '').slice(0, 36)
+    const generated = await generateArticleCoverPng(dir, workId, {
+      title: current.title || '公众号原创深度好文',
+      subtitle: cleanSubtitle,
+      templateId: current.articleThemeId ?? 'editorial-sage',
+    })
+    const next = withArticleContent(current, {
+      coverCrop: {
+        ...(current.coverCrop ?? {}),
+        filename: generated.filename,
+        mime: generated.mime,
+        assetPath: generated.assetPath,
+        dataUrl: generated.dataUrl,
+        ratio235: generated.ratio235,
+        ratio11: generated.ratio11,
       },
     })
     return saveWork(dir, next)
@@ -1285,5 +1351,39 @@ export class StudioRemote extends TypertRemoteService {
     const target = targetType === 'tietu' ? 'tietu' : 'article'
     const bound = usableSessionId(sessionId) ?? tryOpenSession(this.ctx)
     return convertWxWorkOnDisk(dir, workId, target, bound)
+  }
+
+  /** Read the latest persisted snapshot of a single WeChat work from disk (for live AI sync). */
+  @Remote
+  async readWxWork(workId: string): Promise<Work> {
+    return readWork(this.worksDir(), workId)
+  }
+
+  /** Read the bundled `wechat-mp-writer` skill status (enabled by default). */
+  @Remote
+  async wxSkillState(): Promise<WxBuiltinSkillState> {
+    return getWxSkillState(this.profileDir)
+  }
+
+  /** Toggle the bundled `wechat-mp-writer` built-in skill on or off. */
+  @Remote
+  async setWxSkillEnabled(enabled: boolean): Promise<WxBuiltinSkillState> {
+    return persistWxSkillEnabled(this.profileDir, enabled === true)
+  }
+
+  /** Stage quoted blocks/tables/text/images for the next WeChat turn. */
+  @Remote
+  async prepareWxQuotes(workId: string, sessionId: string, quotesJson: string): Promise<{ hostInjected: boolean }> {
+    const parsed = decodePayload(quotesJson)
+    const quotes = normalizeWxQuotes(parsed)
+    setPendingWxQuotes(workId, usableSessionId(sessionId) ?? sessionId, quotes)
+    return { hostInjected: this.hasWxContext }
+  }
+
+  /** Clear any staged WeChat quotes for a work. */
+  @Remote
+  async clearWxQuotes(workId: string): Promise<boolean> {
+    clearPendingWxQuotes(workId)
+    return true
   }
 }

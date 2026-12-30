@@ -326,14 +326,15 @@ export function renderTietuCardSvg(
     `
   }
 
+  const gradId = `bg-${card.skinId ?? skinId}-${index}`
   return `<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="1440" viewBox="0 0 1080 1440">
   <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+    <linearGradient id="${gradId}" x1="0" y1="0" x2="1" y2="1">
       <stop offset="0%" stop-color="${s.bg1}"/>
       <stop offset="100%" stop-color="${s.bg2}"/>
     </linearGradient>
   </defs>
-  <rect width="1080" height="1440" fill="url(#bg)"/>
+  <rect width="1080" height="1440" fill="url(#${gradId})"/>
   <rect x="84" y="96" width="${Math.min(460, Math.max(180, badge.length * 36 + 64))}" height="64" rx="32" fill="${s.badgeBg}"/>
   <text x="118" y="139" font-size="30" font-weight="700" fill="${s.badgeInk}" font-family="${font}">${escapeHtml(badge)}</text>
   ${headingSvg}

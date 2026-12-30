@@ -33,6 +33,10 @@ export interface StudioView {
     statusFilter?: WorkStatus;
     /** Official account selected in the header. Shared by config, create, and the board. */
     wxAccountId?: string;
+    /** Whether the left Matrix Studio catalog panel is collapsed into a slim rail. */
+    catalogCollapsed?: boolean;
+    /** Custom width (px) of the expanded left Matrix Studio catalog panel. */
+    catalogWidth?: number;
 }
 /** First visit, and any record that cannot be used: the first level-1 entry still shown. */
 export declare function defaultStudioView(entries?: ModuleEntries): StudioView;

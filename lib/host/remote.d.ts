@@ -8,6 +8,7 @@ import { TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol';
 import type { AdapterOutcome } from '../shared/adapter.js';
 import type { AcceptOutcome, Selection, TurnResult } from '../shared/patch.js';
 import { type BriefInput, type Evidence, type Patch, type Work, type WorkList } from '../shared/work.js';
+import type { WxBuiltinSkillState } from '../shared/wx-skill.js';
 import type { AdoptOutcome, VersionSummary, VersionView } from '../shared/version.js';
 import type { MaterialRequest } from '../shared/material.js';
 import { type MaterialServiceOutcome } from './materials/service.js';
@@ -26,6 +27,8 @@ export declare class StudioRemote extends TypertRemoteService {
     patchToolRegistered: boolean;
     /** True when agent/pre-step is hooked to inject document context silently. */
     readonly hasDocContext: boolean;
+    /** True when agent/pre-step is hooked to inject WeChat context & staged quotes silently. */
+    readonly hasWxContext: boolean;
     /** The Kingsoft browser login currently in progress, if the page started one. */
     private readonly wpsAuth;
     private readonly pptxPreviewCache;
@@ -243,8 +246,10 @@ export declare class StudioRemote extends TypertRemoteService {
     createWxWork(wxType: string, title: string, accountId: string, sessionId: string, optionsJson: string): Promise<Work>;
     /** Save WeChat article title, canonical WeChat-compatible HTML, template id, digest, or cover. */
     saveWxArticle(workId: string, patchJson: string): Promise<Work>;
-    /** Save WeChat cover image bytes into work assets and persist cover metadata on the work. */
+    /** Save WeChat cover image bytes into work assets and persist cover metadata + crops on the work. */
     saveWxCover(workId: string, filename: string, mime: string, base64: string): Promise<Work>;
+    /** Generate a standalone 1175×500 (2.35:1 + centered 1:1 safe zone) PNG cover for a WeChat article. */
+    generateWxCover(workId: string, subtitle: string): Promise<Work>;
     /** Save WeChat Tietu spec with strict plain-text description sanitization. */
     saveWxTietu(workId: string, tietuJson: string): Promise<Work>;
     /** Render template cards of a Tietu work into 1080×1440 PNGs on disk. */
@@ -255,5 +260,17 @@ export declare class StudioRemote extends TypertRemoteService {
     readWxAsset(workId: string, assetPath: string): Promise<string>;
     /** One-click Article <-> Tietu cross-format conversion, creating a new derived work. */
     convertWxWork(workId: string, targetType: string, sessionId: string): Promise<Work>;
+    /** Read the latest persisted snapshot of a single WeChat work from disk (for live AI sync). */
+    readWxWork(workId: string): Promise<Work>;
+    /** Read the bundled `wechat-mp-writer` skill status (enabled by default). */
+    wxSkillState(): Promise<WxBuiltinSkillState>;
+    /** Toggle the bundled `wechat-mp-writer` built-in skill on or off. */
+    setWxSkillEnabled(enabled: boolean): Promise<WxBuiltinSkillState>;
+    /** Stage quoted blocks/tables/text/images for the next WeChat turn. */
+    prepareWxQuotes(workId: string, sessionId: string, quotesJson: string): Promise<{
+        hostInjected: boolean;
+    }>;
+    /** Clear any staged WeChat quotes for a work. */
+    clearWxQuotes(workId: string): Promise<boolean>;
 }
 //# sourceMappingURL=remote.d.ts.map

@@ -5,6 +5,7 @@
  */
 import { useMemo, useState, type FormEvent, type ReactNode } from 'react'
 import { ARTICLE_TEMPLATE_IDS, ARTICLE_TEMPLATES, extractPlainTextFromHtml } from '../shared/article.js'
+import { isStackedDualCover } from '../shared/wx-cover.js'
 import { TIETU_SKINS } from '../shared/tietu.js'
 import { wxTypeOf, type TietuSkinId, type Work, type WxContentType } from '../shared/work.js'
 import type { WxAccountSummary } from '../shared/adapter.js'
@@ -32,6 +33,20 @@ export function classifyWorkSync(work: Work): 'drafting' | 'synced' | 'dirty' {
     return work.dirtySinceSync ? 'dirty' : 'synced'
   }
   return 'drafting'
+}
+
+const listDateFormatter = new Intl.DateTimeFormat('zh-CN', {
+  month: 'numeric',
+  day: 'numeric',
+  hour: '2-digit',
+  minute: '2-digit',
+})
+
+function formatWorkTime(iso: string | undefined): string | undefined {
+  if (!iso) return undefined
+  const ts = Date.parse(iso)
+  if (!Number.isFinite(ts)) return undefined
+  return listDateFormatter.format(new Date(ts))
 }
 
 export function WxWorkList({
@@ -83,6 +98,29 @@ export function WxWorkList({
       return true
     })
   }, [scoped, filter, search])
+
+  async function createBlankArticle(): Promise<void> {
+    if (creating) return
+    setCreating(true)
+    try {
+      await onCreate({
+        title: '',
+        topic: '',
+        themeId: defaultArticleTheme,
+        confirmOutline: false,
+      })
+    } finally {
+      setCreating(false)
+    }
+  }
+
+  function handleNewClick(): void {
+    if (isArt) {
+      void createBlankArticle()
+      return
+    }
+    setNewOpen(true)
+  }
 
   async function submitCreate(event: FormEvent): Promise<void> {
     event.preventDefault()
@@ -138,9 +176,10 @@ export function WxWorkList({
             type="button"
             className="dsh-wx-btn primary"
             data-action="wx-new-work"
-            onClick={() => setNewOpen(true)}
+            disabled={creating}
+            onClick={handleNewClick}
           >
-            ＋ {isArt ? '新建文章' : '新建贴图'}
+            {creating && isArt ? '正在创建…' : `＋ ${isArt ? '新建文章' : '新建贴图'}`}
           </button>
         </div>
       </div>
@@ -158,15 +197,22 @@ export function WxWorkList({
           </h4>
           <p style={{ margin: '0 0 14px', fontSize: 13 }}>
             {scoped.length === 0
-              ? '无需先绑定 AppSecret，现在就能输入一句话开始自动化创作；推送草稿箱时再绑定即可。'
+              ? (isArt
+                ? '无需先绑定 AppSecret 或预填主题；点击新建空白草稿，进入后直接在对话框向 AI 提要求即可自动生成。'
+                : '无需先绑定 AppSecret，现在就能输入一句话开始自动化创作；推送草稿箱时再绑定即可。')
               : '尝试清空搜索关键词或切换到「全部」状态查看。'}
           </p>
-          <button type="button" className="dsh-wx-btn primary" onClick={() => setNewOpen(true)}>
-            ＋ {isArt ? '立即新建第一篇文章' : '立即新建第一套贴图'}
+          <button type="button" className="dsh-wx-btn primary" disabled={creating} onClick={handleNewClick}>
+            {creating && isArt ? '正在创建…' : `＋ ${isArt ? '立即新建第一篇文章' : '立即新建第一套贴图'}`}
           </button>
         </div>
       ) : (
-        <div className="dsh-wx-lib-grid">
+        <div className="dsh-wx-list" data-wx-view="list" role="list">
+          <div className="dsh-wx-list-head" aria-hidden="true">
+            <span>{isArt ? '文章作品' : '贴图作品'}</span>
+            <span>同步状态</span>
+            <span className="dsh-wx-list-head-actions">操作</span>
+          </div>
           {visible.map(work => {
             const sync = classifyWorkSync(work)
             const tpl = ARTICLE_TEMPLATES[(work.articleThemeId as keyof typeof ARTICLE_TEMPLATES) ?? 'editorial-sage']
@@ -175,84 +221,106 @@ export function WxWorkList({
             const wordCount = isArt
               ? [...extractPlainTextFromHtml(work.articleHtml ?? work.blocks.map(b => b.text).join(' '))].length
               : [...(work.tietu?.description ?? '')].length
+            const titleText = work.title || work.tietu?.shortTitle || '未命名'
+            const updatedLabel = formatWorkTime(work.updatedAt)
 
             return (
-              <article key={work.id} className="dsh-wx-card" data-wx-work-id={work.id}>
-                <div
-                  className={`dsh-wx-card-thumb ${isArt ? '' : 'tietu'}`}
-                  onClick={() => onOpen(work.id)}
-                >
-                  {isArt && work.coverCrop?.dataUrl ? (
-                    <img src={work.coverCrop.dataUrl} alt="" />
-                  ) : null}
-                  <span className="dsh-wx-card-thumb-badge">
-                    {isArt ? tpl.name : `${cardCount} 张 · ${work.tietu?.aspectRatio ?? '3:4'}`}
-                  </span>
-                  <div style={{ position: 'relative', zIndex: 1, fontSize: 13, fontWeight: 650, lineHeight: 1.35 }}>
-                    {(work.title || work.tietu?.shortTitle || '未命名').slice(0, 28)}
-                  </div>
-                </div>
-
-                <div className="dsh-wx-card-body" onClick={() => onOpen(work.id)}>
-                  {renamingId === work.id ? (
-                    <div style={{ display: 'flex', gap: 6 }} onClick={e => e.stopPropagation()}>
-                      <input
-                        type="text"
-                        value={renameText}
-                        style={{ flex: 1, fontSize: 12.5, padding: '4px 7px', border: '1px solid #11654f', borderRadius: 6 }}
-                        onChange={e => setRenameText(e.target.value)}
+              <article key={work.id} className="dsh-wx-row" role="listitem" data-wx-work-id={work.id}>
+                <div className="dsh-wx-row-main" onClick={() => onOpen(work.id)}>
+                  <div className={`dsh-wx-row-thumb ${isArt ? 'article' : 'tietu'}`} aria-hidden="true">
+                    {isArt && work.coverCrop?.dataUrl ? (
+                      <img
+                        src={work.coverCrop.dataUrl}
+                        alt=""
+                        style={isStackedDualCover(work.coverCrop) ? { objectPosition: 'center top' } : undefined}
                       />
-                      <button
-                        type="button"
-                        className="dsh-wx-btn primary"
-                        style={{ padding: '4px 8px', fontSize: 11.5 }}
-                        onClick={() => {
+                    ) : (
+                      <span className="dsh-wx-row-thumb-mark">{isArt ? '文' : `${cardCount || 1}图`}</span>
+                    )}
+                  </div>
+
+                  <div className="dsh-wx-row-info">
+                    {renamingId === work.id ? (
+                      <form
+                        className="dsh-wx-row-rename"
+                        onClick={e => e.stopPropagation()}
+                        onSubmit={e => {
+                          e.preventDefault()
                           void onRename(work.id, renameText).then(() => setRenamingId(undefined))
                         }}
                       >
-                        保存
-                      </button>
+                        <input
+                          type="text"
+                          autoFocus
+                          aria-label="重命名作品"
+                          value={renameText}
+                          onChange={e => setRenameText(e.target.value)}
+                          onKeyDown={e => {
+                            if (e.key === 'Escape') {
+                              e.stopPropagation()
+                              setRenamingId(undefined)
+                            }
+                          }}
+                        />
+                        <button type="submit" className="dsh-wx-btn primary">保存</button>
+                        <button type="button" className="dsh-wx-btn" onClick={() => setRenamingId(undefined)}>取消</button>
+                      </form>
+                    ) : (
+                      <h4 className="dsh-wx-row-title" title={titleText}>{titleText}</h4>
+                    )}
+
+                    <div className="dsh-wx-row-meta">
+                      <span className="dsh-wx-row-pill">
+                        {isArt ? tpl.name : `${cardCount} 张 · ${work.tietu?.aspectRatio ?? '3:4'}`}
+                      </span>
+                      <span aria-hidden="true" className="dsh-wx-row-sep">·</span>
+                      <span>{isArt ? `${wordCount} 字` : `描述 ${wordCount} 字`}</span>
+                      {updatedLabel ? (
+                        <>
+                          <span aria-hidden="true" className="dsh-wx-row-sep">·</span>
+                          <span>更新于 {updatedLabel}</span>
+                        </>
+                      ) : null}
                     </div>
-                  ) : (
-                    <h4 className="dsh-wx-card-title">{work.title || work.tietu?.shortTitle || '未命名'}</h4>
-                  )}
-                  <div className="dsh-wx-card-meta">
-                    <span className={`dsh-wx-tag ${sync === 'synced' ? 'ok' : sync === 'dirty' ? 'warn' : 'accent'}`}>
-                      {sync === 'synced' ? '已推草稿箱 ✓' : sync === 'dirty' ? '有待更新' : '创作中'}
-                    </span>
-                    <span>{isArt ? `${wordCount} 字` : `描述 ${wordCount} 字`}</span>
                   </div>
                 </div>
 
-                <div className="dsh-wx-card-foot">
+                <div className="dsh-wx-row-status">
+                  <span className={`dsh-wx-tag ${sync === 'synced' ? 'ok' : sync === 'dirty' ? 'warn' : 'accent'}`}>
+                    {sync === 'synced' ? '已推草稿箱 ✓' : sync === 'dirty' ? '有待更新' : '创作中'}
+                  </span>
+                </div>
+
+                <div className="dsh-wx-row-actions">
                   <button type="button" className="go" onClick={() => onOpen(work.id)}>进入精修</button>
-                  <div style={{ display: 'flex', gap: 2 }}>
-                    <button
-                      type="button"
-                      data-action="wx-convert"
-                      onClick={() => { void onConvert(work.id, isArt ? 'tietu' : 'article') }}
-                    >
-                      {isArt ? '⇄ 转贴图' : '⇄ 扩写长文'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => { setRenamingId(work.id); setRenameText(work.title) }}
-                    >
-                      重命名
-                    </button>
-                    <button type="button" onClick={() => { void onCopy(work.id) }}>复制</button>
-                    {deletingId === work.id ? (
+                  <button
+                    type="button"
+                    data-action="wx-convert"
+                    onClick={() => { void onConvert(work.id, isArt ? 'tietu' : 'article') }}
+                  >
+                    {isArt ? '⇄ 转贴图' : '⇄ 扩写长文'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => { setRenamingId(work.id); setRenameText(work.title) }}
+                  >
+                    重命名
+                  </button>
+                  <button type="button" onClick={() => { void onCopy(work.id) }}>复制</button>
+                  {deletingId === work.id ? (
+                    <>
                       <button
                         type="button"
-                        style={{ color: '#a63d2f', fontWeight: 700 }}
+                        className="danger"
                         onClick={() => { void onDelete(work.id).then(() => setDeletingId(undefined)) }}
                       >
                         确认删
                       </button>
-                    ) : (
-                      <button type="button" onClick={() => setDeletingId(work.id)}>删除</button>
-                    )}
-                  </div>
+                      <button type="button" onClick={() => setDeletingId(undefined)}>取消</button>
+                    </>
+                  ) : (
+                    <button type="button" onClick={() => setDeletingId(work.id)}>删除</button>
+                  )}
                 </div>
               </article>
             )

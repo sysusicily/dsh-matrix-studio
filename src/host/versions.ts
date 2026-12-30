@@ -5,6 +5,7 @@
  */
 import { readdir, readFile, rename, rm, writeFile, mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
+import { extractPlainTextFromHtml } from '../shared/article.js'
 import { parseWork, type Block, type Work } from '../shared/work.js'
 import { VERSION_RETAIN as SHARED_RETAIN, type VersionOrigin, type VersionSummary } from '../shared/version.js'
 
@@ -97,12 +98,16 @@ export async function listVersions(root: string, workId: string): Promise<Versio
     try {
       const text = await readFile(join(directoryFor(root, workId), name), 'utf8')
       const version = parseVersion(JSON.parse(text) as unknown, workId)
+      const htmlSnapshot = version.blocks.find(b => b.id === 'wx-html-snapshot')
+      const chars = htmlSnapshot !== undefined
+        ? [...extractPlainTextFromHtml(htmlSnapshot.text)].length
+        : version.blocks.reduce((sum, block) => sum + [...block.text].length, 0)
       out.push({
         n: version.n,
         createdAt: version.createdAt,
         origin: version.origin,
         title: version.title,
-        chars: version.blocks.reduce((sum, block) => sum + [...block.text].length, 0),
+        chars,
       })
     } catch {
       // A corrupt snapshot is skipped so the rest of the history still lists.

@@ -14,7 +14,12 @@ import { DEFAULT_ARTICLE_THEME } from '../shared/article.js'
 import { themeForCertificate } from '../shared/style-certificate.js'
 import { listVersions } from './versions.js'
 import { accountDirectoryFor } from './wx-directory.js'
-import { readWxAssetBytes, resolveTietuUploadImages } from './tietu-render.js'
+import {
+  computeCoverCropsFromBytes,
+  generateArticleCoverPng,
+  readWxAssetBytes,
+  resolveTietuUploadImages,
+} from './tietu-render.js'
 import type { Block, Work } from '../shared/work.js'
 
 /** Bytes of one image the official draft box accepts. */
@@ -98,9 +103,31 @@ export function wxAdapterFor(profileDir: string | undefined, store: WorkStore): 
           }))
         },
         savedCover: async (work: Work) => {
+          const worksDir = store.worksDir as string
           const path = work.coverCrop?.assetPath
-          if (!path) return undefined
-          return readWxAssetBytes(store.worksDir as string, work.id, path)
+          if (path) {
+            const loaded = await readWxAssetBytes(worksDir, work.id, path)
+            if (loaded) {
+              const crops = work.coverCrop?.ratio235 && work.coverCrop?.ratio11
+                ? { ratio235: work.coverCrop.ratio235, ratio11: work.coverCrop.ratio11 }
+                : await computeCoverCropsFromBytes(loaded.bytes)
+              return {
+                ...loaded,
+                assetPath: path,
+                dataUrl: `data:${loaded.mime};base64,${Buffer.from(loaded.bytes).toString('base64')}`,
+                ...crops,
+              }
+            }
+          }
+          // For V2 HTML articles without a cover yet, auto-generate a standalone 1175×500 cover PNG
+          // with exact 2.35:1 (横图) and 1:1 (方图) crops so draft box sync always fills cover + crops.
+          if (typeof work.articleHtml === 'string' && work.articleHtml.trim().length > 0) {
+            return generateArticleCoverPng(worksDir, work.id, {
+              title: work.title,
+              ...(work.articleThemeId ? { templateId: work.articleThemeId } : {}),
+            })
+          }
+          return undefined
         },
         resolveHtmlImage: async (work: Work, src: string) => {
           const asset = await readWxAssetBytes(store.worksDir as string, work.id, src)

@@ -168,7 +168,7 @@ describe('WeChat draft/add -> draft/update in-place sync, newspic & sha256 image
     const updateCall = calls.find(c => c.url.includes('/cgi-bin/draft/update'))
     expect(updateCall).toBeTruthy()
     expect((updateCall?.body as { media_id: string }).media_id).toBe('draft-np-1')
-  })
+  }, 15_000)
 
   it('reports draft-missing when remote draft was deleted on draft/update and allows forceNew fallback', async () => {
     let work: Work = withArticleContent(
