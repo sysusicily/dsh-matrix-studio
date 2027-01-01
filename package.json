@@ -3,6 +3,17 @@
   "version": "0.3.0",
   "description": "矩阵工坊：deepseek-harness 的中栏工作台。作品按领域登记，不绑定某一场会话。多媒体运营是第一个启用的领域。",
   "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/sysusicily/dsh-matrix-studio.git"
+  },
+  "homepage": "https://github.com/sysusicily/dsh-matrix-studio#readme",
+  "bugs": {
+    "url": "https://github.com/sysusicily/dsh-matrix-studio/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
   "type": "module",
   "icon": "./icon.svg",
   "main": "./lib/host/index.js",
@@ -56,6 +67,7 @@
     "prepack": "npm run build",
     "check:lib": "pnpm run build && node scripts/check-lib.mjs",
     "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
     "test:office": "vitest run --exclude tests/office-parse.spec.ts tests/doc- tests/docx- tests/pptx- tests/office-local-edit.spec.tsx tests/office-interactive-edit.spec.ts tests/doc-perf-bench.spec.ts",
     "accept": "pnpm run build && pnpm run check:lib && pnpm run test:office",
     "e2e:office": "playwright test --config playwright.config.ts"

@@ -14,7 +14,7 @@
   <p>
     <a href="https://github.com/sysusicily/dsh-matrix-studio/stargazers"><img src="https://img.shields.io/github/stars/sysusicily/dsh-matrix-studio?style=flat-square" alt="Stars" /></a>
     <a href="./LICENSE"><img src="https://img.shields.io/badge/License-Apache_2.0-blue.svg?style=flat-square" alt="License: Apache-2.0" /></a>
-    <a href="https://github.com/sysusicily/dsh-matrix-studio/releases/latest"><img src="https://img.shields.io/github/v/release/sysusicily/dsh-matrix-studio?style=flat-square" alt="Release" /></a>
+    <a href="https://www.npmjs.com/package/dsh-matrix-studio"><img src="https://img.shields.io/npm/v/dsh-matrix-studio?style=flat-square&color=0f8a6c" alt="npm version" /></a>
     <img src="https://img.shields.io/badge/DSH-%3E%3D0.2.2--rc.5%20%3C0.3.0-4D6BFE?style=flat-square" alt="DeepSeek Harness" />
     <img src="https://img.shields.io/badge/TypeScript-7.1-3178C6?style=flat-square&logo=typescript&logoColor=white" alt="TypeScript 7.1" />
   </p>
@@ -95,24 +95,26 @@ flowchart LR
 
 > **还没装 DeepSeek Harness？** 前往官网 <https://www.deepseek.com/download/> 下载（macOS Apple Silicon 选 `dsh-latest-macos-arm64.dmg`，64 位 Windows 选 `dsh-latest-windows-x64.exe`），或在 Node.js 24+ 下运行 `npx @deepseek-ai/dsh web` 免安装启动 Web 版。
 
-### 方式 1：DSH 图形界面一键直装（推荐，无需本机安装 Git）
-1. 在 DeepSeek Harness 左侧栏点击 **插件 → 添加插件**。
-2. 粘贴最新 Release 的 `.tgz` 直链（Windows / macOS 通用）：
-   ```text
-   https://github.com/sysusicily/dsh-matrix-studio/releases/latest/download/dsh-matrix-studio.tgz
-   ```
-3. 点击 **安装**，完成后在左侧栏点击 **矩阵工坊** 即可开始创作。
-
-### 方式 2：命令行一行安装
+### 方式 1：npm 包名直装（推荐，支持在 DSH 插件页查看版本与更新）
 ```bash
-# 1. 从最新 GitHub Release 直链安装（免 Git，推荐）
-dsh plugin --profile web add https://github.com/sysusicily/dsh-matrix-studio/releases/latest/download/dsh-matrix-studio.tgz
+# 1. 按包名安装到 DeepSeek Harness
+dsh plugin --profile web add dsh-matrix-studio
 
 # 2. 启动 DSH Web（Desktop 用户请先完全退出桌面端，再使用 --profile desktop 安装）
 dsh web
 ```
 
-### 方式 3：从源码本地构建安装
+### 方式 2：DSH 图形界面零命令行安装
+1. 在 DeepSeek Harness 左侧栏点击 **插件 → 添加插件**。
+2. 输入 `dsh-matrix-studio`（或粘贴最新 GitHub Release 的 `.tgz` 直链 `https://github.com/sysusicily/dsh-matrix-studio/releases/latest/download/dsh-matrix-studio.tgz`）并点击 **安装**。
+3. 完成后在左侧栏点击 **矩阵工坊** 即可开始创作。
+
+### 方式 3：GitHub Release `.tgz` 直装（免 Git）
+```bash
+dsh plugin --profile web add https://github.com/sysusicily/dsh-matrix-studio/releases/latest/download/dsh-matrix-studio.tgz
+```
+
+### 方式 4：从源码本地构建安装
 ```bash
 git clone https://github.com/sysusicily/dsh-matrix-studio.git
 cd dsh-matrix-studio
@@ -147,7 +149,7 @@ dsh plugin --profile web add "$(pwd)"
 查看 [open issues](https://github.com/sysusicily/dsh-matrix-studio/issues) 了解完整需求列表与讨论。
 
 <details>
-<summary><strong>🛠️ 环境要求、卸载、验收测试与推送到 dsh-market</strong></summary>
+<summary><strong>🛠️ 环境要求、卸载、验收测试与发布</strong></summary>
 
 环境要求：DeepSeek Harness `>=0.2.2-rc.5 <0.3.0` · Node.js `^24.22.3 || >=26.13.1` · pnpm `>=11`（锁定 `11.28.5`）。
 
@@ -165,6 +167,9 @@ pnpm pack            # 打本地 .tgz 安装包
 
 # 卸载（本地作品保留在 $DSH_HOME/profiles/<profile>/dsh-matrix-studio/）
 dsh plugin --profile <profile> remove dsh-matrix-studio
+
+# 一键发布到 npm（自动递增 patch 版本、类型检查、测试、构建并推送）
+./scripts/publish-npm.sh
 
 # 推送到 dsh-market（前置 gh auth login 并提交 lib/）
 ./scripts/submit-market.sh --dry-run

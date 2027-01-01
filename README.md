@@ -14,7 +14,7 @@
   <p>
     <a href="https://github.com/sysusicily/dsh-matrix-studio/stargazers"><img src="https://img.shields.io/github/stars/sysusicily/dsh-matrix-studio?style=flat-square" alt="Stars" /></a>
     <a href="./LICENSE"><img src="https://img.shields.io/badge/License-Apache_2.0-blue.svg?style=flat-square" alt="License: Apache-2.0" /></a>
-    <a href="https://github.com/sysusicily/dsh-matrix-studio/releases/latest"><img src="https://img.shields.io/github/v/release/sysusicily/dsh-matrix-studio?style=flat-square" alt="Release" /></a>
+    <a href="https://www.npmjs.com/package/dsh-matrix-studio"><img src="https://img.shields.io/npm/v/dsh-matrix-studio?style=flat-square&color=0f8a6c" alt="npm version" /></a>
     <img src="https://img.shields.io/badge/DSH-%3E%3D0.2.2--rc.5%20%3C0.3.0-4D6BFE?style=flat-square" alt="DeepSeek Harness" />
     <img src="https://img.shields.io/badge/TypeScript-7.1-3178C6?style=flat-square&logo=typescript&logoColor=white" alt="TypeScript 7.1" />
   </p>
@@ -90,24 +90,26 @@ flowchart LR
 
 > **First time using DeepSeek Harness?** Download the official app from [deepseek.com/download](https://www.deepseek.com/download/) (macOS Apple Silicon `dsh-latest-macos-arm64.dmg` or 64-bit Windows `dsh-latest-windows-x64.exe`), or run a zero-install Web workbench with `npx @deepseek-ai/dsh web` (Node.js 24+).
 
-### Option 1: Direct Release Install via DSH UI (Recommended — zero Git required!)
-1. In the DSH left sidebar, open **Plugins → Add plugin**.
-2. Paste the direct latest Release `.tgz` URL (works on Windows & macOS without local Git):
-   ```text
-   https://github.com/sysusicily/dsh-matrix-studio/releases/latest/download/dsh-matrix-studio.tgz
-   ```
-3. Click **Install**, then open **Matrix Studio** from the left sidebar.
-
-### Option 2: One-Line CLI Install
+### Option 1: Install from npm (Recommended — supports version list & updates in DSH UI)
 ```bash
-# 1. Install from latest GitHub Release (no local Git required)
-dsh plugin --profile web add https://github.com/sysusicily/dsh-matrix-studio/releases/latest/download/dsh-matrix-studio.tgz
+# 1. Install by package name into DeepSeek Harness
+dsh plugin --profile web add dsh-matrix-studio
 
 # 2. Launch DSH Web (for Desktop, quit the app completely first and use --profile desktop)
 dsh web
 ```
 
-### Option 3: From Source (Local Development)
+### Option 2: Zero-CLI Install via DSH UI
+1. In the DSH left sidebar, open **Plugins → Add plugin**.
+2. Search/enter `dsh-matrix-studio` (or paste the latest GitHub Release `.tgz` URL `https://github.com/sysusicily/dsh-matrix-studio/releases/latest/download/dsh-matrix-studio.tgz`) and click **Install**.
+3. Open **Matrix Studio** from the left sidebar.
+
+### Option 3: Direct GitHub Release `.tgz` Install (zero Git required)
+```bash
+dsh plugin --profile web add https://github.com/sysusicily/dsh-matrix-studio/releases/latest/download/dsh-matrix-studio.tgz
+```
+
+### Option 4: From Source (Local Development)
 ```bash
 git clone https://github.com/sysusicily/dsh-matrix-studio.git
 cd dsh-matrix-studio
@@ -160,6 +162,9 @@ pnpm pack            # Build local .tgz tarball
 
 # Uninstall (data stays safe at $DSH_HOME/profiles/<profile>/dsh-matrix-studio/)
 dsh plugin --profile <profile> remove dsh-matrix-studio
+
+# Publish to npm (auto-bumps patch version, typechecks, tests, builds, and publishes)
+./scripts/publish-npm.sh
 
 # Submit to dsh-market (requires gh auth login & committed lib/)
 ./scripts/submit-market.sh --dry-run
