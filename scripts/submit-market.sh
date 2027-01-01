@@ -90,7 +90,7 @@ try { pkg = JSON.parse(fs.readFileSync(file, 'utf8')) } catch (e) {
   console.error(`读不了 ${file}: ${e.message}`)
   process.exit(1)
 }
-if (pkg.name !== repo) {
+if (!pkg.name.endsWith(`/${repo}`) && pkg.name !== repo) {
   console.error(`package.json 的 name 是 "${pkg.name}"，与 PLUGIN_REPO="${repo}" 不一致`)
   process.exit(1)
 }

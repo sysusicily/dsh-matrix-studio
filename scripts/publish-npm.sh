@@ -1,12 +1,15 @@
 #!/usr/bin/env bash
 # ---------------------------------------------------------------------------
 # 一键发布本插件到 npm 官方 registry（默认自动递增 patch 版本号）。
+# 默认同时发布带 scope 主包（@sysusicily/dsh-matrix-studio）与无 scope 兼容包（dsh-matrix-studio），
+# 方便用户加不加 @sysusicily/ 都能安装。
 #
 # 用法：
-#   ./scripts/publish-npm.sh                  # 自动 patch 升版 → 校验/测试/构建 → 发布到 npm
+#   ./scripts/publish-npm.sh                  # 自动 patch 升版 → 校验/测试/构建 → 双包发布到 npm
 #   ./scripts/publish-npm.sh --dry-run        # 完整预演（不改版本号、不发布、无需登录）
 #   ./scripts/publish-npm.sh --bump minor     # 指定升版类型 (patch|minor|major|x.y.z)
 #   ./scripts/publish-npm.sh --no-bump        # 不改版本号，直接发布当前版本
+#   ./scripts/publish-npm.sh --no-alias       # 只发布 package.json 中的主包，不同步无 scope 兼容包
 #   ./scripts/publish-npm.sh --install-desktop # 发布后自动等待索引并切换桌面端 profile
 #   ./scripts/publish-npm.sh -y --otp 123456  # 跳过确认并传入 2FA 验证码
 #
@@ -33,11 +36,13 @@ ASSUME_YES=0
 SKIP_TESTS=0
 SKIP_GIT_CHECK=0
 INSTALL_DESKTOP=0
+PUBLISH_ALIAS=1
 PROFILE_DIR="${HOME}/.dsh/profiles/desktop"
 
 ORIG_VERSION=""
 BUMPED=0
 PUBLISHED=0
+ALIAS_STAGE_DIR=""
 
 # --- 小工具 ----------------------------------------------------------------
 die()  { printf '\n✗ %s\n' "$*" >&2; exit 1; }
@@ -46,7 +51,7 @@ ok()   { printf '✓ %s\n' "$*"; }
 warn() { printf '⚠ %s\n' "$*" >&2; }
 
 usage() {
-  sed -n '2,20p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+  sed -n '2,23p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
 }
 
 read_pkg() {
@@ -69,13 +74,53 @@ else { console.error('不支持的 --bump 值: ' + bump); process.exit(1); }
 " "$1" "$2"
 }
 
-restore_version_on_exit() {
+cleanup_on_exit() {
+  if [ -n "$ALIAS_STAGE_DIR" ] && [ -d "$ALIAS_STAGE_DIR" ]; then
+    rm -rf "$ALIAS_STAGE_DIR" || true
+  fi
   if [ "$BUMPED" -eq 1 ] && [ "$PUBLISHED" -eq 0 ] && [ -n "$ORIG_VERSION" ]; then
     warn "发布未完成，正在把 package.json 版本号恢复为 $ORIG_VERSION..."
     npm version "$ORIG_VERSION" --no-git-tag-version --allow-same-version >/dev/null 2>&1 || true
   fi
 }
-trap restore_version_on_exit EXIT
+trap cleanup_on_exit EXIT
+
+stage_alias_package() {
+  local alias_name="$1"
+  local target_ver="$2"
+  ALIAS_STAGE_DIR="$(mktemp -d "${TMPDIR:-/tmp}/dsh-alias-publish.XXXXXX")"
+
+  for item in icon.svg cordis.patch.yml locale skills lib LICENSE README.md README_CN.md; do
+    if [ -e "$ROOT/$item" ]; then
+      cp -R "$ROOT/$item" "$ALIAS_STAGE_DIR/$item"
+    fi
+  done
+
+  node - "$ROOT/package.json" "$ALIAS_STAGE_DIR/package.json" "$alias_name" "$target_ver" <<'NODE'
+const fs = require('fs')
+const [src, dst, aliasName, ver] = process.argv.slice(2)
+const pkg = JSON.parse(fs.readFileSync(src, 'utf8'))
+pkg.name = aliasName
+pkg.version = ver
+if (pkg.scripts) {
+  delete pkg.scripts.prepack
+}
+fs.writeFileSync(dst, JSON.stringify(pkg, null, 2) + '\n')
+NODE
+
+  if [ -f "$ALIAS_STAGE_DIR/cordis.patch.yml" ]; then
+    node - "$ALIAS_STAGE_DIR/cordis.patch.yml" "$PKG_NAME" "$alias_name" <<'NODE'
+const fs = require('fs')
+const [file, primaryName, aliasName] = process.argv.slice(2)
+const raw = fs.readFileSync(file, 'utf8')
+const next = raw
+  .replaceAll(`'${primaryName}'`, aliasName)
+  .replaceAll(`"${primaryName}"`, aliasName)
+  .replaceAll(primaryName, aliasName)
+fs.writeFileSync(file, next)
+NODE
+  fi
+}
 
 # --- 参数解析 --------------------------------------------------------------
 while [ $# -gt 0 ]; do
@@ -85,6 +130,7 @@ while [ $# -gt 0 ]; do
     --skip-tests)      SKIP_TESTS=1; shift ;;
     --skip-git-check)  SKIP_GIT_CHECK=1; shift ;;
     --install-desktop) INSTALL_DESKTOP=1; shift ;;
+    --no-alias)        PUBLISH_ALIAS=0; shift ;;
     --no-bump)         BUMP="none"; shift ;;
     --bump)            [ $# -ge 2 ] || die "--bump 需要参数 (patch|minor|major|x.y.z)"; BUMP="$2"; shift 2 ;;
     --tag)             [ $# -ge 2 ] || die "--tag 需要参数"; TAG="$2"; shift 2 ;;
@@ -109,12 +155,19 @@ ORIG_VERSION="$(read_pkg "'version'")"
 TARGET_VERSION="$(compute_next_version "$ORIG_VERSION" "$BUMP")"
 
 SCOPE=""
+ALIAS_NAME=""
 if [[ "$PKG_NAME" == @*/* ]]; then
   SCOPE="${PKG_NAME#@}"
   SCOPE="${SCOPE%%/*}"
+  if [ "$PUBLISH_ALIAS" -eq 1 ]; then
+    ALIAS_NAME="${PKG_NAME#*/}"
+  fi
 fi
 
 printf '\n=== 发布准备：%s %s -> %s ===\n' "$PKG_NAME" "$ORIG_VERSION" "$TARGET_VERSION"
+if [ -n "$ALIAS_NAME" ]; then
+  info "同步兼容包：${ALIAS_NAME}@${TARGET_VERSION}"
+fi
 info "Registry：$REGISTRY"
 info "Dist-tag：$TAG"
 
@@ -153,6 +206,16 @@ else
   ok "远端尚无 ${PKG_NAME}@${TARGET_VERSION}，可以发布。"
 fi
 
+ALIAS_ALREADY_EXISTS=0
+if [ -n "$ALIAS_NAME" ]; then
+  if EXISTING_ALIAS="$(npm view "${ALIAS_NAME}@${TARGET_VERSION}" version --registry="$REGISTRY" 2>/dev/null)" && [ -n "$EXISTING_ALIAS" ]; then
+    ALIAS_ALREADY_EXISTS=1
+    warn "远端已存在兼容包 ${ALIAS_NAME}@${TARGET_VERSION}，本次将跳过兼容包推送。"
+  else
+    ok "远端尚无兼容包 ${ALIAS_NAME}@${TARGET_VERSION}，将同步发布。"
+  fi
+fi
+
 # --- 质量门禁：typecheck / test / build -----------------------------------
 info "运行类型检查 (pnpm typecheck)..."
 pnpm typecheck
@@ -178,8 +241,13 @@ fi
 
 # --- dry-run 预览 ----------------------------------------------------------
 if [ "$DRY_RUN" -eq 1 ]; then
-  info "检查待发布包内容..."
+  info "检查待发布主包内容 (${PKG_NAME})..."
   npm "${PUBLISH_ARGS[@]}" --dry-run
+  if [ -n "$ALIAS_NAME" ] && [ "$ALIAS_ALREADY_EXISTS" -eq 0 ]; then
+    info "检查待发布兼容包内容 (${ALIAS_NAME})..."
+    stage_alias_package "$ALIAS_NAME" "$TARGET_VERSION"
+    (cd "$ALIAS_STAGE_DIR" && npm "${PUBLISH_ARGS[@]}" --dry-run)
+  fi
   printf '\n'
   ok "dry-run 完成（未修改版本号，未发布）。预计正式发布版本：${PKG_NAME}@${TARGET_VERSION}"
   printf '\n一键发布命令：\n  ./scripts/publish-npm.sh\n\n'
@@ -189,6 +257,9 @@ fi
 # --- 最终确认 --------------------------------------------------------------
 if [ "$ASSUME_YES" -eq 0 ]; then
   printf '\n即将把 %s 从 %s 升至 %s 并公开推送到 %s (tag=%s)\n' "$PKG_NAME" "$ORIG_VERSION" "$TARGET_VERSION" "$REGISTRY" "$TAG"
+  if [ -n "$ALIAS_NAME" ] && [ "$ALIAS_ALREADY_EXISTS" -eq 0 ]; then
+    printf '并同步推送兼容包 %s@%s\n' "$ALIAS_NAME" "$TARGET_VERSION"
+  fi
   read -r -p "确认发布？[y/N] " REPLY
   case "$REPLY" in
     y|Y|yes|YES) ;;
@@ -205,10 +276,17 @@ if [ "$BUMP" != "none" ]; then
 fi
 
 # --- 执行发布 --------------------------------------------------------------
-info "正在发布 ${PKG_NAME}@${TARGET_VERSION}..."
+info "正在发布主包 ${PKG_NAME}@${TARGET_VERSION}..."
 npm "${PUBLISH_ARGS[@]}"
 PUBLISHED=1
 ok "已发布：${PKG_NAME}@${TARGET_VERSION}"
+
+if [ -n "$ALIAS_NAME" ] && [ "$ALIAS_ALREADY_EXISTS" -eq 0 ]; then
+  info "正在同步发布兼容包 ${ALIAS_NAME}@${TARGET_VERSION}..."
+  stage_alias_package "$ALIAS_NAME" "$TARGET_VERSION"
+  (cd "$ALIAS_STAGE_DIR" && npm "${PUBLISH_ARGS[@]}")
+  ok "已同步发布兼容包：${ALIAS_NAME}@${TARGET_VERSION}"
+fi
 
 # --- 可选：等待索引并切换桌面端 profile 到 npm 包名安装 --------------------
 if [ "$INSTALL_DESKTOP" -eq 1 ]; then
